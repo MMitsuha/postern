@@ -1,0 +1,101 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/styles.css">
+<script src="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/_ds_bundle.js"></script>
+</helmet>
+<div style="display:flex;flex-direction:column;font-family:var(--font-body);color:var(--color-text)">
+<sc-if value="{{ isHosts }}" hint-placeholder-val="{{ true }}">
+<div style="padding:var(--space-3);display:flex;flex-direction:column;gap:var(--space-3)">
+<div style="position:relative;display:flex;align-items:center">
+<svg style="position:absolute;left:10px;color:var(--color-neutral-600)" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="11" cy="11" r="8"></circle><path d="m21 21-4.3-4.3"></path></svg>
+<input class="input" placeholder="Search hosts" style="padding-left:30px;min-height:32px;font-size:13px">
+</div>
+<sc-for list="{{ hostGroups }}" as="g" hint-placeholder-count="2">
+<div style="display:flex;flex-direction:column">
+<div style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700);padding:0 8px 4px;border-bottom:1px solid var(--color-divider);margin-bottom:4px">{{ g.name }}</div>
+<sc-for list="{{ g.hosts }}" as="h" hint-placeholder-count="2">
+<button onClick="{{ h.onOpen }}" style="all:unset;box-sizing:border-box;cursor:pointer;display:flex;flex-direction:column;gap:0;padding:6px 8px;border-radius:var(--radius-md);box-shadow:inset 2px 0 0 {{ h.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 6%, transparent)">
+<span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25">{{ h.name }}</span>
+<span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ h.user }}@{{ h.addr }}</span>
+</button>
+</sc-for>
+</div>
+</sc-for>
+</div>
+</sc-if>
+<sc-if value="{{ isSnippets }}" hint-placeholder-val="{{ false }}">
+<div style="padding:var(--space-2) var(--space-3);display:flex;flex-direction:column">
+<sc-for list="{{ snippets }}" as="sn" hint-placeholder-count="4">
+<div style="display:flex;align-items:center;gap:8px;padding:9px 0;border-bottom:1px solid var(--color-divider)">
+<div style="display:flex;flex-direction:column;min-width:0;flex:1">
+<span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25">{{ sn.name }}</span>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ sn.cmd }}</span>
+</div>
+<button class="btn btn-ghost" style="padding:4px 8px;font-size:13px" onClick="{{ sn.onRun }}" title="Run in current session">
+<svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><polygon points="6 3 20 12 6 21 6 3"></polygon></svg>Run</button>
+</div>
+</sc-for>
+<button class="btn btn-secondary" style="margin-top:var(--space-3);font-size:13px">New snippet</button>
+</div>
+</sc-if>
+<sc-if value="{{ isSftp }}" hint-placeholder-val="{{ false }}">
+<div style="padding:var(--space-3);display:flex;flex-direction:column;gap:var(--space-2)">
+<div style="display:flex;align-items:center;gap:6px">
+<span style="flex:1;min-width:0;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11.5px;padding:6px 8px;border:1px solid var(--color-divider);border-radius:var(--radius-md);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ sftpPath }}</span>
+<button class="btn btn-secondary btn-icon" style="width:30px;height:30px" title="Upload">
+<svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="17 8 12 3 7 8"></polyline><line x1="12" x2="12" y1="3" y2="15"></line></svg></button>
+</div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) auto;font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-neutral-700);padding:4px 6px;border-bottom:1px solid var(--color-divider)"><span>Name</span><span>Size</span></div>
+<div style="display:flex;flex-direction:column;margin-top:-6px">
+<sc-for list="{{ files }}" as="f" hint-placeholder-count="6">
+<div style="display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:8px;align-items:center;padding:6px;border-bottom:1px solid var(--color-divider);font-size:13px;cursor:default" style-hover="background:color-mix(in srgb, var(--color-text) 5%, transparent)">
+<sc-if value="{{ f.dir }}"><svg style="color:var(--color-accent)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></sc-if>
+<sc-if value="{{ f.file }}"><svg style="color:var(--color-neutral-600)" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M15 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V7Z"></path><path d="M14 2v4a2 2 0 0 0 2 2h4"></path></svg></sc-if>
+<span style="white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ f.name }}</span>
+<span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ f.size }}</span>
+</div>
+</sc-for>
+</div>
+</div>
+</sc-if>
+<sc-if value="{{ isPorts }}" hint-placeholder-val="{{ false }}">
+<div style="padding:var(--space-2) var(--space-3);display:flex;flex-direction:column">
+<sc-for list="{{ forwards }}" as="fw" hint-placeholder-count="3">
+<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-bottom:1px solid var(--color-divider)">
+<div style="display:flex;flex-direction:column;gap:2px;flex:1;min-width:0">
+<span style="display:flex;align-items:baseline;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25">{{ fw.name }}</span><span style="font-size:10.5px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700)">{{ fw.kind }}</span></span>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ fw.route }}</span>
+</div>
+<button onClick="{{ fw.onToggle }}" aria-label="Toggle forward" style="all:unset;cursor:pointer;flex:none;width:30px;height:16px;border-radius:9px;border:1px solid {{ fw.track }};position:relative">
+<span style="position:absolute;top:2px;left:{{ fw.knobX }};width:10px;height:10px;border-radius:50%;background:{{ fw.knob }};transition:left .15s"></span>
+</button>
+</div>
+</sc-for>
+<button class="btn btn-secondary" style="margin-top:var(--space-3);font-size:13px">New forward</button>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script>
+class Component extends DCLogic {
+  renderVals() {
+    const t = this.props.tool ?? 'hosts';
+    const p = this.props.panel || {};
+    return {
+      isHosts: t === 'hosts', isSnippets: t === 'snippets', isSftp: t === 'sftp', isPorts: t === 'ports',
+      hostGroups: p.hostGroups || [], snippets: p.snippets || [], files: p.files || [],
+      forwards: p.forwards || [], sftpPath: p.sftpPath || '/'
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,808 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="stylesheet" href="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/styles.css">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap">
+<script src="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/_ds_bundle.js"></script>
+<style>body{margin:0;background:var(--color-bg)}a{color:var(--color-accent)}a:hover{color:var(--color-accent-600)}</style>
+</helmet>
+<div style="height:{{ frameH }};width:100%;display:flex;flex-direction:column;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);overflow:hidden;position:relative">
+
+<sc-if value="{{ isAuth }}" hint-placeholder-val="{{ true }}">
+<div style="height:38px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid var(--color-divider)">
+<span style="font-family:var(--font-heading);font-style:italic;font-size:18px">Postern</span>
+<div style="display:flex;align-items:center;gap:16px;color:var(--color-neutral-600)">
+<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M1 5h8"></path></svg>
+<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="1.5" y="1.5" width="7" height="7"></rect></svg>
+<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"></path></svg>
+</div>
+</div>
+
+<sc-if value="{{ siCard }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:32px">
+<div style="display:flex;flex-direction:column;align-items:center;gap:20px;width:420px">
+<span style="font-family:var(--font-heading);font-weight:400;font-size:30px;font-style:italic">Postern</span>
+<div class="card elev-sm" style="width:100%;padding:32px 34px">
+<dc-import name="AuthSteps" step="{{ step }}" sync-items="{{ syncItems }}" on-next="{{ onNext }}" on-back="{{ onBack }}" hint-size="100%,380px"></dc-import>
+</div>
+<div style="display:flex;gap:8px;align-items:center">
+<sc-for list="{{ stepMarks }}" as="m" hint-placeholder-count="3"><span style="width:24px;height:2px;background:{{ m.c }}"></span></sc-for>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ siEditorial }}" hint-placeholder-val="{{ true }}">
+<div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)">
+<div style="padding:56px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:32px;border-right:1px solid var(--color-divider)">
+<div class="card-kicker">Postern · Secure shell for desktop</div>
+<div style="display:flex;flex-direction:column;gap:24px;max-width:560px">
+<h1 style="font-size:66px;font-weight:400;line-height:1.02;letter-spacing:-0.02em;margin:0;text-wrap:balance">Every host and every key, kept in one volume.</h1>
+<div style="height:1px;width:72px;background:var(--color-accent)"></div>
+<p style="margin:0;font-size:15px;text-align:justify;hyphens:auto;line-height:1.6;max-width:500px">Postern keeps your servers, identities and snippets in step across every machine you work from. Each item is sealed with your vault passphrase on this device before upload, so the copy we store can't be read by us or anyone else.</p>
+</div>
+<div style="display:flex;gap:28px;font-size:12.5px">
+<sc-for list="{{ stepsList }}" as="sl" hint-placeholder-count="3">
+<span style="display:flex;align-items:baseline;gap:8px;color:{{ sl.ink }}"><span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ sl.n }}</span>{{ sl.label }}</span>
+</sc-for>
+</div>
+</div>
+<div style="display:grid;place-items:center;padding:48px;overflow:auto">
+<div style="width:380px"><dc-import name="AuthSteps" step="{{ step }}" sync-items="{{ syncItems }}" on-next="{{ onNext }}" on-back="{{ onBack }}" hint-size="100%,380px"></dc-import></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ siContents }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:grid;grid-template-columns:440px minmax(0,1fr)">
+<div style="padding:56px 48px;border-right:1px solid var(--color-divider);display:flex;flex-direction:column;gap:32px;position:relative;overflow:hidden">
+<div><div class="card-kicker">Contents</div><h3 style="margin:10px 0 0;font-weight:400;font-size:32px;line-height:1.1">Setting up Postern on this machine</h3></div>
+<div style="display:flex;flex-direction:column;border-top:1px solid var(--color-divider);position:relative;z-index:1">
+<sc-for list="{{ stepsList }}" as="sl" hint-placeholder-count="3">
+<div style="display:flex;align-items:baseline;gap:12px;padding:13px 0;border-bottom:1px solid var(--color-divider);color:{{ sl.ink }}">
+<span style="font-family:var(--font-heading);font-size:18px;width:30px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ sl.n }}</span>
+<span style="font-family:var(--font-heading);font-weight:600;font-size:19px">{{ sl.label }}</span>
+<span style="flex:1;border-bottom:1px dotted var(--color-neutral-400)"></span>
+<span style="font-size:12px;color:var(--color-accent-700)">{{ sl.state }}</span>
+</div>
+</sc-for>
+</div>
+<span style="position:absolute;left:36px;bottom:-70px;font-family:var(--font-heading);font-weight:400;font-size:380px;line-height:1;color:transparent;-webkit-text-stroke:1px var(--color-accent);opacity:0.5;pointer-events:none">{{ ghost }}</span>
+</div>
+<div style="display:grid;place-items:center;padding:48px;overflow:auto">
+<div style="width:400px"><dc-import name="AuthSteps" step="{{ step }}" sync-items="{{ syncItems }}" on-next="{{ onNext }}" on-back="{{ onBack }}" hint-size="100%,380px"></dc-import></div>
+</div>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{ isApp }}" hint-placeholder-val="{{ false }}">
+<div style="height:46px;flex:none;display:flex;align-items:stretch;background:var(--color-surface);border-bottom:1px solid var(--color-divider)">
+<div style="display:flex;align-items:center;padding:0 16px;font-family:var(--font-heading);font-style:italic;font-size:19px;border-right:1px solid var(--color-divider)">Postern</div>
+<div style="flex:1;min-width:0;display:flex;align-items:stretch;overflow:hidden">
+
+<sc-if value="{{ tabsUnderline }}" hint-placeholder-val="{{ false }}">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
+<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 190px;min-width:110px;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;cursor:pointer;font-size:13px;color:{{ t.ink }};opacity:{{ t.op }};border-right:1px solid var(--color-divider);box-shadow:inset 0 -2px 0 {{ t.rule }}, inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
+<svg style="flex:none;color:{{ t.icon }}" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path></svg>
+<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.name }}</span>
+<button onClick="{{ t.onClose }}" aria-label="Close tab" style="all:unset;cursor:pointer;width:20px;height:20px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb, var(--color-text) 10%, transparent);color:var(--color-text)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</div>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ tabsIndex }}" hint-placeholder-val="{{ true }}">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
+<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 210px;min-width:120px;display:flex;align-items:center;gap:10px;padding:0 8px 0 16px;cursor:pointer;color:{{ t.ink }};background:{{ t.bg }};opacity:{{ t.op }};border-right:1px solid var(--color-divider);margin-bottom:-1px;box-shadow:inset 0 2px 0 {{ t.rule }}, inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
+<span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ t.num }}</span>
+<span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-heading);font-weight:600;font-size:16px">{{ t.name }}</span>
+<button onClick="{{ t.onClose }}" aria-label="Close tab" style="all:unset;cursor:pointer;width:20px;height:20px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb, var(--color-text) 10%, transparent);color:var(--color-text)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</div>
+</sc-for>
+</sc-if>
+
+<sc-if value="{{ tabsFolder }}" hint-placeholder-val="{{ false }}">
+<div style="display:flex;align-items:flex-end;gap:2px;padding:0 6px;min-width:0">
+<sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
+<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 200px;min-width:120px;height:38px;margin-bottom:-1px;display:flex;align-items:center;gap:8px;padding:0 8px 0 13px;cursor:pointer;color:{{ t.ink }};background:{{ t.bg }};opacity:{{ t.op }};border:1px solid {{ t.edge }};border-bottom:none;border-radius:var(--radius-lg) var(--radius-lg) 0 0;box-shadow:inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
+<span style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15">
+<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-heading);font-weight:600;font-size:15px">{{ t.name }}</span>
+<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ t.sub }}</span>
+</span>
+<button onClick="{{ t.onClose }}" aria-label="Close tab" style="all:unset;cursor:pointer;width:20px;height:20px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb, var(--color-text) 10%, transparent);color:var(--color-text)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
+</div>
+</sc-for>
+</div>
+</sc-if>
+
+<button onClick="{{ newTab }}" title="New session" style="all:unset;cursor:pointer;flex:none;width:40px;display:grid;place-items:center;color:var(--color-neutral-700)" style-hover="color:var(--color-accent)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 12h14M12 5v14"></path></svg></button>
+</div>
+<div style="display:flex;align-items:center;gap:16px;padding:0 16px;border-left:1px solid var(--color-divider)">
+<span style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--color-accent-700)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m17 15-5.5 5.5L9 18"></path><path d="M5 17.743A7 7 0 1 1 15.71 10h1.79a4.5 4.5 0 0 1 1.5 8.742"></path></svg>Synced</span>
+<span title="e.marlow@fieldnote.io" style="width:26px;height:26px;border-radius:50%;border:1px solid var(--color-accent);display:grid;place-items:center;font-family:var(--font-heading);font-weight:600;font-size:12px;color:var(--color-accent-700)">EM</span>
+<div style="display:flex;align-items:center;gap:16px;color:var(--color-neutral-600);padding-left:4px">
+<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M1 5h8"></path></svg>
+<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><rect x="1.5" y="1.5" width="7" height="7"></rect></svg>
+<svg width="10" height="10" viewBox="0 0 10 10" fill="none" stroke="currentColor" stroke-width="1.1"><path d="M1.5 1.5l7 7M8.5 1.5l-7 7"></path></svg>
+</div>
+</div>
+</div>
+
+<div style="flex:1;min-height:0;display:flex;position:relative">
+
+<sc-if value="{{ tbRail }}" hint-placeholder-val="{{ true }}">
+<div style="display:flex;flex:none;border-right:1px solid var(--color-divider);min-height:0">
+<div style="width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0">
+<button onClick="{{ pick.hosts }}" title="Hosts" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.hosts.ink }};background:{{ rail.hosts.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path></svg></button>
+<button onClick="{{ pick.snippets }}" title="Snippets" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.snippets.ink }};background:{{ rail.snippets.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12h-5M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg></button>
+<button onClick="{{ pick.sftp }}" title="Files · SFTP" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.sftp.ink }};background:{{ rail.sftp.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></button>
+<button onClick="{{ pick.ports }}" title="Port forwarding" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.ports.ink }};background:{{ rail.ports.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3 4 7l4 4M4 7h16M16 21l4-4-4-4M20 17H4"></path></svg></button>
+<div style="width:24px;height:1px;background:var(--color-divider);margin:6px 0"></div>
+<button onClick="{{ goIdentity }}" title="Identities" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
+<div style="flex:1"></div>
+<button onClick="{{ toggleOpen }}" title="Fold toolbox" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:var(--color-neutral-700)" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><rect width="18" height="18" x="3" y="3" rx="2"></rect><path d="M9 3v18"></path></svg></button>
+</div>
+<sc-if value="{{ open }}" hint-placeholder-val="{{ true }}">
+<div style="width:284px;display:flex;flex-direction:column;border-left:1px solid var(--color-divider);min-height:0">
+<div style="display:flex;align-items:flex-end;justify-content:space-between;padding:14px 10px 12px 16px;border-bottom:1px solid var(--color-divider)">
+<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">Toolbox · {{ toolCount }}</div><div style="font-family:var(--font-heading);font-weight:400;font-size:24px;line-height:1.1;margin-top:3px">{{ toolLabel }}</div></div>
+<button onClick="{{ toggleOpen }}" title="Fold" class="btn btn-ghost btn-icon" style="width:30px;height:30px;color:var(--color-neutral-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"></path></svg></button>
+</div>
+<div style="flex:1;min-height:0;overflow:auto"><dc-import name="ToolPanel" tool="{{ tool }}" panel="{{ panel }}" hint-size="100%,420px"></dc-import></div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+
+<sc-if value="{{ tbSpine }}" hint-placeholder-val="{{ false }}">
+<sc-if value="{{ open }}" hint-placeholder-val="{{ true }}">
+<div style="width:300px;flex:none;display:flex;flex-direction:column;border-right:1px solid var(--color-divider);min-height:0">
+<div style="display:flex;align-items:center;justify-content:space-between;padding:10px 10px 10px 16px;border-bottom:1px solid var(--color-divider)">
+<span class="card-kicker">Toolbox</span>
+<button onClick="{{ toggleOpen }}" title="Fold" class="btn btn-ghost btn-icon" style="width:28px;height:28px;color:var(--color-neutral-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"></path></svg></button>
+</div>
+<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.hosts.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">I</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Hosts</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.hosts }}</span></button>
+<sc-if value="{{ acc.hosts.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="hosts" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
+<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.snippets.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">II</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Snippets</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.snippets }}</span></button>
+<sc-if value="{{ acc.snippets.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="snippets" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
+<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.sftp.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">III</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Files · SFTP</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.sftp }}</span></button>
+<sc-if value="{{ acc.sftp.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="sftp" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
+<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.ports.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">IV</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Port forwarding</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ports }}</span></button>
+<sc-if value="{{ acc.ports.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="ports" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
+<button onClick="{{ goIdentity }}" style="all:unset;cursor:pointer;flex:none;margin-top:auto;display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--color-divider);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Identities</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ids }}</span></button>
+</div>
+</sc-if>
+<sc-if value="{{ closed }}" hint-placeholder-val="{{ false }}">
+<div style="width:46px;flex:none;display:flex;flex-direction:column;align-items:stretch;border-right:1px solid var(--color-divider)">
+<button onClick="{{ toggleOpen }}" title="Unfold toolbox" style="all:unset;cursor:pointer;height:42px;display:grid;place-items:center;color:var(--color-neutral-700);border-bottom:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 17 5-5-5-5M13 17l5-5-5-5"></path></svg></button>
+<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">I</span>Hosts</button>
+<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">II</span>Snippets</button>
+<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">III</span>Files</button>
+<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">IV</span>Ports</button>
+<div style="flex:1"></div>
+<button onClick="{{ goIdentity }}" title="Identities" style="all:unset;cursor:pointer;height:46px;display:grid;place-items:center;border-top:1px solid var(--color-divider);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
+</div>
+</sc-if>
+</sc-if>
+
+<div style="flex:1;min-width:0;display:flex;flex-direction:column;min-height:0">
+<sc-if value="{{ isTerm }}" hint-placeholder-val="{{ true }}">
+<sc-if value="{{ hasSession }}" hint-placeholder-val="{{ true }}">
+<div ref="{{ termRef }}" onClick="{{ focusTerm }}" style="flex:1;min-height:0;overflow:auto;padding:20px {{ termPadR }} 20px {{ termPadL }};font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:13px;line-height:1.65;cursor:text">
+<sc-for list="{{ lines }}" as="l" hint-placeholder-count="6">
+<div>
+<sc-if value="{{ l.hasCmd }}"><div style="white-space:pre-wrap;word-break:break-all"><span style="color:var(--color-accent-700);font-weight:500">{{ l.prompt }}</span> {{ l.cmd }}</div></sc-if>
+<sc-for list="{{ l.out }}" as="o"><div style="white-space:pre;min-height:1.65em;color:var(--color-neutral-800)">{{ o }}</div></sc-for>
+</div>
+</sc-for>
+<div style="display:flex;gap:8px;align-items:center"><span style="color:var(--color-accent-700);font-weight:500;white-space:nowrap">{{ prompt }}</span><input ref="{{ inputRef }}" onKeyDown="{{ onTermKey }}" spellcheck="false" aria-label="Terminal input" style="all:unset;flex:1;font:inherit;caret-color:var(--color-accent)"></div>
+</div>
+<div style="height:30px;flex:none;display:flex;align-items:center;gap:18px;padding:0 {{ termPadR }} 0 {{ termPadL }};border-top:1px solid var(--color-divider);font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">
+<span style="color:var(--color-text)">{{ status.who }}</span><span>{{ status.addr }}</span>
+<span style="display:flex;align-items:center;gap:5px"><svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path></svg>{{ status.idn }}</span>
+<span style="flex:1"></span><span>UTF-8</span><span>132 × 38</span>
+</div>
+</sc-if>
+<sc-if value="{{ noSession }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;display:grid;place-items:center;padding:40px">
+<div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center">
+<h3 style="margin:0;font-weight:400;font-size:30px">No open sessions</h3>
+<p class="text-muted" style="margin:0;font-size:14px">Pick a host from the toolbox to connect.</p>
+<button class="btn btn-primary" style="margin-top:8px" onClick="{{ newTab }}">Browse hosts</button>
+</div>
+</div>
+</sc-if>
+</sc-if>
+
+<sc-if value="{{ isIdentity }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:flex;flex-direction:column;padding-left:{{ idPadL }}">
+<div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:26px 36px 18px;border-bottom:1px solid var(--color-divider)">
+<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">Vault · {{ idCounts }}</div><h2 style="margin:6px 0 0;font-weight:400;font-size:38px">Identities</h2><p class="text-muted" style="margin:2px 0 0;font-size:14px">{{ idIntro }}</p></div>
+<div style="display:flex;gap:8px;flex:none;white-space:nowrap"><button class="btn btn-secondary">Import key</button><button class="btn btn-primary">New identity</button></div>
+</div>
+
+<sc-if value="{{ idTable }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 360px">
+<div style="overflow:auto;padding:6px 32px 32px">
+<div style="display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,0.9fr) 56px;gap:14px;padding:10px 10px;border-bottom:1px solid var(--color-divider);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-neutral-700)"><span>Name</span><span>Type</span><span>Username</span><span style="text-align:right">Hosts</span></div>
+<sc-for list="{{ ids }}" as="i" hint-placeholder-count="5">
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,0.9fr) 56px;gap:14px;align-items:center;padding:11px 10px;border-bottom:1px solid var(--color-divider);background:{{ i.bg }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)">
+<span style="display:flex;flex-direction:column;min-width:0"><span style="font-family:var(--font-heading);font-weight:600;font-size:17px;line-height:1.25">{{ i.name }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.line }}</span></span>
+<span><span class="tag tag-neutral">{{ i.typeLabel }}</span></span>
+<span style="font-size:13.5px">{{ i.user }}</span>
+<span style="text-align:right;font-size:13.5px;font-variant-numeric:tabular-nums">{{ i.n }}</span>
+</button>
+</sc-for>
+</div>
+<aside style="border-left:1px solid var(--color-divider);overflow:auto;padding:24px 28px;display:flex;flex-direction:column;gap:18px">
+<div><div class="card-kicker">{{ cur.typeLabel }}</div><h3 style="margin:6px 0 4px">{{ cur.name }}</h3><p class="text-muted" style="margin:0;font-size:13.5px;text-wrap:pretty">{{ cur.note }}</p></div>
+<div style="display:flex;flex-direction:column;border-top:1px solid var(--color-divider);font-size:13px">
+<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Username</span><span>{{ cur.user }}</span></div>
+<sc-if value="{{ cur.isKey }}"><div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Passphrase</span><span>{{ cur.pass }}</span></div></sc-if>
+<sc-if value="{{ cur.isPw }}"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Password</span><span style="display:flex;align-items:center;gap:6px"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px">{{ cur.secretShown }}</span><button class="btn btn-ghost" style="font-size:12px;padding:2px 6px" onClick="{{ toggleReveal }}">{{ revealLabel }}</button></span></div></sc-if>
+<div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Created</span><span>{{ cur.created }}</span></div>
+</div>
+<sc-if value="{{ cur.isKey }}">
+<div style="display:flex;flex-direction:column;gap:6px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:12px" class="text-muted">Fingerprint</span></div>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;word-break:break-all">{{ cur.fp }}</span>
+<div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:8px"><span style="font-size:12px" class="text-muted">Public key</span><button class="btn btn-ghost" style="font-size:12px;padding:2px 6px" onClick="{{ copyPub }}">{{ copyLabel }}</button></div>
+<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;line-height:1.55;word-break:break-all;padding:10px 12px;border:1px solid var(--color-divider);border-radius:var(--radius-md);color:var(--color-neutral-800)">{{ cur.pub }}</div>
+</div>
+</sc-if>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px" class="text-muted">Used by</span><div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ cur.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div></div>
+<div style="display:flex;gap:8px;margin-top:auto;padding-top:8px"><button class="btn btn-secondary">Edit</button><button class="btn btn-ghost" style="color:var(--color-neutral-700)">Remove</button></div>
+</aside>
+</div>
+</sc-if>
+
+<sc-if value="{{ idCatalog }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;overflow:auto;padding:28px 36px 36px">
+<div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px">
+<sc-for list="{{ ids }}" as="i" hint-placeholder-count="5">
+<div class="card" onClick="{{ i.onSelect }}" style="cursor:pointer;padding:18px 18px 14px;border-color:{{ i.cardEdge }};box-shadow:{{ i.cardShadow }}" style-hover="border-color:var(--color-accent-400)">
+<div style="display:flex;justify-content:space-between;align-items:center"><span class="card-kicker">{{ i.typeLabel }}</span><span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ i.num }}</span></div>
+<div class="card-title" style="font-size:21px">{{ i.name }}</div>
+<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.line }}</div>
+<div style="height:1px;background:var(--color-divider);margin:4px 0"></div>
+<div style="display:flex;flex-wrap:wrap;gap:6px;min-height:24px"><sc-for list="{{ i.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div>
+<div class="card-meta" style="justify-content:space-between"><span>{{ i.user }}</span><span>Created {{ i.created }}</span></div>
+</div>
+</sc-for>
+<div style="cursor:pointer;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;min-height:200px;border:1px dashed var(--color-neutral-400);border-radius:var(--radius-md);color:var(--color-accent-700);text-align:center;padding:18px" style-hover="border-color:var(--color-accent)">
+<svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 12h14M12 5v14"></path></svg>
+<span style="font-family:var(--font-heading);font-weight:600;font-size:18px">New identity</span>
+<span class="text-muted" style="font-size:12.5px;max-width:200px">Generate a key, import one, or save a password</span>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ idFolio }}" hint-placeholder-val="{{ true }}">
+<div style="flex:1;min-height:0;display:grid;grid-template-columns:260px minmax(0,1fr)">
+<nav style="border-right:1px solid var(--color-divider);overflow:auto;padding:18px 0">
+<div class="card-kicker" style="padding:0 20px 6px">Keys</div>
+<sc-for list="{{ keys }}" as="i" hint-placeholder-count="3">
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;gap:10px;padding:8px 20px;color:{{ i.ink }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="font-family:var(--font-heading);font-size:14px;color:var(--color-accent);font-variant-numeric:tabular-nums;width:20px">{{ i.num }}</span><span style="font-family:var(--font-heading);font-weight:600;font-size:17px">{{ i.name }}</span></button>
+</sc-for>
+<div class="card-kicker" style="padding:18px 20px 6px">Passwords</div>
+<sc-for list="{{ pws }}" as="i" hint-placeholder-count="2">
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;gap:10px;padding:8px 20px;color:{{ i.ink }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="font-family:var(--font-heading);font-size:14px;color:var(--color-accent);font-variant-numeric:tabular-nums;width:20px">{{ i.num }}</span><span style="font-family:var(--font-heading);font-weight:600;font-size:17px">{{ i.name }}</span></button>
+</sc-for>
+</nav>
+<div style="overflow:auto;padding:36px 56px 48px;position:relative">
+<span style="position:absolute;right:40px;top:-10px;font-family:var(--font-heading);font-weight:400;font-size:220px;line-height:1;color:transparent;-webkit-text-stroke:1px var(--color-accent);opacity:0.45;pointer-events:none;font-variant-numeric:tabular-nums">{{ cur.num }}</span>
+<div style="max-width:620px;position:relative;display:flex;flex-direction:column;gap:22px">
+<div><div class="card-kicker">{{ cur.typeLabel }}</div><h1 style="margin:10px 0 12px;font-weight:400;font-size:52px;line-height:1.02">{{ cur.name }}</h1><p style="margin:0;font-size:15px;text-align:justify;hyphens:auto;max-width:520px">{{ cur.note }}</p></div>
+<div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--color-divider);border-bottom:1px solid var(--color-divider)">
+<div style="padding:12px 16px 12px 0;display:flex;flex-direction:column;gap:2px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Username</span><span style="font-size:15px">{{ cur.user }}</span></div>
+<div style="padding:12px 16px;border-left:1px solid var(--color-divider);display:flex;flex-direction:column;gap:2px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">{{ cur.thirdLabel }}</span><span style="font-size:15px">{{ cur.thirdVal }}</span></div>
+<div style="padding:12px 16px;border-left:1px solid var(--color-divider);display:flex;flex-direction:column;gap:2px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Created</span><span style="font-size:15px">{{ cur.created }}</span></div>
+</div>
+<sc-if value="{{ cur.isKey }}">
+<div style="display:flex;flex-direction:column;gap:8px">
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Public key</span><button class="btn btn-ghost" style="font-size:12.5px;padding:2px 6px" onClick="{{ copyPub }}">{{ copyLabel }}</button></div>
+<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11.5px;line-height:1.6;word-break:break-all;padding:12px 14px;border:1px solid var(--color-divider);border-radius:var(--radius-md);color:var(--color-neutral-800)">{{ cur.pub }}</div>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700)">{{ cur.fp }}</span>
+</div>
+</sc-if>
+<sc-if value="{{ cur.isPw }}">
+<div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--color-divider);border-radius:var(--radius-md)">
+<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Password</span>
+<span style="flex:1;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:13px">{{ cur.secretShown }}</span>
+<button class="btn btn-ghost" style="font-size:12.5px;padding:2px 6px" onClick="{{ toggleReveal }}">{{ revealLabel }}</button>
+</div>
+</sc-if>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Used by</span><div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ cur.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div></div>
+<div style="display:flex;gap:8px"><button class="btn btn-secondary">Edit</button><button class="btn btn-ghost" style="color:var(--color-neutral-700)">Remove</button></div>
+</div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ idColumns }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;overflow:auto;padding:22px 36px 32px">
+<div style="display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr) 84px minmax(0,1fr);align-items:end;margin-bottom:14px">
+<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">I · Hosts · {{ nHosts }}</div><div style="font-size:12.5px;color:var(--color-neutral-700);margin-top:2px">Each host references one identity</div></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--color-accent);padding-bottom:4px"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="28" height="10" viewBox="0 0 28 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h25M22 1l4 4-4 4"></path></svg></div>
+<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">II · Identities · {{ nIdents }}</div><div style="font-size:12.5px;color:var(--color-neutral-700);margin-top:2px">A username and how it authenticates</div></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--color-accent);padding-bottom:4px"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="28" height="10" viewBox="0 0 28 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h25M22 1l4 4-4 4"></path></svg></div>
+<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">III · Keychain · {{ nCreds }}</div><div style="font-size:12.5px;color:var(--color-neutral-700);margin-top:2px">Keys, certificates and passwords</div></div>
+</div>
+<div ref="{{ colsRef }}" style="position:relative;display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr) 84px minmax(0,1fr);align-items:start">
+{{ linksSvg }}
+<div style="display:flex;flex-direction:column;gap:8px">
+<sc-for list="{{ gHosts }}" as="r" hint-placeholder-count="8">
+<button data-node="{{ r.node }}" onClick="{{ r.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:1;display:flex;flex-direction:column;padding:6px 12px;border:1px solid {{ r.edge }};border-radius:var(--radius-md);background:var(--color-bg);opacity:{{ r.op }};transition:opacity .15s, border-color .15s" style-hover="border-color:var(--color-accent-400);opacity:1">
+<span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span>
+<span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.sub }}</span>
+</button>
+</sc-for>
+</div>
+<div></div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<sc-for list="{{ gIdents }}" as="r" hint-placeholder-count="7">
+<button data-node="{{ r.node }}" onClick="{{ r.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:1;display:flex;flex-direction:column;padding:6px 12px;border:1px solid {{ r.edge }};border-radius:var(--radius-md);background:var(--color-bg);opacity:{{ r.op }};transition:opacity .15s, border-color .15s" style-hover="border-color:var(--color-accent-400);opacity:1">
+<span style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span><span style="font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700);white-space:nowrap">{{ r.tag }}</span></span>
+<span style="font-size:11.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.sub }}</span>
+</button>
+</sc-for>
+</div>
+<div></div>
+<div style="display:flex;flex-direction:column;gap:8px">
+<sc-for list="{{ gCreds }}" as="r" hint-placeholder-count="6">
+<button data-node="{{ r.node }}" onClick="{{ r.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:1;display:flex;flex-direction:column;padding:6px 12px;border:1px solid {{ r.edge }};border-radius:var(--radius-md);background:var(--color-bg);opacity:{{ r.op }};transition:opacity .15s, border-color .15s" style-hover="border-color:var(--color-accent-400);opacity:1">
+<span style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span><span style="font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700);white-space:nowrap">{{ r.tag }}</span></span>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.sub }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+<div style="margin-top:28px;padding-top:18px;border-top:1px solid var(--color-divider);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end">
+<div>
+<div class="card-kicker">{{ selInfo.kicker }}</div>
+<div style="font-family:var(--font-heading);font-weight:400;font-size:30px;line-height:1.1;margin:4px 0 6px">{{ selInfo.title }}</div>
+<p style="margin:0;font-size:14px;color:var(--color-neutral-800);max-width:640px;text-wrap:pretty">{{ selInfo.text }}</p>
+</div>
+<div style="display:flex;gap:8px;flex:none;white-space:nowrap"><button class="btn btn-secondary">{{ selInfo.action }}</button></div>
+</div>
+</div>
+</sc-if>
+
+<sc-if value="{{ idChain }}" hint-placeholder-val="{{ false }}">
+<div style="flex:1;min-height:0;display:grid;grid-template-columns:250px minmax(0,1fr)">
+<nav style="border-right:1px solid var(--color-divider);overflow:auto;padding:18px 0">
+<div class="card-kicker" style="padding:0 20px 6px">Identities</div>
+<sc-for list="{{ chainIdents }}" as="i" hint-placeholder-count="7">
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;flex-direction:column;padding:8px 20px;box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)">
+<span style="font-family:var(--font-heading);font-weight:600;font-size:17px;line-height:1.25;color:{{ i.ink }}">{{ i.name }}</span>
+<span style="font-size:11.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.sub }}</span>
+</button>
+</sc-for>
+</nav>
+<div style="overflow:auto;padding:28px 44px 40px;display:flex;flex-direction:column;gap:24px">
+<div><div class="card-kicker">Identity</div><h1 style="margin:8px 0 0;font-weight:400;font-size:46px;line-height:1.02">{{ ci.name }}</h1></div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) 60px minmax(0,1fr) 60px minmax(0,1fr);align-items:stretch">
+<div style="border:1px solid var(--color-divider);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:8px">
+<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">Hosts · {{ ci.hostCount }}</span>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ ci.hosts }}" as="hn"><span class="tag tag-neutral">{{ hn }}</span></sc-for></div>
+</div>
+<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--color-accent)"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="34" height="10" viewBox="0 0 34 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h31M28 1l4 4-4 4"></path></svg></div>
+<div style="border:1px solid var(--color-accent);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:4px">
+<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">This identity</span>
+<span style="font-family:var(--font-heading);font-weight:600;font-size:20px;line-height:1.2">{{ ci.user }}</span>
+<span style="font-size:12.5px;color:var(--color-neutral-700)">Signs in with {{ ci.authLabel }}</span>
+</div>
+<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--color-accent)"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="34" height="10" viewBox="0 0 34 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h31M28 1l4 4-4 4"></path></svg></div>
+<div style="border:1px solid var(--color-divider);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0">
+<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Keychain · {{ ci.credKind }}</span>
+<span style="font-family:var(--font-heading);font-weight:600;font-size:20px;line-height:1.2">{{ ci.credLabel }}</span>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);word-break:break-all">{{ ci.credFp }}</span>
+</div>
+</div>
+<div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--color-divider);border-bottom:1px solid var(--color-divider);font-size:13.5px;color:var(--color-accent-700)">
+<svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
+<span>{{ ci.impact }}</span>
+</div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:32px">
+<div style="display:flex;flex-direction:column;gap:18px">
+<div class="field"><label>Username</label><input class="input" value="{{ ci.user }}" onChange="{{ onUser }}"></div>
+<div class="field"><label>Authentication</label>
+<div style="display:flex;border:1px solid var(--color-divider);border-radius:var(--radius-md);overflow:hidden">
+<button onClick="{{ segAuth.key.onClick }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:7px 0;font-size:13px;color:{{ segAuth.key.ink }};box-shadow:{{ segAuth.key.sh }}">Key</button>
+<button onClick="{{ segAuth.cert.onClick }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:7px 0;font-size:13px;border-left:1px solid var(--color-divider);color:{{ segAuth.cert.ink }};box-shadow:{{ segAuth.cert.sh }}">Certificate</button>
+<button onClick="{{ segAuth.pw.onClick }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:7px 0;font-size:13px;border-left:1px solid var(--color-divider);color:{{ segAuth.pw.ink }};box-shadow:{{ segAuth.pw.sh }}">Password</button>
+</div>
+</div>
+<sc-if value="{{ ci.hasOthers }}">
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px;color:color-mix(in srgb, var(--color-text) 70%, transparent)">Other identities using {{ ci.credLabel }}</span>
+<div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ ci.others }}" as="o"><button class="tag tag-outline" style="cursor:pointer;background:transparent;font:inherit;font-size:11px" onClick="{{ o.onSelect }}">{{ o.name }}</button></sc-for></div>
+</div>
+</sc-if>
+</div>
+<div class="field"><label>Credential from the keychain</label>
+<div style="display:flex;flex-direction:column;border-top:1px solid var(--color-divider)">
+<sc-for list="{{ credChoices }}" as="c" hint-placeholder-count="3">
+<button onClick="{{ c.onPick }}" style="all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--color-divider)" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)">
+<span style="width:16px;height:16px;border-radius:50%;border:1.5px solid {{ c.dotEdge }};background:{{ c.dotBg }};box-shadow:inset 0 0 0 3px var(--color-bg)"></span>
+<span style="display:flex;flex-direction:column;min-width:0"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25">{{ c.label }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.sub }}</span></span>
+<span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums;white-space:nowrap">{{ c.refs }}</span>
+</button>
+</sc-for>
+</div>
+</div>
+</div>
+</div>
+</div>
+</sc-if>
+</div>
+</sc-if>
+</div>
+
+<sc-if value="{{ tbDrawer }}" hint-placeholder-val="{{ false }}">
+<sc-if value="{{ open }}" hint-placeholder-val="{{ true }}">
+<div style="position:absolute;left:14px;top:14px;bottom:14px;width:330px;z-index:5;display:flex;flex-direction:column;min-height:0;background:var(--color-bg);border:1px solid var(--color-divider);border-radius:var(--radius-lg);box-shadow:var(--shadow-lg)">
+<div style="display:flex;align-items:center;gap:8px;padding:12px 10px 10px 16px">
+<span style="flex:1;font-family:var(--font-heading);font-weight:400;font-size:22px">Toolbox</span>
+<button onClick="{{ toggleOpen }}" title="Fold" class="btn btn-ghost btn-icon" style="width:28px;height:28px;color:var(--color-neutral-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"></path></svg></button>
+</div>
+<div style="padding:0 12px 12px;border-bottom:1px solid var(--color-divider)">
+<div style="display:flex;border:1px solid var(--color-divider);border-radius:var(--radius-md);overflow:hidden">
+<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;color:{{ seg.hosts.ink }};box-shadow:{{ seg.hosts.sh }}">Hosts</button>
+<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.snippets.ink }};box-shadow:{{ seg.snippets.sh }}">Snippets</button>
+<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.sftp.ink }};box-shadow:{{ seg.sftp.sh }}">Files</button>
+<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.ports.ink }};box-shadow:{{ seg.ports.sh }}">Ports</button>
+</div>
+</div>
+<div style="flex:1;min-height:0;overflow:auto"><dc-import name="ToolPanel" tool="{{ tool }}" panel="{{ panel }}" hint-size="100%,420px"></dc-import></div>
+<button onClick="{{ goIdentity }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--color-divider);border-radius:0 0 var(--radius-lg) var(--radius-lg);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:17px">Identities</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ids }}</span></button>
+</div>
+</sc-if>
+<sc-if value="{{ closed }}" hint-placeholder-val="{{ false }}">
+<button onClick="{{ toggleOpen }}" title="Unfold toolbox" style="all:unset;cursor:pointer;position:absolute;left:0;top:24px;z-index:5;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 8px;background:var(--color-bg);border:1px solid var(--color-accent);border-right:none;border-radius:var(--radius-md) 0 0 var(--radius-md);font-family:var(--font-heading);font-weight:600;font-size:16px;color:var(--color-accent-700);box-shadow:var(--shadow-sm)" style-hover="background:var(--color-accent-100)">Toolbox</button>
+</sc-if>
+</sc-if>
+</div>
+</sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props="{&quot;screen&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;signin&quot;,&quot;workspace&quot;,&quot;identity&quot;],&quot;default&quot;:&quot;signin&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Start&quot;},&quot;step&quot;:{&quot;editor&quot;:&quot;int&quot;,&quot;default&quot;:0,&quot;min&quot;:0,&quot;max&quot;:2,&quot;tsType&quot;:&quot;number&quot;,&quot;section&quot;:&quot;Start&quot;},&quot;signin&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;card&quot;,&quot;editorial&quot;,&quot;contents&quot;],&quot;default&quot;:&quot;editorial&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Variants&quot;},&quot;identity&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;columns&quot;,&quot;chain&quot;,&quot;table&quot;,&quot;catalog&quot;,&quot;folio&quot;],&quot;default&quot;:&quot;columns&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Variants&quot;},&quot;toolbox&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;rail&quot;,&quot;spine&quot;,&quot;drawer&quot;],&quot;default&quot;:&quot;rail&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Variants&quot;},&quot;tabs&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;underline&quot;,&quot;index&quot;,&quot;folder&quot;],&quot;default&quot;:&quot;index&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Variants&quot;},&quot;toolOpen&quot;:{&quot;editor&quot;:&quot;boolean&quot;,&quot;default&quot;:true,&quot;tsType&quot;:&quot;boolean&quot;,&quot;section&quot;:&quot;Toolbox&quot;},&quot;tool&quot;:{&quot;editor&quot;:&quot;enum&quot;,&quot;options&quot;:[&quot;hosts&quot;,&quot;snippets&quot;,&quot;sftp&quot;,&quot;ports&quot;],&quot;default&quot;:&quot;hosts&quot;,&quot;tsType&quot;:&quot;string&quot;,&quot;section&quot;:&quot;Toolbox&quot;},&quot;fill&quot;:{&quot;editor&quot;:null,&quot;default&quot;:false,&quot;tsType&quot;:&quot;boolean&quot;}}">
+class Component extends DCLogic {
+  static H = {
+    h1: { id: 'h1', name: 'atlas-web-01', addr: '10.0.4.21', user: 'deploy', group: 'Production', ident: 'i1', path: '/var/www/atlas' },
+    h2: { id: 'h2', name: 'atlas-web-02', addr: '10.0.4.22', user: 'deploy', group: 'Production', ident: 'i1', path: '/var/www/atlas' },
+    h7: { id: 'h7', name: 'atlas-web-03', addr: '10.0.4.23', user: 'deploy', group: 'Production', ident: 'i2', path: '/var/www/atlas' },
+    h3: { id: 'h3', name: 'atlas-db', addr: '10.0.6.10', user: 'postgres', group: 'Production', ident: 'i4', path: '/var/lib/postgresql' },
+    h4: { id: 'h4', name: 'staging-app', addr: '10.2.1.5', user: 'eleanor', group: 'Staging', ident: 'i3', path: '/home/eleanor' },
+    h8: { id: 'h8', name: 'staging-worker', addr: '10.2.1.6', user: 'ops', group: 'Staging', ident: 'i7', path: '/home/ops' },
+    h5: { id: 'h5', name: 'build-02', addr: '192.168.40.12', user: 'ci', group: 'Infrastructure', ident: 'i5', path: '/home/ci' },
+    h6: { id: 'h6', name: 'gw-01', addr: '192.168.40.1', user: 'admin', group: 'Infrastructure', ident: 'i6', path: '/' }
+  };
+  static HORDER = ['h1', 'h2', 'h7', 'h4', 'h3', 'h5', 'h6', 'h8'];
+  static KC = [
+    { id: 'c1', kind: 'key', label: 'deploy-ed25519', algo: 'Ed25519', fp: 'SHA256:q3XvL0b7m2Rk9pTzW4aNcY8eHf1uJdS6gVxOiK5lBnE' },
+    { id: 'c4', kind: 'cert', label: 'atlas-ca-deploy', algo: 'Ed25519 certificate', fp: 'Signed by Atlas CA · valid until 1 Dec 2026' },
+    { id: 'c2', kind: 'key', label: 'eleanor-laptop', algo: 'Ed25519', fp: 'SHA256:Zt8mPq2LwN5cR0yXv7aHd3kJf9sB1eUgT4oQiM6nWzA' },
+    { id: 'c3', kind: 'key', label: 'legacy-rsa', algo: 'RSA 4096', fp: 'SHA256:H4vK9cQe2sY7nB0mLx5aRt8wJd3pF1gZuV6oNiTqE2c' },
+    { id: 'c5', kind: 'pw', label: 'gateway-console', algo: 'Password', fp: '••••••••••••' },
+    { id: 'c6', kind: 'pw', label: 'staging-fallback', algo: 'Password', fp: '••••••••••••' }
+  ];
+  static IDN = [
+    { id: 'i1', name: 'deploy', user: 'deploy', cred: 'c1' },
+    { id: 'i2', name: 'deploy · CA', user: 'deploy', cred: 'c4' },
+    { id: 'i3', name: 'eleanor', user: 'eleanor', cred: 'c2' },
+    { id: 'i4', name: 'postgres', user: 'postgres', cred: 'c3' },
+    { id: 'i5', name: 'ci', user: 'ci', cred: 'c1' },
+    { id: 'i6', name: 'admin', user: 'admin', cred: 'c5' },
+    { id: 'i7', name: 'ops', user: 'ops', cred: 'c6' }
+  ];
+  static T = {
+    h1: [
+      { out: ['Last login: Mon Oct 12 09:14:22 2026 from 10.0.1.8'] },
+      { cmd: 'uptime', out: [' 09:41:07 up 38 days,  4:12,  2 users,  load average: 0.21, 0.18, 0.15'] },
+      { cmd: 'systemctl status nginx --no-pager | head -3', out: ['● nginx.service - A high performance web server', '     Loaded: loaded (/lib/systemd/system/nginx.service; enabled)', '     Active: active (running) since Fri 2026-09-04 05:29:11 UTC'] },
+      { cmd: 'df -h /var', out: ['Filesystem      Size  Used Avail Use% Mounted on', '/dev/nvme0n1p2   80G   31G   46G  41% /var'] },
+      { cmd: 'cd /var/www/atlas && git log --oneline -3', out: ['a41c9e2 Fix cache headers for static assets', '7be03d1 Bump Node to 22.9', '19f2a6c Add health check endpoint'] }
+    ],
+    h3: [
+      { out: ['Last login: Tue Oct 13 08:02:51 2026 from 10.0.1.8'] },
+      { cmd: 'psql -c "select datname, pg_size_pretty(pg_database_size(datname)) from pg_database;"', out: ['  datname  | pg_size_pretty', '-----------+----------------', ' atlas     | 18 GB', ' postgres  | 8433 kB', '(2 rows)'] }
+    ],
+    h5: [
+      { out: ['Last login: Mon Oct 12 17:40:09 2026 from 192.168.40.3'] },
+      { cmd: 'docker compose ps', out: ['NAME              STATUS          PORTS', 'runner-1          Up 3 days', 'runner-2          Up 3 days', 'registry-cache    Up 11 days      0.0.0.0:5000->5000/tcp'] },
+      { cmd: 'uptime', out: [' 17:52:30 up 11 days,  2:03,  1 user,  load average: 1.84, 1.62, 1.40'] }
+    ],
+    def: [{ out: ['Last login: Tue Oct 13 10:01:12 2026 from 10.0.1.8'] }]
+  };
+  static SN = [
+    { name: 'Tail nginx errors', cmd: 'sudo tail -n 20 /var/log/nginx/error.log', out: ['2026/10/13 09:58:12 [warn] 1192#1192: *48211 an upstream response is buffered to a temporary file'] },
+    { name: 'Disk usage by folder', cmd: 'du -sh /var/* | sort -h | tail -4', out: ['1.2G    /var/cache', '3.8G    /var/log', '4.1G    /var/lib', '24G     /var/www'] },
+    { name: 'Restart app service', cmd: 'sudo systemctl restart atlas.service', out: [] },
+    { name: 'Postgres connections', cmd: "psql -c 'select count(*) from pg_stat_activity;'", out: [' count', '-------', '    37', '(1 row)'] },
+    { name: 'Memory snapshot', cmd: 'free -h', out: ['               total        used        free      shared  buff/cache   available', 'Mem:            15Gi       6.1Gi       2.3Gi       412Mi       7.2Gi       8.9Gi'] }
+  ];
+  static FILES = [
+    { name: 'releases', size: '—', dir: true }, { name: 'shared', size: '—', dir: true }, { name: 'logs', size: '—', dir: true },
+    { name: '.env', size: '1.2 KB' }, { name: 'deploy.sh', size: '3.4 KB' }, { name: 'package.json', size: '2.1 KB' },
+    { name: 'README.md', size: '4.8 KB' }, { name: 'ecosystem.config.js', size: '0.9 KB' }
+  ];
+  static FW = [
+    { id: 'f1', name: 'Postgres', kind: 'Local', route: 'localhost:5432 → atlas-db:5432' },
+    { id: 'f2', name: 'Grafana', kind: 'Local', route: 'localhost:3000 → 10.0.8.4:3000' },
+    { id: 'f3', name: 'Webhook relay', kind: 'Remote', route: '0.0.0.0:9000 → localhost:9000' }
+  ];
+  static IDS = [
+    { id: 'k1', kind: 'key', name: 'Deploy — Production', algo: 'Ed25519', user: 'deploy', fp: 'SHA256:q3XvL0b7m2Rk9pTzW4aNcY8eHf1uJdS6gVxOiK5lBnE', created: '12 Mar 2026', pass: 'Protected', hosts: ['atlas-web-01', 'atlas-web-02'], pub: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIGq3XvL0b7m2Rk9pTzW4aNcY8eHf1uJdS6gVxOiK5lBnE deploy@postern', note: 'Used by the deploy pipeline and for hands-on access to the Atlas web tier.' },
+    { id: 'k2', kind: 'key', name: 'Personal', algo: 'Ed25519', user: 'eleanor', fp: 'SHA256:Zt8mPq2LwN5cR0yXv7aHd3kJf9sB1eUgT4oQiM6nWzA', created: '2 Jan 2025', pass: 'Protected', hosts: ['staging-app', 'build-02'], pub: 'ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIJZt8mPq2LwN5cR0yXv7aHd3kJf9sB1eUgT4oQiM6nWzA eleanor@marlow-laptop', note: 'My own key for the staging box and the build machine.' },
+    { id: 'k3', kind: 'key', name: 'Database admin', algo: 'RSA 4096', user: 'postgres', fp: 'SHA256:H4vK9cQe2sY7nB0mLx5aRt8wJd3pF1gZuV6oNiTqE2c', created: '19 Aug 2023', pass: 'None', hosts: ['atlas-db'], pub: 'ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAACAQC7H4vK9cQe2sY7nB0mLx5aRt8wJd3pF1gZuV6oNiTqE2cR0yXv7aHd3kJf9sB1eUgT4oQiM6nWzA postgres@atlas', note: 'Older RSA key kept for the database host. Due to be replaced with Ed25519.' },
+    { id: 'p1', kind: 'pw', name: 'Gateway admin', user: 'admin', secret: 'harbour-Lantern-82', created: '4 May 2024', hosts: ['gw-01'], note: 'Router console login. The device does not accept keys.' },
+    { id: 'p2', kind: 'pw', name: 'Staging shared', user: 'ops', secret: 'q7!Fenwick-Slate', created: '30 Jun 2025', hosts: ['staging-app'], note: 'Shared fallback login for the staging box.' }
+  ];
+  static SYNC = [
+    { k: 'hosts', name: 'Hosts', desc: 'Addresses, ports, groups and per-host settings', count: '24' },
+    { k: 'ids', name: 'Identities & keys', desc: 'Private keys and passwords, sealed with your vault passphrase', count: '5' },
+    { k: 'snippets', name: 'Snippets', desc: 'Saved commands and scripts', count: '12' },
+    { k: 'known', name: 'Known hosts', desc: 'Trusted host fingerprints', count: '61' },
+    { k: 'themes', name: 'Themes & settings', desc: 'Terminal colours, fonts and preferences', count: '' }
+  ];
+  termRef = React.createRef();
+  inputRef = React.createRef();
+  state = {
+    screen: null, step: null, open: null, tool: null,
+    tabs: [{ id: 't1', host: 'h1' }, { id: 't2', host: 'h3' }, { id: 't3', host: 'h5' }],
+    active: 't1', sel: 'k1', reveal: false, copied: false,
+    sync: { hosts: true, ids: true, snippets: true, known: true, themes: false },
+    fw: { f1: true, f2: false, f3: true },
+    drag: null, over: null, extra: {}, cleared: {}, seq: 4,
+    idSel: { t: 'i', id: 'i1' }, identCred: {}, identUser: {}, links: null
+  };
+  colsRef = React.createRef();
+  measure() {
+    const root = this.colsRef.current;
+    if (!root) return;
+    if (this._roEl !== root && window.ResizeObserver) {
+      if (this._ro) this._ro.disconnect();
+      this._ro = new ResizeObserver(() => this.measure());
+      this._ro.observe(root); this._roEl = root;
+    }
+    const pos = {};
+    root.querySelectorAll('[data-node]').forEach(el => { pos[el.getAttribute('data-node')] = { l: el.offsetLeft, r: el.offsetLeft + el.offsetWidth, y: el.offsetTop + el.offsetHeight / 2 }; });
+    const links = (this._linkDefs || []).map(([a, b, on]) => {
+      const p = pos[a], q = pos[b]; if (!p || !q) return null;
+      const dx = (q.l - p.r) / 2;
+      return { d: `M${p.r} ${p.y} C${p.r + dx} ${p.y}, ${q.l - dx} ${q.y}, ${q.l} ${q.y}`, on, x: q.l, y: q.y };
+    }).filter(Boolean).sort((a, b) => a.on - b.on);
+    const k = JSON.stringify(links);
+    if (k !== this._lk) { this._lk = k; this.setState({ links }); }
+  }
+  componentWillUnmount() { if (this._ro) this._ro.disconnect(); }
+  get screen() { return this.state.screen ?? this.props.screen ?? 'signin'; }
+  get step() { return this.state.step ?? this.props.step ?? 0; }
+  get open() { return this.state.open ?? this.props.toolOpen ?? true; }
+  get tool() { return this.state.tool ?? this.props.tool ?? 'hosts'; }
+  componentDidMount() { this.scrollEnd(); this.measure(); if (document.fonts) document.fonts.ready.then(() => { this._lk = null; this.measure(); }); }
+  componentDidUpdate(pp) {
+    const p = this.props;
+    if (pp.screen !== p.screen || pp.step !== p.step) this.setState({ screen: null, step: null });
+    if (pp.toolOpen !== p.toolOpen || pp.tool !== p.tool) this.setState({ open: null, tool: null });
+    if (this._scroll) { this._scroll = false; this.scrollEnd(); }
+    this.measure();
+  }
+  scrollEnd() { const el = this.termRef.current; if (el) el.scrollTop = el.scrollHeight; }
+  openHost(hid) {
+    const ex = this.state.tabs.find(t => t.host === hid);
+    this._scroll = true;
+    if (ex) return this.setState({ active: ex.id, screen: 'workspace' });
+    this.setState(s => { const id = 't' + s.seq; return { tabs: [...s.tabs, { id, host: hid }], active: id, seq: s.seq + 1, screen: 'workspace' }; });
+  }
+  closeTab(id) {
+    this.setState(s => {
+      const i = s.tabs.findIndex(t => t.id === id);
+      const tabs = s.tabs.filter(t => t.id !== id);
+      let active = s.active;
+      if (active === id) active = tabs.length ? tabs[Math.min(i, tabs.length - 1)].id : null;
+      return { tabs, active };
+    });
+  }
+  moveTab(from, to) {
+    if (!from || from === to) return this.setState({ drag: null, over: null });
+    this.setState(s => {
+      const tabs = [...s.tabs];
+      const fi = tabs.findIndex(t => t.id === from), ti = tabs.findIndex(t => t.id === to);
+      const [it] = tabs.splice(fi, 1);
+      tabs.splice(ti, 0, it);
+      return { tabs, drag: null, over: null };
+    });
+  }
+  append(entry) {
+    let tid = this.state.active;
+    if (!tid) { this.openHost('h1'); tid = 't' + this.state.seq; }
+    this._scroll = true;
+    this.setState(s => ({ extra: { ...s.extra, [tid]: [...(s.extra[tid] || []), entry] } }));
+  }
+  pick(k) {
+    const tb = this.props.toolbox ?? 'rail';
+    if (tb === 'rail' && this.open && this.tool === k) return this.setState({ open: false });
+    this.setState({ open: true, tool: k });
+  }
+  fake(cmd, h) {
+    const c = cmd.split(/\s+/)[0];
+    const m = { whoami: [h.user], hostname: [h.name], pwd: [h.path], date: ['Tue Oct 13 10:02:44 UTC 2026'], ls: ['logs  releases  shared  deploy.sh  package.json  README.md'] };
+    return m[c] || [`${c}: no output in this prototype`];
+  }
+  renderVals() {
+    const s = this.state, H = Component.H, C = Component;
+    const screen = this.screen, step = this.step, open = this.open, tool = this.tool;
+    const si = this.props.signin ?? 'editorial', idv = this.props.identity ?? 'columns', tb = this.props.toolbox ?? 'rail', tv = this.props.tabs ?? 'index';
+    const A = 'var(--color-accent)', INK = 'var(--color-text)', MUTE = 'var(--color-neutral-700)', T0 = 'transparent';
+    const fi = s.tabs.findIndex(t => t.id === s.drag);
+    const tabs = s.tabs.map((t, i) => {
+      const h = H[t.host], act = t.id === s.active && screen === 'workspace';
+      const tgt = s.drag && s.over === t.id && s.drag !== t.id;
+      return {
+        id: t.id, name: h.name, sub: `${h.user}@${h.addr}`, num: String(i + 1).padStart(2, '0'),
+        ink: act ? INK : MUTE, icon: act ? A : 'var(--color-neutral-500)', rule: act ? A : T0,
+        bg: act ? 'var(--color-bg)' : T0, edge: act ? 'var(--color-divider)' : T0,
+        op: s.drag === t.id ? 0.4 : 1,
+        dropL: tgt && fi > i ? A : T0, dropR: tgt && fi < i ? A : T0,
+        onClick: () => { this._scroll = true; this.setState({ active: t.id, screen: 'workspace' }); },
+        onClose: e => { e.stopPropagation(); this.closeTab(t.id); },
+        onDragStart: e => { e.dataTransfer.effectAllowed = 'move'; try { e.dataTransfer.setData('text/plain', t.id); } catch (_) {} this.setState({ drag: t.id }); },
+        onDragOver: e => { e.preventDefault(); if (this.state.over !== t.id) this.setState({ over: t.id }); },
+        onDrop: e => { e.preventDefault(); this.moveTab(this.state.drag, t.id); },
+        onDragEnd: () => this.setState({ drag: null, over: null })
+      };
+    });
+    const curTab = s.tabs.find(t => t.id === s.active);
+    const host = curTab ? H[curTab.host] : null;
+    const prompt = host ? `${(s.identUser[host.ident] ?? C.IDN.find(i => i.id === host.ident).user)}@${host.name}:~$` : '';
+    const base = curTab && !s.cleared[curTab.id] ? (C.T[curTab.host] || C.T.def) : [];
+    const lines = curTab ? [...base, ...(s.extra[curTab.id] || [])].map(e => ({ hasCmd: !!e.cmd, prompt, cmd: e.cmd || '', out: e.out || [] })) : [];
+    const groups = ['Production', 'Staging', 'Infrastructure'];
+    const panel = {
+      hostGroups: groups.map(g => ({ name: g, hosts: Object.values(H).filter(h => h.group === g).map(h => ({ ...h, rule: host && host.id === h.id ? A : T0, onOpen: () => this.openHost(h.id) })) })),
+      snippets: C.SN.map(sn => ({ ...sn, onRun: () => this.append({ cmd: sn.cmd, out: sn.out }) })),
+      files: C.FILES.map(f => ({ ...f, dir: !!f.dir, file: !f.dir })),
+      sftpPath: host ? `${host.user}@${host.name}:${host.path}` : '/',
+      forwards: C.FW.map(f => { const on = s.fw[f.id]; return { ...f, track: on ? A : 'var(--color-neutral-400)', knob: on ? A : 'var(--color-neutral-400)', knobX: on ? '16px' : '2px', onToggle: () => this.setState(st => ({ fw: { ...st.fw, [f.id]: !st.fw[f.id] } })) }; })
+    };
+    const tools = ['hosts', 'snippets', 'sftp', 'ports'];
+    const rail = {}, acc = {}, seg = {}, pick = {};
+    tools.forEach(k => {
+      const on = open && tool === k;
+      rail[k] = { ink: on ? A : MUTE, bg: on ? 'color-mix(in srgb, var(--color-accent) 10%, transparent)' : T0 };
+      acc[k] = { on: tool === k, ink: tool === k ? A : INK };
+      seg[k] = { ink: tool === k ? A : INK, sh: tool === k ? 'inset 0 0 0 1px var(--color-accent)' : 'none' };
+      pick[k] = () => this.pick(k);
+    });
+    const labels = { hosts: 'Hosts', snippets: 'Snippets', sftp: 'Files · SFTP', ports: 'Port forwarding' };
+    const counts = { hosts: Object.keys(H).length, snippets: C.SN.length, sftp: C.FILES.length, ports: C.FW.length, ids: C.IDS.length };
+    const idsAll = C.IDS.map((d, i) => {
+      const sel = d.id === s.sel, isKey = d.kind === 'key';
+      return {
+        ...d, isKey, isPw: !isKey, num: String(i + 1).padStart(2, '0'),
+        typeLabel: isKey ? `${d.algo} key` : 'Password',
+        line: isKey ? d.fp : `${d.user} · ••••••••••••`,
+        n: d.hosts.length, bg: sel ? 'color-mix(in srgb, var(--color-accent) 7%, transparent)' : T0,
+        rule: sel ? A : T0, ink: sel ? A : INK,
+        cardEdge: sel ? A : 'var(--color-divider)', cardShadow: sel ? 'var(--shadow-md)' : 'none',
+        onSelect: () => this.setState({ sel: d.id, reveal: false, copied: false })
+      };
+    });
+    const c0 = idsAll.find(d => d.id === s.sel) || idsAll[0];
+    const cur = { ...c0, secretShown: c0.isPw ? (s.reveal ? c0.secret : '••••••••••••') : '', thirdLabel: c0.isKey ? 'Passphrase' : 'Type', thirdVal: c0.isKey ? c0.pass : 'Password' };
+    const stepsDef = [['I', 'Sign in'], ['II', 'Unlock the vault'], ['III', 'Choose what to sync']];
+    // Host → Identity → Credential reference model
+    const IDN = C.IDN.map(i => ({ ...i, cred: s.identCred[i.id] ?? i.cred, user: s.identUser[i.id] ?? i.user }));
+    const IDm = Object.fromEntries(IDN.map(i => [i.id, i]));
+    const KCm = Object.fromEntries(C.KC.map(k => [k.id, k]));
+    const kindName = { key: 'Key', cert: 'Certificate', pw: 'Password' };
+    const authOf = k => k.kind === 'key' ? `the ${k.algo} key ${k.label}` : k.kind === 'cert' ? `the certificate ${k.label}` : `the password ${k.label}`;
+    const hostsOfIdent = iid => C.HORDER.filter(h => H[h].ident === iid);
+    const identsOfCred = cid => IDN.filter(i => i.cred === cid);
+    const sel = s.idSel;
+    const hH = new Set(), hI = new Set(), hC = new Set();
+    if (sel.t === 'i') { hI.add(sel.id); hC.add(IDm[sel.id].cred); hostsOfIdent(sel.id).forEach(h => hH.add(h)); }
+    if (sel.t === 'c') { hC.add(sel.id); identsOfCred(sel.id).forEach(i => { hI.add(i.id); hostsOfIdent(i.id).forEach(h => hH.add(h)); }); }
+    if (sel.t === 'h') { hH.add(sel.id); const iid = H[sel.id].ident; hI.add(iid); hC.add(IDm[iid].cred); }
+    const row = (t, id, on, title, sub, tag) => {
+      const prim = sel.t === t && sel.id === id;
+      return { node: `${t}:${id}`, title, sub, tag, op: on ? 1 : 0.42, ink: prim ? A : INK, edge: prim ? A : on ? 'var(--color-accent-400)' : 'var(--color-divider)', onSelect: () => this.setState({ idSel: { t, id } }) };
+    };
+    const gHosts = C.HORDER.map(h => row('h', h, hH.has(h), H[h].name, `${H[h].addr}`, ''));
+    const gIdents = IDN.map(i => row('i', i.id, hI.has(i.id), i.name, `${i.user} · ${KCm[i.cred].label}`, kindName[KCm[i.cred].kind]));
+    const gCreds = C.KC.map(k => row('c', k.id, hC.has(k.id), k.label, k.kind === 'key' ? `${k.algo} · ${k.fp.slice(7, 23)}…` : k.fp, kindName[k.kind]));
+    this._linkDefs = [
+      ...C.HORDER.map(h => [`h:${h}`, `i:${H[h].ident}`, hH.has(h) && hI.has(H[h].ident) ? 1 : 0]),
+      ...IDN.map(i => [`i:${i.id}`, `c:${i.cred}`, hI.has(i.id) && hC.has(i.cred) ? 1 : 0])
+    ];
+    const linksSvg = s.links ? React.createElement('svg', { width: '100%', height: '100%', style: { position: 'absolute', inset: 0, pointerEvents: 'none', overflow: 'visible', zIndex: 0 } },
+      s.links.map((l, i) => React.createElement('g', { key: i },
+        React.createElement('path', { d: l.d, fill: 'none', stroke: l.on ? 'var(--color-accent)' : 'var(--color-neutral-300)', strokeWidth: l.on ? 1.4 : 1 }),
+        l.on ? React.createElement('circle', { cx: l.x, cy: l.y, r: 2.5, fill: 'var(--color-accent)' }) : null))) : null;
+    const names = arr => arr.length <= 1 ? arr.join('') : arr.slice(0, -1).join(', ') + ' and ' + arr[arr.length - 1];
+    const plural = (n, w) => `${n} ${w}${n === 1 ? '' : 's'}`;
+    let selInfo;
+    if (sel.t === 'i') {
+      const i = IDm[sel.id], k = KCm[i.cred], hs = hostsOfIdent(i.id).map(h => H[h].name);
+      selInfo = { kicker: 'Identity', title: i.name, action: 'Edit identity', text: `Signs in as ${i.user} with ${authOf(k)}. Referenced by ${plural(hs.length, 'host')}, so a change here applies to ${names(hs)}.` };
+    } else if (sel.t === 'c') {
+      const k = KCm[sel.id], is = identsOfCred(k.id), hc = is.reduce((n, i) => n + hostsOfIdent(i.id).length, 0);
+      selInfo = { kicker: `Keychain · ${kindName[k.kind]}`, title: k.label, action: k.kind === 'pw' ? 'Change password' : 'Rotate', text: is.length ? `Referenced by ${plural(is.length, 'identity').replace('identitys', 'identities')} (${names(is.map(i => i.name))}) across ${plural(hc, 'host')}. Replacing it updates every one of them.` : 'Not referenced by any identity yet.' };
+    } else {
+      const h = H[sel.id], i = IDm[h.ident], k = KCm[i.cred];
+      selInfo = { kicker: 'Host', title: h.name, action: 'Change identity', text: `Connects through the identity ${i.name}, which signs in as ${i.user} with ${authOf(k)}.` };
+    }
+    const ciId = sel.t === 'i' ? sel.id : sel.t === 'h' ? H[sel.id].ident : (identsOfCred(sel.id)[0] || IDN[0]).id;
+    const ciI = IDm[ciId], ciK = KCm[ciI.cred], ciHosts = hostsOfIdent(ciId).map(h => H[h].name);
+    const others = identsOfCred(ciI.cred).filter(i => i.id !== ciId);
+    const ci = {
+      ...ciI, hosts: ciHosts, hostCount: ciHosts.length, credKind: kindName[ciK.kind], credLabel: ciK.label, credFp: ciK.kind === 'key' ? `${ciK.algo} · ${ciK.fp}` : ciK.fp,
+      authLabel: ciK.kind === 'key' ? `${ciK.algo} key` : kindName[ciK.kind].toLowerCase(),
+      impact: ciHosts.length ? `Edits to this identity apply to ${plural(ciHosts.length, 'host')}: ${ciHosts.join(', ')}.` : 'No hosts reference this identity yet.',
+      others: others.map(o => ({ name: o.name, onSelect: () => this.setState({ idSel: { t: 'i', id: o.id } }) })), hasOthers: others.length > 0
+    };
+    const setCred = cid => this.setState(st => ({ identCred: { ...st.identCred, [ciId]: cid } }));
+    const segAuth = {};
+    ['key', 'cert', 'pw'].forEach(kd => { const on = ciK.kind === kd; segAuth[kd] = { ink: on ? A : INK, sh: on ? 'inset 0 0 0 1px var(--color-accent)' : 'none', onClick: () => { if (!on) setCred(C.KC.find(k => k.kind === kd).id); } }; });
+    const credChoices = C.KC.filter(k => k.kind === ciK.kind).map(k => { const on = k.id === ciI.cred, n = identsOfCred(k.id).length; return { label: k.label, sub: k.kind === 'key' ? `${k.algo} · ${k.fp}` : k.fp, refs: n ? `used by ${n}` : 'unused', dotEdge: on ? A : 'var(--color-neutral-400)', dotBg: on ? A : 'transparent', onPick: () => setCred(k.id) }; });
+    const chainIdents = IDN.map(i => ({ name: i.name, sub: `${i.user} · ${KCm[i.cred].label}`, ink: i.id === ciId ? A : INK, rule: i.id === ciId ? A : T0, onSelect: () => this.setState({ idSel: { t: 'i', id: i.id } }) }));
+    const isNewId = idv === 'columns' || idv === 'chain';
+    const hIdent = host ? IDm[host.ident] : null;
+    return {
+      frameH: this.props.fill ? '100%' : '100vh',
+      isAuth: screen === 'signin', isApp: screen !== 'signin',
+      siCard: si === 'card', siEditorial: si === 'editorial', siContents: si === 'contents',
+      step, ghost: stepsDef[step][0],
+      stepMarks: [0, 1, 2].map(i => ({ c: i <= step ? A : 'var(--color-neutral-300)' })),
+      stepsList: stepsDef.map(([n, label], i) => ({ n, label, ink: i <= step ? INK : 'var(--color-neutral-600)', state: i < step ? 'Done' : i === step ? 'Now' : '' })),
+      syncItems: C.SYNC.map(it => ({ ...it, on: s.sync[it.k], box: s.sync[it.k] ? A : 'var(--color-neutral-400)', onToggle: () => this.setState(st => ({ sync: { ...st.sync, [it.k]: !st.sync[it.k] } })) })),
+      onNext: () => step < 2 ? this.setState({ step: step + 1 }) : this.setState({ screen: 'workspace', step: 0 }),
+      onBack: () => this.setState({ step: Math.max(0, step - 1) }),
+      tabsUnderline: tv === 'underline', tabsIndex: tv === 'index', tabsFolder: tv === 'folder', tabs,
+      newTab: () => this.setState({ open: true, tool: 'hosts', screen: 'workspace' }),
+      goIdentity: () => this.setState({ screen: 'identity' }),
+      idBtn: screen === 'identity' ? { ink: A, rule: A, bg: 'color-mix(in srgb, var(--color-accent) 10%, transparent)' } : { ink: MUTE, rule: T0, bg: T0 },
+      tbRail: tb === 'rail', tbSpine: tb === 'spine', tbDrawer: tb === 'drawer', open, closed: !open, tool,
+      toggleOpen: () => this.setState({ open: !open }),
+      rail, acc, seg, pick, panel, counts, toolLabel: labels[tool], toolCount: `${counts[tool]} items`,
+      isTerm: screen === 'workspace', hasSession: !!curTab, noSession: !curTab,
+      termPadL: tb === 'drawer' && open ? '372px' : '28px', termPadR: '28px',
+      idPadL: tb === 'drawer' && open ? '344px' : '0px',
+      termRef: this.termRef, inputRef: this.inputRef, lines, prompt,
+      focusTerm: () => { const sel = window.getSelection && window.getSelection(); if (!sel || !String(sel)) this.inputRef.current && this.inputRef.current.focus(); },
+      onTermKey: e => {
+        if (e.key !== 'Enter' || !host) return;
+        const v = e.target.value.trim(); e.target.value = '';
+        if (!v) return this.append({ cmd: ' ', out: [] });
+        if (v === 'clear') { this._scroll = true; return this.setState(st => ({ cleared: { ...st.cleared, [curTab.id]: true }, extra: { ...st.extra, [curTab.id]: [] } })); }
+        this.append({ cmd: v, out: this.fake(v, host) });
+      },
+      status: host ? { who: `${hIdent.user}@${host.name}`, addr: `${host.addr}:22`, idn: `${hIdent.name} → ${KCm[hIdent.cred].label}` } : { who: '', addr: '', idn: '' },
+      idColumns: idv === 'columns', idChain: idv === 'chain',
+      idIntro: isNewId ? 'Hosts reference an identity. An identity is a username plus one credential from the keychain.' : 'Keys and passwords Postern uses to sign in to your hosts.',
+      nHosts: C.HORDER.length, nIdents: IDN.length, nCreds: C.KC.length,
+      gHosts, gIdents, gCreds, colsRef: this.colsRef, linksSvg, selInfo,
+      ci, segAuth, credChoices, chainIdents,
+      onUser: e => { const v = e.target.value; this.setState(st => ({ identUser: { ...st.identUser, [ciId]: v } })); },
+      isIdentity: screen === 'identity',
+      idTable: idv === 'table', idCatalog: idv === 'catalog', idFolio: idv === 'folio',
+      ids: idsAll, keys: idsAll.filter(d => d.isKey), pws: idsAll.filter(d => d.isPw), cur,
+      idCounts: isNewId ? `${IDN.length} identities · ${C.KC.length} credentials` : `${idsAll.filter(d => d.isKey).length} keys · ${idsAll.filter(d => d.isPw).length} passwords`,
+      toggleReveal: () => this.setState({ reveal: !s.reveal }), revealLabel: s.reveal ? 'Hide' : 'Reveal',
+      copyPub: () => { try { navigator.clipboard && navigator.clipboard.writeText(cur.pub); } catch (_) {} this.setState({ copied: true }); clearTimeout(this._ct); this._ct = setTimeout(() => this.setState({ copied: false }), 1600); },
+      copyLabel: s.copied ? 'Copied' : 'Copy'
+    };
+  }
+}
+</script>
+</body>
+</html>

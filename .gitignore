@@ -1,0 +1,29 @@
+node_modules/
+out/
+release/
+artifacts/
+.env
+.env.*
+*.log
+*.postern
+*.tmp
+
+# Local caches and OS metadata
+coverage/
+.cache/
+.vite/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Local credentials, signing certificates and workspace data
+*.pem
+*.key
+*.p12
+*.pfx
+id_rsa*
+id_ecdsa*
+id_ed25519*
+/workspace.json
+/workspace.json.*

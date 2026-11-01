@@ -1,0 +1,84 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<meta name="design_doc_mode" content="canvas">
+<link rel="stylesheet" href="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/styles.css">
+<script src="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/_ds_bundle.js"></script>
+<style>body{margin:0;background:#e6e4e1;font-family:var(--font-body)}a{color:var(--color-accent)}a:hover{color:var(--color-accent-600)}.dv-turn{padding:40px 44px 32px;border-bottom:1px solid rgba(0,0,0,.08);scroll-margin-top:16px}.dv-thd{display:flex;align-items:baseline;gap:10px;margin:0 0 20px}.dv-tid{font:600 10px ui-monospace,Menlo,monospace;padding:3px 7px;background:#1a1a1a;color:#fff;border-radius:4px;text-decoration:none}.dv-tname{font:600 13px/1.2 system-ui,sans-serif;color:#1a1a1a}.dv-row{margin:0 0 36px}.dv-rowh{font:600 12px/1.2 system-ui,sans-serif;color:rgba(0,0,0,.6);margin:0 0 12px;letter-spacing:.04em;text-transform:uppercase}.dv-opts{display:flex;flex-wrap:wrap;gap:28px;align-items:flex-start}.dv-opt{flex:none;display:flex;flex-direction:column;gap:9px;scroll-margin-top:16px}.dv-oid{font:600 10.5px ui-monospace,Menlo,monospace;padding:3px 7px;background:rgba(0,0,0,.08);color:#1a1a1a;border-radius:5px;text-decoration:none}.dv-olabel{display:flex;align-items:baseline;gap:8px;font:400 12px/1.3 system-ui,sans-serif;color:rgba(0,0,0,.6)}.dv-card{max-width:100%;background:#fff;border:1px solid rgba(0,0,0,.1);border-radius:8px;box-shadow:0 1px 3px rgba(0,0,0,.08);overflow:hidden;width:1280px;height:800px}.dv-opt:target .dv-oid{background:#2a78d6;color:#fff}.dv-next{margin:6px 0 0;font:12px/1.5 system-ui,sans-serif;color:rgba(0,0,0,.5)}.dv-notes{max-width:880px;font:13px/1.6 system-ui,sans-serif;color:rgba(0,0,0,.7);margin:0 0 32px}.dv-notes ul{margin:6px 0 0;padding-left:18px}</style>
+</helmet>
+<section class="dv-turn" id="t2">
+<div class="dv-thd"><a class="dv-tid" href="#t2">2</a><span class="dv-tname">Identities as references: Host → Identity → Keychain (replaces <a class="dv-oid" href="#1g">1g</a>–<a class="dv-oid" href="#1i">1i</a>)</span></div>
+<div class="dv-notes">An identity is a username plus one credential. Hosts reference an identity, and an identity references a key, certificate or password in the keychain. In the sample data, <b>deploy</b> serves two hosts, and the key <b>deploy-ed25519</b> is shared by the <b>deploy</b> and <b>ci</b> identities. Click any item to trace its references. In <a class="dv-oid" href="#2b">2b</a>, changing the credential redraws the chain.</div>
+<div class="dv-opts">
+<div class="dv-opt" id="2a"><div class="dv-olabel"><a class="dv-oid" href="#2a">2a</a>Three columns joined by live reference lines</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="identity" identity="columns" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="2b"><div class="dv-olabel"><a class="dv-oid" href="#2b">2b</a>Identity editor showing its chain and impact</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="identity" identity="chain" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+</div>
+<p class="dv-next">Try next: "select a key in <a class="dv-oid" href="#2a">2a</a> to edit it in <a class="dv-oid" href="#2b">2b</a>" · "add a Keychain page for managing credentials directly" · "pick an identity in the host editor"</p>
+</section>
+<section class="dv-turn" id="t1">
+<div class="dv-thd"><a class="dv-tid" href="#t1">1</a><span class="dv-tname">Postern: a desktop SSH client in the Classical system</span></div>
+<div class="dv-notes">
+Every frame is the live prototype and you can click through it. Open <a href="PosternApp.dc.html">PosternApp.dc.html</a> on its own to use the full flow (sign in, unlock vault, choose sync, workspace). Tweaks there switch between the variants.
+<ul>
+<li>Assumptions: email + password sign-in only. Sync is end-to-end encrypted behind a vault passphrase. Identities are SSH keys and passwords. The toolbox (left) holds Hosts, Snippets, SFTP and Port forwarding. Tabs can be dragged to reorder.</li>
+<li>Window chrome is neutral: a quiet strip with generic window controls. The terminal sits on the paper ground and uses IBM Plex Mono, the one exception to the serif-only rule.</li>
+<li>Try it: click a host to open a tab, Run a snippet, type in the terminal (<code>whoami</code>, <code>ls</code>, <code>clear</code>), drag tabs, and fold the toolbox.</li>
+</ul>
+</div>
+
+<div class="dv-row">
+<div class="dv-rowh">Sign in</div>
+<div class="dv-opts">
+<div class="dv-opt" id="1a"><div class="dv-olabel"><a class="dv-oid" href="#1a">1a</a>Centred card, the conventional form</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="signin" signin="card" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1b"><div class="dv-olabel"><a class="dv-oid" href="#1b">1b</a>Editorial split with a display headline</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="signin" signin="editorial" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1c"><div class="dv-olabel"><a class="dv-oid" href="#1c">1c</a>Contents page: the setup steps as a table of contents</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="signin" signin="contents" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+</div>
+</div>
+
+<div class="dv-row">
+<div class="dv-rowh">Cloud sync (step III of each sign-in flow)</div>
+<div class="dv-opts">
+<div class="dv-opt" id="1d"><div class="dv-olabel"><a class="dv-oid" href="#1d">1d</a>Sync choices in <a class="dv-oid" href="#1a">1a</a></div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="signin" step="{{ 2 }}" signin="card" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1e"><div class="dv-olabel"><a class="dv-oid" href="#1e">1e</a>Vault unlock (E2E) in <a class="dv-oid" href="#1b">1b</a></div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="signin" step="{{ 1 }}" signin="editorial" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1f"><div class="dv-olabel"><a class="dv-oid" href="#1f">1f</a>Sync choices in <a class="dv-oid" href="#1c">1c</a></div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="signin" step="{{ 2 }}" signin="contents" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+</div>
+</div>
+
+<div class="dv-row">
+<div class="dv-rowh">Identities</div>
+<div class="dv-opts">
+<div class="dv-opt" id="1g"><div class="dv-olabel"><a class="dv-oid" href="#1g">1g</a>Table with a detail pane</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="identity" identity="table" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1h"><div class="dv-olabel"><a class="dv-oid" href="#1h">1h</a>Catalogue cards</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="identity" identity="catalog" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1i"><div class="dv-olabel"><a class="dv-oid" href="#1i">1i</a>Folio: index on the left, one identity per page</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="identity" identity="folio" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+</div>
+</div>
+
+<div class="dv-row">
+<div class="dv-rowh">Foldable toolbox</div>
+<div class="dv-opts">
+<div class="dv-opt" id="1j"><div class="dv-olabel"><a class="dv-oid" href="#1j">1j</a>Icon rail and panel; folds back to the rail</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="workspace" toolbox="rail" tabs="underline" tool="snippets" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1k"><div class="dv-olabel"><a class="dv-oid" href="#1k">1k</a>Numbered accordion; folds to a book spine</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="workspace" toolbox="spine" tabs="underline" tool="hosts" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1l"><div class="dv-olabel"><a class="dv-oid" href="#1l">1l</a>Floating drawer; folds to a bookmark tab</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="workspace" toolbox="drawer" tabs="underline" tool="sftp" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+</div>
+</div>
+
+<div class="dv-row">
+<div class="dv-rowh">Top tabs (drag to reorder)</div>
+<div class="dv-opts">
+<div class="dv-opt" id="1m"><div class="dv-olabel"><a class="dv-oid" href="#1m">1m</a>Underline: compact, accent rule under the active tab</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="workspace" tabs="underline" toolbox="rail" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1n"><div class="dv-olabel"><a class="dv-oid" href="#1n">1n</a>Index: numbered serif tabs, rule on top</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="workspace" tabs="index" toolbox="rail" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+<div class="dv-opt" id="1o"><div class="dv-olabel"><a class="dv-oid" href="#1o">1o</a>Folder: two-line tabs that join the page below</div><div class="dv-card"><dc-import name="PosternApp" fill="{{ true }}" screen="workspace" tabs="folder" toolbox="rail" tool-open="{{ false }}" style="width:1280px;height:800px;display:block" hint-size="1280px,800px"></dc-import></div></div>
+</div>
+</div>
+<p class="dv-next">Try next: "combine <a class="dv-oid" href="#1b">1b</a>, <a class="dv-oid" href="#1i">1i</a>, <a class="dv-oid" href="#1k">1k</a> and <a class="dv-oid" href="#1n">1n</a>" · "add a host editor" · "show the sync status popover"</p>
+</section>
+</x-dc>
+</body>
+</html>
