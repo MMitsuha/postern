@@ -27,11 +27,11 @@
 
 | 标签 | 执行器 | 要求 |
 | --- | --- | --- |
-| `linux` | Docker | 可拉取 `node:24-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；建议 4 CPU / 8 GB |
+| `docker` | Docker | 可拉取 `node:24-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；建议 4 CPU / 8 GB |
 | `macos` | Shell | macOS 13+、Node.js 24、Xcode Command Line Tools；签名/公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
 | `windows` | Shell | Windows 10/11、Node.js 24、PowerShell；electron-builder 会下载 NSIS；签名可选 |
 
-`linux:package` 和 `linux:e2e` 使用 Docker 镜像；macOS/Windows 使用 shell 执行器。三平台安装包体积较大，请把 GitLab 项目的 **Maximum artifacts size** 配到至少 300 MB/任务（或启用对象存储）；否则 package 任务的 artifact 上传会失败。如果希望避免每次安装 Electron 依赖，建议预先在运行器上缓存 npm 和 Electron（流水线已配置 `.npm/`、`.cache/electron/`、`.cache/electron-builder/` 缓存键）。
+`verify`、`linux:package`、`linux:e2e` 等 Docker 任务使用 `docker` 标签；macOS/Windows 使用 shell 执行器。三平台安装包体积较大，请把 GitLab 项目的 **Maximum artifacts size** 配到至少 300 MB/任务（或启用对象存储）；否则 package 任务的 artifact 上传会失败。如果希望避免每次安装 Electron 依赖，建议预先在运行器上缓存 npm 和 Electron（流水线已配置 `.npm/`、`.cache/electron/`、`.cache/electron-builder/` 缓存键）。
 
 ## CI/CD 变量
 

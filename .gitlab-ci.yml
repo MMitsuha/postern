@@ -70,7 +70,7 @@ default:
 verify:
   stage: verify
   image: $NODE_IMAGE
-  tags: [linux]
+  tags: [docker]
   <<: *cache_linux
   timeout: 20m
   script:
@@ -115,7 +115,7 @@ windows:test:
 version:check:
   stage: verify
   image: $NODE_IMAGE
-  tags: [linux]
+  tags: [docker]
   interruptible: true
   rules: *version_tag
   script:
@@ -125,7 +125,7 @@ version:check:
 linux:e2e:
   stage: test
   image: $NODE_IMAGE
-  tags: [linux]
+  tags: [docker]
   <<: *cache_linux
   timeout: 60m
   before_script:
@@ -151,7 +151,7 @@ linux:e2e:
 linux:package:
   stage: package
   image: $NODE_IMAGE
-  tags: [linux]
+  tags: [docker]
   <<: *cache_linux
   interruptible: false
   timeout: 40m
@@ -244,7 +244,7 @@ windows:e2e:
 update:manifest:
   stage: release
   image: $NODE_IMAGE
-  tags: [linux]
+  tags: [docker]
   needs:
     - job: version:check
       artifacts: false
@@ -272,7 +272,7 @@ update:manifest:
 release:
   stage: release
   image: $RELEASE_CLI_IMAGE
-  tags: [linux]
+  tags: [docker]
   needs:
     - job: verify
       artifacts: false
