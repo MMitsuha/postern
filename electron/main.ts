@@ -1,9 +1,8 @@
 import { app, BrowserWindow, dialog, ipcMain, Menu, session, type IpcMainInvokeEvent } from 'electron'
 import { join, basename, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
-import { readFile, writeFile, stat } from 'node:fs/promises'
-import { createReadStream, createWriteStream } from 'node:fs'
-import { pipeline } from 'node:stream/promises'
+import { readFile, stat } from 'node:fs/promises'
+import { atomicWriteFile, downloadFile, uploadFile } from './file-transfer'
 import { z } from 'zod'
 import { Store } from './store'
 import { SSHService } from './ssh'
@@ -70,7 +69,7 @@ function registerIpc(): void {
       filePath = result.filePath
     }
     const encrypted = await encryptBackup(store.backup(), input.passphrase)
-    if (filePath) await writeFile(filePath, encrypted, { mode: 0o600 })
+    if (filePath) await atomicWriteFile(filePath, encrypted)
     else { await uploadBackup(store.credentials(), encrypted); await store.transaction(() => { store.workspace.cloud.lastBackup = new Date().toISOString() }) }
     return { workspace: store.snapshot(), cancelled: false }
   })
@@ -97,14 +96,14 @@ function registerIpc(): void {
     if (result.canceled) return null
     const source = result.filePaths[0], target = posix.join(input.path, basename(source))
     const sftp = await ssh.getSftp(input.sessionId)
-    await pipeline(createReadStream(source), sftp.createWriteStream(target, { flags: 'wx', mode: 0o600 }))
+    await uploadFile(sftp, source, target)
     return basename(source)
   })
   handle('sftp:download', pathInput, async input => {
     const result = await dialog.showSaveDialog(win!, { title: '下载文件', defaultPath: posix.basename(input.path) })
     if (result.canceled || !result.filePath) return false
     const sftp = await ssh.getSftp(input.sessionId)
-    await pipeline(sftp.createReadStream(input.path), createWriteStream(result.filePath, { mode: 0o600 }))
+    await downloadFile(sftp, input.path, result.filePath)
     return true
   })
   handle('forward:start', forwardSchema, input => ssh.startForward(input))

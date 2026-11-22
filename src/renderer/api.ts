@@ -1,6 +1,6 @@
 import type { PosternAPI } from '../shared/api'
 import { createWorkspace } from '../shared/defaults'
-import { workspaceSchema } from '../shared/schema'
+import { snippetSchema, workspaceSchema } from '../shared/schema'
 
 // Browser previews store only non-secret workspace metadata. Native features stay in Electron.
 const storageKey = 'postern.preview.v1'
@@ -22,7 +22,7 @@ const browserAPI: PosternAPI = {
   initialize: async () => ({ workspace: structuredClone(preview), platform: 'browser', secureStorage: false, version: '0.1.0' }),
   saveHost: async host => { const i = preview.hosts.findIndex(h => h.id === host.id); if (i < 0) preview.hosts.push(host); else preview.hosts[i] = host; return save() },
   deleteHost: async id => { preview.hosts = preview.hosts.filter(h => h.id !== id); return save() },
-  saveSnippet: async snippet => { const i = preview.snippets.findIndex(s => s.id === snippet.id); if (i < 0) preview.snippets.push(snippet); else preview.snippets[i] = snippet; return save() },
+  saveSnippet: async input => { const snippet = snippetSchema.parse(input); const i = preview.snippets.findIndex(s => s.id === snippet.id); if (i < 0) preview.snippets.push(snippet); else preview.snippets[i] = snippet; return save() },
   deleteSnippet: async id => { preview.snippets = preview.snippets.filter(s => s.id !== id); return save() },
   saveSettings: async settings => { preview.settings = settings; return save() },
   createIdentity: async () => desktop(), deleteIdentity: async () => desktop(), pickPrivateKey: async () => desktop(),

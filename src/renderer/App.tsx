@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowUpRight, BookOpen, ChevronRight, CircleHelp, Copy, LayoutGrid, LockKeyhole, Maximize2, Minus, Pencil, Plus, Search, SquareTerminal, Star, Trash2, X, HardDrive } from 'lucide-react'
+import { ArrowUpRight, BookOpen, ChevronRight, Copy, Maximize2, Minus, Pencil, Plus, Search, SquareTerminal, Star, Trash2, X } from 'lucide-react'
 import type { Workspace, Host } from '../shared/schema'
 import type { Forward } from '../shared/api'
 import { api, errorMessage, isDesktop } from './api'
@@ -12,6 +12,8 @@ import { Navigation } from './components/Navigation'
 import { PagePanel } from './components/PagePanel'
 import { useListMotion } from './motion'
 import { useNavigation } from './navigation'
+import { normalizeSnippet, requiresMultilineConfirmation } from './snippet'
+import { formatSshCommand } from '../shared/ssh-command'
 import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from './components/ContextMenu'
 import { Identities } from './pages/Identities'
 import { BackupPage } from './pages/Backup'
@@ -28,7 +30,7 @@ export function App() {
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
   const [sidebarOpen, setSidebarOpen] = useState(true), [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState<string[]>([])
-  const [hostForm, setHostForm] = useState<Host | 'new' | null>(null), [deleteHost, setDeleteHost] = useState<Host | null>(null), [passwordHost, setPasswordHost] = useState<Host | null>(null), [closeSession, setCloseSession] = useState<Session | null>(null), [about, setAbout] = useState(false)
+  const [hostForm, setHostForm] = useState<Host | 'new' | null>(null), [deleteHost, setDeleteHost] = useState<Host | null>(null), [passwordHost, setPasswordHost] = useState<Host | null>(null), [closeSession, setCloseSession] = useState<Session | null>(null)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const [multilineSnippet, setMultilineSnippet] = useState<string | null>(null)
   const [hostMenu, setHostMenu] = useState<(ContextMenuAnchor & { hostId: string | null }) | null>(null)
@@ -67,8 +69,9 @@ export function App() {
   }, [back, forward])
   function pasteSnippet(command: string) {
     if (!currentSession) return
+    const payload = normalizeSnippet(command)
     navigate('workspace', currentSession.id)
-    requestAnimationFrame(() => pastes.current.get(currentSession.id)?.(command.replace(/[\r\n]+$/, '')))
+    requestAnimationFrame(() => pastes.current.get(currentSession.id)?.(payload))
     notify('命令已插入终端')
     setMultilineSnippet(null)
   }
@@ -104,7 +107,7 @@ export function App() {
     { id: 'edit', label: '编辑主机', icon: <Pencil size={14} />, onSelect: () => setHostForm(menuHost) },
     { id: 'favorite', label: menuHost.favorite ? '取消收藏' : '加入收藏', icon: <Star size={14} className={menuHost.favorite ? 'star-filled' : ''} />, onSelect: () => void favorite(menuHost) },
     { id: 'copy-address', label: '复制主机地址', icon: <Copy size={14} />, separatorBefore: true, onSelect: () => void copyHostText(menuHost.address, '主机地址已复制') },
-    { id: 'copy-command', label: '复制 SSH 命令', icon: <SquareTerminal size={14} />, onSelect: () => void copyHostText(`ssh -p ${menuHost.port} ${menuHost.username}@${menuHost.address}`, 'SSH 命令已复制') },
+    { id: 'copy-command', label: '复制 SSH 命令', icon: <SquareTerminal size={14} />, onSelect: () => void copyHostText(formatSshCommand(menuHost, platform === 'win32' ? 'powershell' : 'posix'), 'SSH 命令已复制') },
     { id: 'delete', label: '删除主机', icon: <Trash2 size={14} />, separatorBefore: true, danger: true, onSelect: () => setDeleteHost(menuHost) }
   ] : [{ id: 'add', label: '添加主机', icon: <Plus size={15} />, onSelect: () => setHostForm('new') }]
   return <div className={`app-shell platform-${platform}`}>
@@ -115,7 +118,7 @@ export function App() {
       event.preventDefault()
       const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.sidebar-add')!
       setHostMenu({ hostId: null, x: event.clientX, y: event.clientY, trigger })
-    }}><div className="sidebar-heading"><div><div className="eyebrow">THE INDEX · {String(workspace.hosts.length).padStart(2, '0')}</div><h2>主机<span>Hosts</span></h2></div><IconButton label="新建主机" onClick={() => setHostForm('new')}><Plus size={17} /></IconButton></div><div className="sidebar-search"><Search size={14} /><input ref={searchRef} aria-label="查找主机" placeholder="查找主机…" value={search} onChange={e => setSearch(e.target.value)} /><kbd>{platform === 'darwin' ? '⌘ K' : '⌃ K'}</kbd></div><button className={`all-hosts ${active === 'home' && view === 'workspace' ? 'active' : ''}`} onClick={() => { show('workspace') }}><LayoutGrid size={14} /><span>全部主机</span><span>{workspace.hosts.length}</span></button><div className="host-tree" ref={hostsRef}>{hostGroups.map(group => {
+    }}><div className="sidebar-heading"><h2>主机<span className="sidebar-count">{workspace.hosts.length}</span></h2></div><div className="sidebar-search"><Search size={14} /><input ref={searchRef} aria-label="查找主机" placeholder="查找主机…" value={search} onChange={e => setSearch(e.target.value)} /><kbd>{platform === 'darwin' ? '⌘ K' : '⌃ K'}</kbd></div><div className="host-tree" ref={hostsRef}>{hostGroups.map(group => {
       const members = visibleHosts.filter(h => (h.group || '未分组') === group)
       if (!members.length) return null
       return <section className="host-group" key={group}><button className="host-group-label" aria-expanded={!collapsed.includes(group)} onClick={() => setCollapsed(old => old.includes(group) ? old.filter(g => g !== group) : [...old, group])}><ChevronRight size={12} className="group-chevron" /><span>{group}</span><span>{members.length}</span></button><div className={`host-group-content ${collapsed.includes(group) ? 'collapsed' : 'expanded'}`} inert={collapsed.includes(group)} aria-hidden={collapsed.includes(group) || undefined}><div className="host-group-items">{members.map(host => <div key={host.id} data-motion-key={host.id} className={`tree-host ${selected === host.id ? 'selected' : ''}`}
@@ -128,28 +131,28 @@ export function App() {
             event.preventDefault(); event.stopPropagation(); openHostMenu(host, event.currentTarget)
           }
         }}><button className="tree-host-main" aria-haspopup="menu" aria-expanded={hostMenu?.hostId === host.id} title="双击连接 · 右键查看操作" onClick={() => { setSelected(host.id); show('workspace') }} onDoubleClick={() => connect(host)}><span className={`status-dot ${sessions.some(s => s.host.id === host.id && s.status === 'connected') ? 'online' : ''}`} /><span><strong>{host.name}</strong><small>{host.username}@{host.address}</small></span>{host.favorite && <Star className="star-filled" size={10} />}</button><IconButton label={`连接 ${host.name}`} onClick={() => connect(host)}><ArrowUpRight size={13} /></IconButton></div>)}</div></div></section>
-    })}{!visibleHosts.length && <div className="sidebar-empty">{workspace.hosts.length ? '没有找到主机。' : '还没有添加主机。'}<button onClick={() => setHostForm('new')}>添加一台主机</button></div>}</div><div className="sidebar-bottom"><button className="sidebar-add" onClick={() => setHostForm('new')}><Plus size={13} /><span>添加主机</span><kbd>⌃ N</kbd></button></div></aside></div>
+    })}{!visibleHosts.length && <div className="sidebar-empty">{workspace.hosts.length ? '没有找到主机' : '暂无主机'}</div>}</div><div className="sidebar-bottom"><button className="sidebar-add" onClick={() => setHostForm('new')}><Plus size={13} /><span>添加主机</span><kbd>{platform === 'darwin' ? '⌘ N' : '⌃ N'}</kbd></button></div></aside></div>
     <main className="main-content">
-      <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection workspace={workspace} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={h => void favorite(h)} sessions={sessions} notify={notify} /></PagePanel>
+      <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={h => void favorite(h)} sessions={sessions} notify={notify} /></PagePanel>
       <div className="terminals" hidden={view !== 'workspace' || active === 'home'}>{sessions.map(session => <TerminalPane key={session.id} session={session} active={view === 'workspace' && active === session.id} settings={workspace.settings} onStatus={onStatus} registerPaste={registerPaste} onReconnect={s => { removeSession(s); connect(s.host) }} onFiles={() => show('files')} />)}</div>
       <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
       <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
-      <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && currentSession.status === 'connected'} onInsert={command => { if (/[\r\n]/.test(command.trim())) setMultilineSnippet(command); else pasteSnippet(command) }} /></PagePanel>
-      <PagePanel key={`settings-${workspaceRevision}`} active={view === 'settings'}><SettingsPage workspace={workspace} update={setWorkspace} notify={notify} platform={platform} secureStorage={secureStorage} /></PagePanel>
+      <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && currentSession.status === 'connected'} onInsert={command => { if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command)); else pasteSnippet(command) }} /></PagePanel>
+      <PagePanel key={`settings-${workspaceRevision}`} active={view === 'settings'}><SettingsPage workspace={workspace} update={setWorkspace} notify={notify} secureStorage={secureStorage} /></PagePanel>
       {(['files', 'forwards'] as const).map(tool => <PagePanel key={`${tool}-${workspaceRevision}`} active={view === tool}>
         {sessions.length > 0 && <div className="context-session"><span>当前会话</span><select aria-label="选择工具使用的会话" value={currentSession?.id || ''} onChange={e => setToolSessionId(e.target.value)}><option value="" disabled>选择一个 SSH 会话</option>{sessions.map(s => <option key={s.id} value={s.id}>{s.host.name} · {s.status === 'connected' ? '已连接' : '未连接'}</option>)}</select></div>}
         {tool === 'files' ? <FilesPage session={currentSession} notify={notify} onConnect={() => show('workspace')} /> : <ForwardsPage session={currentSession} forwards={forwards} setForwards={setForwards} notify={notify} />}
       </PagePanel>)}
     </main></div>
-    <footer className="statusbar"><span className="statusbar-local"><HardDrive size={12} />{isDesktop ? '本地工作区' : '浏览器预览'}</span><span className="status-separator" /><span><span className={`status-dot ${sessions.some(s => s.status === 'connected') ? 'online' : ''}`} />{sessions.filter(s => s.status === 'connected').length} 个活动连接</span><span className="spacer" /><span className="status-security"><LockKeyhole size={11} />{secureStorage ? '系统加密已启用' : '凭据未保存'}</span><span className="status-separator" /><button onClick={() => setAbout(true)}>Postern 0.1.0<CircleHelp size={11} /></button></footer>
+    <footer className="statusbar"><span><span className={`status-dot ${sessions.some(s => s.status === 'connected') ? 'online' : ''}`} />{sessions.filter(s => s.status === 'connected').length} 个活动连接</span>{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
     <Presence>{hostForm && <HostForm host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={w => { setWorkspace(w); if (hostForm === 'new') setSelected(w.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除，服务器上的内容不会受到影响。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
     <Presence>{passwordHost && <PasswordDialog host={passwordHost} onClose={() => setPasswordHost(null)} onConnect={password => { createSession(passwordHost, password); setPasswordHost(null) }} />}</Presence>
     <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={`${closeSession.host.name} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
-    <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="未启用括号粘贴的 shell 可能会立即执行换行前的命令。请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="about-content"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
-    <Presence>{about && <Modal title="关于 Postern" onClose={() => setAbout(false)}><div className="about-content"><span className="brand">Postern.</span><p>SSH · SFTP · 端口转发<br />Windows / macOS / Linux</p><div className="about-details"><span>Version 0.1.0</span></div></div><div className="modal-actions"><Button variant="primary" onClick={() => setAbout(false)}>关闭</Button></div></Modal>}</Presence>
+    <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="多行命令在粘贴时可能立即执行，请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="form-body command-preview"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
+
   </div>
 }
 function PasswordDialog({ host, onClose, onConnect }: { host: Host; onClose: () => void; onConnect: (password: string) => void }) {

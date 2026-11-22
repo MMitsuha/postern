@@ -33,11 +33,11 @@ export function Field({ label, hint, children, className = '' }: { label: string
   const id = useId()
   return <div className={`field ${className}`}><label className="field-label" htmlFor={id}>{label}</label>{Children.map(children, child => isValidElement<{ id?: string; 'aria-describedby'?: string }>(child) && ['input', 'select', 'textarea'].includes(String(child.type)) ? cloneElement(child, { id, 'aria-describedby': hint ? `${id}-hint` : undefined }) : child)}{hint && <span id={`${id}-hint`} className="field-hint">{hint}</span>}</div>
 }
-export function Empty({ icon, title, description, action }: { icon: ReactNode; title: string; description: string; action?: ReactNode }) {
-  return <div className="empty"><div className="empty-icon">{icon}</div><h3>{title}</h3><p>{description}</p>{action}</div>
+export function Empty({ icon, title, description, action }: { icon: ReactNode; title: string; description?: string; action?: ReactNode }) {
+  return <div className="empty"><div className="empty-icon">{icon}</div><h3>{title}</h3>{description && <p>{description}</p>}{action}</div>
 }
-export function PageHeader({ eyebrow, title, description, action }: { eyebrow: string; title: string; description: string; action?: ReactNode }) {
-  return <header className="page-heading"><div><div className="eyebrow">{eyebrow}</div><h1>{title}</h1><p>{description}</p></div>{action}</header>
+export function PageHeader({ title, action }: { title: string; action?: ReactNode }) {
+  return <header className="page-heading"><h1>{title}</h1>{action}</header>
 }
 export function formatDate(value: string) { return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(value)) }
 export function formatBytes(bytes: number) { if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / 1024 / 1024).toFixed(1)} MB` }

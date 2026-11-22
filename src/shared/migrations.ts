@@ -1,5 +1,5 @@
-// Only recognize the retired, untouched defaults. User-created entries and
-// defaults edited into real hosts or customized snippets are preserved.
+// Never infer ownership from a legacy `demo` flag: preserving hosts is safer
+// than deleting a real server. Only exact, untouched retired snippets are removed.
 const retiredSnippets: Record<string, readonly [string, string, string]> = {
   'sn-disk': ['磁盘使用情况', 'df -h', '系统维护'],
   'sn-memory': ['内存快照', 'free -h', '系统维护'],
@@ -13,7 +13,7 @@ export function removeLegacyExamples(input: unknown): unknown {
   if (!isRecord(input)) return input
   return {
     ...input,
-    hosts: Array.isArray(input.hosts) ? input.hosts.filter(host => !isRecord(host) || host.demo !== true).map(host => {
+    hosts: Array.isArray(input.hosts) ? input.hosts.map(host => {
       if (!isRecord(host)) return host
       const { demo: _retired, ...data } = host
       return data

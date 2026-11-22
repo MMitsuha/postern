@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Server, utils, type Connection } from 'ssh2'
+import { Server, utils, type Client, type Connection } from 'ssh2'
 import { createServer, connect, type AddressInfo, type Server as NetServer } from 'node:net'
 import { SSHService } from '../electron/ssh'
 import { createWorkspace } from '../src/shared/defaults'
@@ -105,6 +105,54 @@ describe('real SSH transport against a loopback server', () => {
       expect(response).toBe('forwarded-data')
       service.disconnect(input.sessionId)
       await expect(new Promise<void>((resolve, reject) => { const socket = connect(localPort, '127.0.0.1', () => { socket.destroy(); resolve() }); socket.on('error', reject) })).rejects.toThrow()
+    } finally { service.closeAll() }
+  })
+  it('ignores a late close event from the old client after same-ID reconnection', async () => {
+    const { service, input } = harness()
+    try {
+      await service.connect(input)
+      const oldClient = (service as unknown as { sessions: Map<string, { client: Client }> }).sessions.get(input.sessionId)!.client
+      service.disconnect(input.sessionId)
+      await service.connect(input)
+
+      oldClient.emit('close')
+
+      expect(service.activeCount).toBe(1)
+      expect((service as unknown as { sessions: Map<string, { client: Client }> }).sessions.get(input.sessionId)!.client).not.toBe(oldClient)
+    } finally { service.closeAll() }
+  })
+  it('cleans a synchronous private-key failure and permits the same session ID to retry', async () => {
+    const { service, store, input } = harness()
+    try {
+      store.workspace.hosts[0].identityId = 'broken-key'
+      store.workspace.identities.push({ id: 'broken-key', name: 'Broken key', kind: 'key', username: 'tester', fingerprint: '', publicKey: '', createdAt: '' })
+      store.secrets['broken-key'] = { privateKey: 'not a private key' }
+      await expect(service.connect({ ...input, password: undefined })).rejects.toThrow()
+      expect(service.activeCount).toBe(0)
+
+      store.workspace.hosts[0].identityId = ''
+      await service.connect(input)
+      expect(service.activeCount).toBe(1)
+    } finally { service.closeAll() }
+  })
+  it('destroys a local forwarded socket when forwardOut throws synchronously', async () => {
+    const { service, input } = harness()
+    const reserved = createServer()
+    await new Promise<void>(resolve => reserved.listen(0, '127.0.0.1', resolve))
+    const localPort = (reserved.address() as AddressInfo).port
+    await new Promise<void>(resolve => reserved.close(() => resolve()))
+    try {
+      await service.connect(input)
+      const session = (service as unknown as { sessions: Map<string, { client: Client }> }).sessions.get(input.sessionId)!
+      session.client.forwardOut = () => { throw new Error('transport already closed') }
+      await service.startForward({ sessionId: input.sessionId, localPort, remoteHost: '127.0.0.1', remotePort: echoPort })
+
+      await new Promise<void>((resolve, reject) => {
+        const socket = connect(localPort, '127.0.0.1')
+        const timer = setTimeout(() => { socket.destroy(); reject(new Error('forwarded socket remained open')) }, 1000)
+        socket.on('error', () => {})
+        socket.on('close', () => { clearTimeout(timer); resolve() })
+      })
     } finally { service.closeAll() }
   })
 })

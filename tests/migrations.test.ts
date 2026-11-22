@@ -11,24 +11,28 @@ describe('removing retired example data', () => {
     first.hosts.push(host)
     expect(second.hosts).toEqual([])
   })
-  it('removes retired hosts and untouched snippets from persisted data', () => {
+  it('strips legacy host flags without deleting hosts and removes untouched snippets', () => {
     const stored = { ...createWorkspace(), hosts: [{ ...host, demo: true }], snippets: [snippet] }
     const migrated = workspaceSchema.parse(stored)
-    expect(migrated.hosts).toEqual([]); expect(migrated.snippets).toEqual([])
+    expect(migrated.hosts).toEqual([host]); expect(migrated.snippets).toEqual([])
+    expect(workspaceSchema.parse(migrated)).toEqual(migrated)
     expect(stored.hosts).toHaveLength(1)
   })
-  it('preserves converted hosts, edited snippets and user-created matching commands', () => {
-    const stored = { ...createWorkspace(), hosts: [{ ...host, demo: false }, { ...host, id: 'user-host' }], snippets: [{ ...snippet, command: 'df -h /data' }, { ...snippet, id: 'user-snippet' }] }
+  it('preserves converted hosts, edited legacy hosts, edited snippets and user-created matching commands', () => {
+    const converted = { ...host, id: 'converted-host' }
+    const editedLegacy = { ...host, address: 'production.example.com', note: 'User owned' }
+    const stored = { ...createWorkspace(), hosts: [{ ...converted, demo: false }, { ...editedLegacy, demo: true }, { ...host, id: 'user-host' }], snippets: [{ ...snippet, command: 'df -h /data' }, { ...snippet, id: 'user-snippet' }] }
     const migrated = workspaceSchema.parse(stored)
-    expect(migrated.hosts).toEqual([host, { ...host, id: 'user-host' }])
+    expect(migrated.hosts).toEqual([converted, editedLegacy, { ...host, id: 'user-host' }])
     expect(migrated.snippets).toEqual(stored.snippets)
     expect(workspaceSchema.parse(migrated)).toEqual(migrated)
   })
-  it('also removes old examples when validating a restored backup', () => {
+  it('also preserves hosts and removes old snippets when validating a restored backup', () => {
     const workspace = { ...createWorkspace(), hosts: [{ ...host, demo: true }], snippets: [snippet] }
     const restored = backupSchema.parse({ format: 'postern-vault', version: 1, createdAt: new Date().toISOString(), workspace, secrets: {}, knownHosts: { '[127.0.0.1]:22': 'SHA256:test' } })
-    expect(restored.workspace.hosts).toEqual([]); expect(restored.workspace.snippets).toEqual([])
+    expect(restored.workspace.hosts).toEqual([host]); expect(restored.workspace.snippets).toEqual([])
     expect(restored.knownHosts).toEqual({ '[127.0.0.1]:22': 'SHA256:test' })
     expect(restored.workspace.settings).toEqual(workspace.settings)
+    expect(backupSchema.parse(restored)).toEqual(restored)
   })
 })

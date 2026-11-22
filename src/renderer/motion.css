@@ -9,7 +9,7 @@
   --ease-move: cubic-bezier(.2, .8, .2, 1);
 }
 
-.btn, .icon-btn, .nav-link, .all-hosts, .host-group-label, .sidebar-add,
+.btn, .icon-btn, .nav-link, .host-group-label, .sidebar-add,
 .context-menu-item, .filter-tabs > button, .segmented button, .theme-option,
 .identity-index-item, .workspace-tab, .session-tab, .window-controls button {
   transition: color var(--motion-fast) ease, background-color var(--motion-fast) ease,
@@ -18,7 +18,7 @@
 }
 .btn:active:not(:disabled) { transform: translateY(1px) scale(.98); }
 .icon-btn:active:not(:disabled) { transform: scale(.9); }
-.nav-link:active, .all-hosts:active, .sidebar-add:active, .segmented button:active { transform: translateY(1px); }
+.nav-link:active, .sidebar-add:active, .segmented button:active { transform: translateY(1px); }
 .context-menu-item:active { transform: translateX(2px); }
 .btn > svg, .icon-btn > svg, .nav-link > svg { transition: transform var(--motion-enter) var(--ease-out), color var(--motion-fast) ease; }
 .btn:hover:not(:disabled) > .lucide-arrow-up-right { transform: translate(2px, -2px); }
@@ -98,6 +98,6 @@ input, select, textarea, .sidebar-search, .collection-search {
 @media (max-width: 600px) { .sidebar-slot { display: none; } }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation: none !important; transition: none !important; scroll-behavior: auto !important; }
-  .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .nav-link:active, .all-hosts:active, .sidebar-add:active,
+  .btn:active:not(:disabled), .icon-btn:active:not(:disabled), .nav-link:active, .sidebar-add:active,
   .segmented button:active, .context-menu-item:active, .theme-option:active, .btn:hover:not(:disabled) > .lucide-arrow-up-right { transform: none; }
 }

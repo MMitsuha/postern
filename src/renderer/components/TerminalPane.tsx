@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
-import { Search, X, Eraser, RotateCw, FolderOpen, LockKeyhole } from 'lucide-react'
+import { Search, X, Eraser, RotateCw, FolderOpen } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
 import type { Session } from '../types'
@@ -58,10 +58,10 @@ export function TerminalPane({ session, active, settings, onStatus, onReconnect,
   function closeSearch() { setSearchOpen(false); terminal.current?.focus() }
   const connected = session.status === 'connected'
   return <section className={`terminal-pane theme-${settings.terminalTheme}`} hidden={!active} aria-label={`${session.host.name} 终端`}>
-    <div className="terminal-toolbar"><div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.username}@{session.host.address}</span><span className="tag">{connected ? 'SSH' : session.status === 'connecting' ? '连接中' : '已断开'}</span></div><div className="toolbar-actions"><IconButton label="搜索终端 (Ctrl+F)" onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton><IconButton label="清空终端" onClick={() => terminal.current?.clear()}><Eraser size={15} /></IconButton><IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton></div></div>
+    <div className="terminal-toolbar"><div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.username}@{session.host.address}</span><span className="tag" role="status">{connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span></div><div className="toolbar-actions"><IconButton label="搜索终端 (Ctrl+F)" onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton><IconButton label="清空终端" onClick={() => terminal.current?.clear()}><Eraser size={15} /></IconButton><IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton></div></div>
     <Presence>{searchOpen && <MotionSurface className="terminal-search"><Search size={15} /><input ref={searchInput} autoFocus aria-label="搜索终端内容" placeholder="查找终端内容…" value={query} onChange={e => { setQuery(e.target.value); searchAddon.current?.findNext(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') { if (e.shiftKey) searchAddon.current?.findPrevious(query); else searchAddon.current?.findNext(query) } if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }} /><IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton></MotionSurface>}</Presence>
     <div ref={container} className="terminal-container" />
     {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span><Button onClick={() => onReconnect(session)}><RotateCw size={14} />重新连接</Button></div>}
-    <div className="terminal-footer"><span><LockKeyhole size={12} />{connected ? 'SSH 加密连接' : '等待连接'}</span><span>UTF-8 <i /> xterm-256color <i /> {settings.fontSize}px</span></div>
+
   </section>
 }

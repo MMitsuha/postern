@@ -12,6 +12,7 @@ artifacts/
 coverage/
 .cache/
 .vite/
+.claude/worktrees/
 *.tsbuildinfo
 .DS_Store
 Thumbs.db

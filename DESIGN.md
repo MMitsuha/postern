@@ -4,19 +4,21 @@ Reference: `design/PosternApp.dc.html`, `AuthSteps.dc.html`, `ToolPanel.dc.html`
 
 Palette: paper `#f3f2f2`, surface `#eae9e9`, ink `#201f1d`, muted ink `#7d7979`, brass `#b68235`, dark brass `#7d5411`. Status colors are functional, not decoration. All application styles consume CSS tokens.
 
-Typography: Cormorant Garamond for the brand, English headings, and session indices; Lora for English body; a local Chinese serif fallback for Chinese headings; system Chinese text for compact controls; IBM Plex Mono for addresses and the terminal. Fonts ship locally with the application.
+Typography: Cormorant Garamond for the brand, host names, and session indices; Lora for English body; system Chinese text for page headings and compact controls; IBM Plex Mono for addresses and the terminal. Fonts ship locally with the application.
 
-Layout: a quiet title bar with numbered session tabs, a narrow tool rail, a grouped host index, and a generous main reading pane. The host index stays available while switching terminal sessions. The collection landing page uses a ruled host table and a small backup note, not a grid of unrelated cards.
+Layout: a quiet title bar with numbered session tabs, a labeled navigation rail, a grouped host index, and a generous main reading pane. The host index stays available while switching terminal sessions. The collection page uses a ruled host table. Host details appear only when a host is selected. Backup has two direct actions: export and restore.
 
 ```
-Postern | Workspace | 01 <host name> | +              Backup | window
+Postern | Hosts | 01 <host name> | +                         window
 rail    | Hosts     | Collection / real SSH terminal
         | Search    | Heading, quiet actions
         | Groups    | Ruled host table / terminal content
         |           | Context and identity details
-        | Backup    | Connection status
+Backup  | Add host  | Connection status
 ```
 
-Signature: the numbered book-tab sessions and the fine brass rules from the supplied design. Onboarding and identity pages reuse its editorial split layout. Start with an empty collection and clear actions to add a host or identity. Every terminal session uses SSH2; there are no simulated connections or preloaded commands. Cloud backup remains reserved for a future release.
+Signature: the numbered book-tab sessions and the fine brass rules from the supplied design. Identity details use a compact split layout; empty pages keep one clear primary action. Start with an empty collection and clear actions to add a host or identity. Every terminal session uses SSH2; there are no simulated connections or preloaded commands. Cloud backup remains reserved for a future release.
 
-Critique: the original design already intentionally chooses an editorial palette. Keep it instead of adding gradients, colorful dashboard tiles, or a dark terminal by default. Chinese text needs more space than the English mockup; use restrained serif headings with readable utility text. A dark terminal remains an opt-in setting.
+Critique: the original design already intentionally chooses an editorial palette. Keep it instead of adding gradients, colorful dashboard tiles, or a dark terminal by default. Chinese text needs more space than the English mockup; use compact functional headings with readable utility text. A dark terminal remains an opt-in setting.
+
+Interface copy: show names, values, connection status, and action outcomes. Avoid duplicate bilingual headings, protocol and encryption implementation labels, decorative numbering, and repeated add buttons. Keep passphrase requirements, destructive-action consequences, and command-execution notices at the relevant step. Technical implementation details belong in documentation.

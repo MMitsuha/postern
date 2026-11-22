@@ -5,7 +5,7 @@ const id = z.string().min(1).max(100)
 export const hostSchema = z.object({
   id, name: z.string().trim().min(1).max(100),
   address: z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.:%_\-]+$/, '请输入主机名或 IP 地址'),
-  port: z.number().int().min(1).max(65535), username: z.string().trim().min(1).max(100),
+  port: z.number().int().min(1).max(65535), username: z.string().trim().min(1).max(100).refine(value => !/\p{Cc}/u.test(value), '用户名不能包含控制字符'),
   group: z.string().trim().max(60), identityId: z.string().max(100),
   note: z.string().max(2000), favorite: z.boolean()
 })
