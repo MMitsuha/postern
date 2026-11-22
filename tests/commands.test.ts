@@ -8,6 +8,7 @@ import { formatSshCommand } from '../src/shared/ssh-command'
 import { normalizeSnippet, requiresMultilineConfirmation } from '../src/renderer/snippet'
 
 const host = { id: 'host', name: 'Host', address: 'example.com', port: 22, username: 'tester', group: '', identityId: '', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false }
+const hasPosixShell = spawnSync('sh', ['-c', 'true']).status === 0
 
 describe('snippet payload safety', () => {
   it('requires confirmation when a whitespace-only trailing line still contains a newline', () => {
@@ -65,7 +66,7 @@ describe('copied SSH commands', () => {
     }
   })
 
-  it('passes exactly one literal target through a POSIX shell', () => {
+  it.runIf(hasPosixShell)('passes exactly one literal target through a POSIX shell', () => {
     const command = formatSshCommand({ ...host, username: "-oProxyCommand=notepad.exe 'x" }, 'posix')
     const script = `ssh() { printf '%s\\n' "$@"; }; ${command}`
     const result = spawnSync('sh', ['-c', script], { encoding: 'utf8' })

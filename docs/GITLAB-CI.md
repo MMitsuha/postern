@@ -1,0 +1,133 @@
+# Postern GitLab CI/CD
+
+仓库根的 `.gitlab-ci.yml` 负责验证、桌面回归、三平台打包、签名、GitLab Release 以及可选的签名更新清单。它不向外部服务上传代码或制品；所有上传都发生在你的 GitLab 实例和发布环境内。
+
+## 流水线结构
+
+| 阶段 | 任务 | 触发条件 | 说明 |
+| --- | --- | --- | --- |
+| verify | `verify` | MR、默认分支、Tag | `npm ci`、类型检查、117+ 测试、全依赖与生产依赖审计 |
+| verify | `macos:test` | 默认分支、版本 Tag | macOS 原生 `npm test` 与生产构建 |
+| verify | `windows:test` | 默认分支、版本 Tag | Windows 原生 `npm test`、PowerShell 参数测试与生产构建 |
+| verify | `version:check` | `vX.Y.Z` Tag | 要求 Tag 与 `package.json` 版本严格一致 |
+| test | `linux:e2e` | MR、默认分支、版本 Tag | Docker + Xvfb + gnome-keyring，真实打包应用回归 |
+| test | `macos:e2e` | 默认分支/版本 Tag，手动 | 需要已登录 GUI 会话；运行签名前的打包应用回归 |
+| test | `windows:e2e` | 默认分支/版本 Tag，手动 | 原生 Windows GUI 回归 |
+| package | `linux:package` | 版本 Tag | AppImage / DEB，生成归一化资产与校验和 |
+| package | `macos:package` | 版本 Tag | DMG / ZIP；存在凭据时签名并公证 |
+| package | `windows:package` | 版本 Tag | NSIS Setup / Portable；存在证书时 Authenticode 签名 |
+| release | `update:manifest` | 版本 Tag + 私有密钥，手动 | 从三平台资产生成并签名 `latest.json`，供更新服务器发布 |
+| release | `release` | 版本 Tag | 仅当 Linux/macOS/Windows 验证、Linux e2e、版本检查和三平台打包成功时创建 GitLab Release |
+
+`release` 通过 `needs` 强制依赖 Linux 验证、macOS/Windows 原生测试、`linux:e2e`、版本检查和三个 package 任务，因此单元测试或 Linux 桌面回归失败不会发布。三平台安装包只在版本 Tag 上构建，避免默认分支每次提交永久占用大体积 artifacts。
+
+## 运行器要求
+
+在 GitLab **Settings → CI/CD → Runners** 注册以下运行器，或在 `.gitlab-ci.yml` 中改成你已有的标签：
+
+| 标签 | 执行器 | 要求 |
+| --- | --- | --- |
+| `linux` | Docker | 可拉取 `node:24-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；建议 4 CPU / 8 GB |
+| `macos` | Shell | macOS 13+、Node.js 24、Xcode Command Line Tools；签名/公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
+| `windows` | Shell | Windows 10/11、Node.js 24、PowerShell；electron-builder 会下载 NSIS；签名可选 |
+
+`linux:package` 和 `linux:e2e` 使用 Docker 镜像；macOS/Windows 使用 shell 执行器。三平台安装包体积较大，请把 GitLab 项目的 **Maximum artifacts size** 配到至少 300 MB/任务（或启用对象存储）；否则 package 任务的 artifact 上传会失败。如果希望避免每次安装 Electron 依赖，建议预先在运行器上缓存 npm 和 Electron（流水线已配置 `.npm/`、`.cache/electron/`、`.cache/electron-builder/` 缓存键）。
+
+## CI/CD 变量
+
+在 **Settings → CI/CD → Variables** 中配置。证书/口令建议设为 **Protected** 且仅在受保护 Tag 或受保护分支可用；口令设为 **Masked**。证书和更新私钥建议使用 **File** 类型，避免把多行内容写入普通变量。
+
+### 可选镜像与网络
+
+| 变量 | 默认 | 用途 |
+| --- | --- | --- |
+| `NODE_IMAGE` | `node:24-bookworm` | Linux Docker 任务镜像；Docker Hub 不可用时改为镜像仓库地址 |
+| `RELEASE_CLI_IMAGE` | `registry.gitlab.com/gitlab-org/release-cli:latest` | Release 任务镜像 |
+| `ELECTRON_MIRROR` | npmmirror | Electron 二进制下载镜像 |
+| `ELECTRON_BUILDER_BINARIES_MIRROR` | npmmirror | electron-builder 工具镜像 |
+| `NPM_CONFIG_REGISTRY` | npm 默认 | npm 私有镜像或代理 |
+
+### macOS 签名与公证
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `MAC_CSC_LINK` | File / Protected | Developer ID Application 的 `.p12` 文件路径 |
+| `MAC_CSC_KEY_PASSWORD` | Masked / Protected | `.p12` 口令 |
+| `APPLE_ID` | Protected | Apple 账号 |
+| `APPLE_APP_SPECIFIC_PASSWORD` | Masked / Protected | Apple 专用密码 |
+| `APPLE_TEAM_ID` | Protected | Team ID |
+
+存在 `MAC_CSC_LINK` 时使用它签名；存在全部 Apple 凭据时，`macos-package.sh` 会公证并 staple DMG，然后执行 `spctl` 校验。没有证书时只生成未签名/自动签名产物，Release 仍会创建但不具备生产信任链。
+
+### Windows Authenticode
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `WIN_CSC_LINK` | File / Protected | PFX 文件路径 |
+| `WIN_CSC_KEY_PASSWORD` | Masked / Protected | PFX 口令 |
+
+凭据存在时 electron-builder 为 Setup/Portable/主程序签名；不存在时跳过签名。
+
+### 签名更新通道
+
+| 变量 | 类型 | 说明 |
+| --- | --- | --- |
+| `POSTERN_UPDATE_URL` | Protected | 更新目录的 HTTPS 地址；构建时写入应用，更新清单也以它为基准 |
+| `POSTERN_UPDATE_PUBLIC_KEY` | Protected | 32 字节 Ed25519 公钥的 base64；构建时固定进应用 |
+| `POSTERN_UPDATE_PRIVATE_KEY` | File / Protected | 仅在 `update:manifest` 手动任务中使用；不要配置到普通构建 |
+| `POSTERN_LINUX_TARGET` | 可选 | 默认 `linux-x64`；ARM64 runner 改为 `linux-arm64` |
+| `POSTERN_MACOS_TARGET` | 可选 | 默认 `darwin-arm64`；Intel runner 改为 `darwin-x64` |
+| `POSTERN_WINDOWS_TARGET` | 可选 | 默认 `win32-x64` |
+
+配置 URL 与公钥后，`linux:package`、`macos:package`、`windows:package` 构建出的应用会在设置页显示已配置的更新通道。发布 Tag 上可手动运行 `update:manifest`，从三平台归一化资产生成 `latest.json` 与 `.sig`。将该文件和对应安装包上传到 `POSTERN_UPDATE_URL` 指向的目录后，用户即可手动检查、验签和下载更新。更新不会静默安装。
+
+## 发布流程
+
+1. 更新 `package.json` 版本并提交，例如 `npm version 1.0.1 --no-git-tag-version`（或手动修改后 `npm install --package-lock-only`）。
+2. 推送默认分支并等待 `verify`、`linux:e2e` 以及 macOS/Windows 原生测试通过。
+3. 创建与版本一致的 Tag：`git tag v1.0.1`。
+4. 推送 Tag：`git push origin v1.0.1`。
+5. 受保护 Tag 流水线执行版本一致性检查、三平台打包、GitLab Release。
+6. 如需更新分发，在 Tag 流水线手动运行 `update:manifest`，下载 `release/update/latest.json` 与 `.sig`，和安装包一起上传到更新目录。
+
+GitLab Release 的资产链接指向对应 package 任务的持久化 artifacts：
+
+- `assets/Postern-macos.dmg` / `.zip`
+- `assets/Postern-windows-setup.exe` / `Postern-windows-portable.exe`
+- `assets/Postern-linux.AppImage` / `Postern-linux.deb`
+- 三平台 `SHA256SUMS-*.txt`
+
+package 任务的 artifacts 设置为 `expire_in: never`，避免 Release 链接失效；仍受 GitLab 项目级 artifacts 保留策略约束。
+
+## 安全注意事项
+
+- 保护 `v*` Tag 和默认分支；签名、公证和更新私钥变量设为 Protected，确保 MR/分叉流水线拿不到秘密。`macos:test` / `windows:test` 只在默认分支和 Tag 上运行，避免 MR 代码在 shell 运行器上执行；macOS/Windows 运行器可以标记为 Protected。
+- 不要把 `.p12`、PFX 口令、Apple 专用密码或 Ed25519 私钥写入仓库、脚本、日志或 Release 描述。
+- macOS 公证和 Windows 代码签名只应在可信运行器上执行；建议使用专用/受保护运行器。
+- `release` 任务不下载大体积产物，只使用 GitLab artifacts 链接；CI/CD 访问仍受项目可见性与 GitLab 权限控制。
+- `macos:e2e` 和 `windows:e2e` 是手动作业，因为它们需要真实 GUI 会话；不要把它们设为发布门禁，除非运行器已具备对应桌面环境。
+
+## 本地等价命令
+
+```bash
+npm run typecheck
+npm test
+npm run test:e2e
+npm run test:linux -- release/linux-arm64-unpacked/postern
+npm run test:mac-signing
+npm run test:windows-signing
+npm run pack
+npm run test:packaged -- <可执行文件路径>
+```
+
+流水线中的 `scripts/ci/` 脚本与这些本地命令共享同一套构建、测试与归一化逻辑。
+
+## 排障
+
+- **Jobs 一直 pending**：检查对应标签的 Runner 是否在线、是否允许运行未标记/受保护项目。
+- **Docker Hub 拉取失败**：把 `NODE_IMAGE` 改为可用的 Node 24 镜像；Release 任务同理修改 `RELEASE_CLI_IMAGE`。
+- **Electron 下载失败**：检查 `ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR`，或预置运行器缓存。
+- **package artifact 上传失败/过大**：提高 GitLab 项目 artifacts 上限（≥ 300 MB/任务），或改用对象存储；Release 链接依赖这些 artifacts。
+- **Linux e2e 凭据失败**：确认 `linux:e2e` 的 `apt-get` 步骤成功安装了 `gnome-keyring`、`libsecret`、`dbus-x11`，且没有移除脚本中的 `--password-store=gnome-libsecret`。
+- **macOS 公证失败**：确认 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID` 均可在该 Tag 上访问；先用本地 `npm run dist:mac:notarized` 验证证书。
+- **Windows 签名失败**：确认 PFX 包含代码签名用途的私钥，`WIN_CSC_KEY_PASSWORD` 正确，并在受保护 Tag/分支上运行。

@@ -1,6 +1,7 @@
 node_modules/
 out/
 release/
+/assets/
 artifacts/
 .env
 .env.*
@@ -9,6 +10,8 @@ artifacts/
 *.tmp
 
 # Local caches and OS metadata
+.npm/
+.gitlab-ci-local/
 coverage/
 .cache/
 .vite/

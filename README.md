@@ -40,7 +40,7 @@ npm run preview     # 启动已构建的桌面应用
 - **命令面板**：`Ctrl/⌘ + Shift + P` 搜索主机、页面与操作；标题栏也有入口。
 - **签名更新通道**：构建时可配置 HTTPS 更新目录与固定 Ed25519 公钥；偏好设置中手动检查更新、查看版本说明、下载更新包并校验清单签名、文件大小与 SHA-256。不会后台检查、自动安装或静默替换；未配置更新地址的构建只显示版本信息。
 - **应用体验**：原生应用菜单与平台化快捷键（Windows / Linux 上避免抢占终端的 Ctrl+C、Ctrl+W、Ctrl+N 等按键）、窗口大小与位置记忆、单实例锁、本地错误日志、渲染进程错误边界、崩溃提示与界面重载。动效遵循系统“减少动态效果”。
-- **跨平台打包**：Windows NSIS 安装包 / 便携版、macOS DMG / ZIP、Linux AppImage / DEB；附三平台 GitHub Actions 构建工作流。
+- **跨平台打包**：Windows NSIS 安装包 / 便携版、macOS DMG / ZIP、Linux AppImage / DEB；附三平台 GitHub Actions 工作流与 GitLab CI/CD。
 
 首次打开是空工作区，不预置主机、身份或命令。添加自己的主机后即可连接。升级时仅清理精确匹配且未修改的旧版示例命令片段；**所有旧版主机都会保留**，只移除过时的示例标记，避免把真实服务器误判为演示数据。读取浏览器缓存和恢复旧备份时应用相同规则。
 
@@ -126,6 +126,17 @@ npm run dist:linux
 
 2026-11-22 在 macOS（arm64）完成 TypeScript、23 个测试文件的 117 项单元 / 集成 / 组件测试（1 项仅 Windows 的 PowerShell 实测跳过）、依赖审计（0）、真实 Electron 基础 / 动效 / 进阶流程与 WebDAV 恢复验证；打包后的 `.app`、DMG 内应用与临时证书签名的 hardened runtime 应用均重跑回归通过，`app.asar` 为 8.26 MiB，并生成 DMG / ZIP。Linux arm64 目录包、AppImage 与 DEB 已在本机交叉构建，并在 Debian 容器（Xvfb + Secret Service）中通过全量回归和 DEB 安装冒烟；Windows x64 解包版与便携版也已交叉构建，并完成本地自签 Authenticode 签名/验签演示，但尚未在原生 Windows 上执行。当前 macOS 制品仍为 ad-hoc 签名、未公证；Windows 历史回归结果保留在 `docs/RELEASE-VERIFICATION.md`。仓库不包含生产签名证书、公证凭据或生产更新密钥。
 
+## GitLab CI/CD
+
+仓库根的 `.gitlab-ci.yml` 提供完整的 GitLab CI/CD：
+
+- **合并请求**：类型检查、117+ 单元/集成/组件测试、依赖审计、Linux Docker 桌面端到端测试。
+- **默认分支**：同一套验证与 Linux 桌面回归，并运行 macOS/Windows 原生单元测试与构建；macOS/Windows GUI 回归为手动任务。
+- **版本 Tag（`vX.Y.Z`）**：校验 Tag 与 `package.json` 一致，构建三平台安装包；macOS/Windows 在受保护凭据存在时签名/公证；Linux/macOS/Windows 验证、Linux e2e、版本检查与三平台打包通过后创建 GitLab Release。
+- **可选更新发布**：手动 `update:manifest` 任务使用 Ed25519 私钥生成签名 `latest.json`，供上传到生产更新目录。
+
+运行器标签、受保护变量（签名证书、Apple 公证、更新密钥）、镜像覆盖和发布流程详见 [`docs/GITLAB-CI.md`](docs/GITLAB-CI.md)。未配置签名凭据时仍会生成未签名/自签演示产物，不会伪造生产信任链。
+
 ## Windows 签名
 
 生产环境可通过受保护的秘密存储向 electron-builder 提供 `CSC_LINK`（PFX 文件路径）和 `CSC_KEY_PASSWORD`，再运行 `npm run dist:win`。不要把证书、私钥或口令提交到仓库或写入日志。
@@ -141,6 +152,7 @@ pwsh -NoProfile -File scripts/verify-windows-signature.ps1 -Path release/Postern
 ## 目录
 
 ```text
+.gitlab-ci.yml             GitLab CI/CD 流水线
 design/                    原始页面与设计系统，保持原样
 electron/
   main.ts                  窗口、菜单、IPC、文件对话框及生命周期
@@ -165,7 +177,8 @@ src/renderer/
   styles.css               设计 token 与响应式样式
 build/entitlements.mac.plist  macOS hardened runtime 权限
 tests/                     加密、数据模型、解析器、更新通道与真实 SSH 集成测试
-scripts/                   Electron 回归、Linux 容器、macOS 签名、更新发布与截图
+scripts/                   Electron 回归、Linux 容器、macOS/Windows 签名、更新发布与截图
+scripts/ci/                GitLab 分平台构建、测试与发布辅助脚本
 build/                     桌面应用图标与 macOS 权限
 ```
 
