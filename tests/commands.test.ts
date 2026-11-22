@@ -7,7 +7,7 @@ import { hostSchema } from '../src/shared/schema'
 import { formatSshCommand } from '../src/shared/ssh-command'
 import { normalizeSnippet, requiresMultilineConfirmation } from '../src/renderer/snippet'
 
-const host = { id: 'host', name: 'Host', address: 'example.com', port: 22, username: 'tester', group: '', identityId: '', note: '', favorite: false }
+const host = { id: 'host', name: 'Host', address: 'example.com', port: 22, username: 'tester', group: '', identityId: '', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false }
 
 describe('snippet payload safety', () => {
   it('requires confirmation when a whitespace-only trailing line still contains a newline', () => {

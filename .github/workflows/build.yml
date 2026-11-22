@@ -24,7 +24,7 @@ jobs:
       - run: npm run build
       - name: Desktop end-to-end tests (Windows)
         if: runner.os == 'Windows'
-        run: node scripts/smoke.mjs && node scripts/motion.mjs
+        run: node scripts/smoke.mjs && node scripts/motion.mjs && node scripts/features.mjs
       - name: Dependency audit (Windows)
         if: runner.os == 'Windows'
         run: npm audit --audit-level=moderate

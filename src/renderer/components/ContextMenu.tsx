@@ -9,6 +9,7 @@ export type ContextMenuItem = {
   onSelect: () => void
   separatorBefore?: boolean
   danger?: boolean
+  disabled?: boolean
 }
 export type ContextMenuAnchor = { x: number; y: number; trigger: HTMLElement }
 
@@ -33,7 +34,7 @@ export function ContextMenu({ anchor, label, description, items, onClose }: {
       x: Math.max(8, Math.min(anchor.x, window.innerWidth - bounds.width - 8)),
       y: Math.max(8, Math.min(anchor.y, window.innerHeight - bounds.height - 8))
     })
-    menu.querySelector<HTMLButtonElement>('[role="menuitem"]')?.focus({ preventScroll: true })
+    menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true })
   }, [anchor.x, anchor.y, anchor.trigger, present])
 
   useEffect(() => {
@@ -63,7 +64,7 @@ export function ContextMenu({ anchor, label, description, items, onClose }: {
       style={{ left: position.x, top: position.y, transformOrigin: `${Math.max(0, anchor.x - position.x)}px ${Math.max(0, anchor.y - position.y)}px` }}
       onContextMenu={event => event.preventDefault()}
       onKeyDown={event => {
-        const buttons = [...ref.current!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')]
+        const buttons = [...ref.current!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
         const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
         let next: number | undefined
         if (event.key === 'ArrowDown') next = (current + 1) % buttons.length
@@ -82,8 +83,8 @@ export function ContextMenu({ anchor, label, description, items, onClose }: {
       <div className="context-menu-heading" role="presentation"><strong>{label}</strong>{description && <span>{description}</span>}</div>
       {items.map(item => <div key={item.id} role="none">
         {item.separatorBefore && <div className="context-menu-separator" role="separator" />}
-        <button role="menuitem" type="button" tabIndex={-1} className={`context-menu-item${item.danger ? ' danger' : ''}`}
-          onClick={() => { dismiss(); item.onSelect() }}>
+        <button role="menuitem" type="button" tabIndex={-1} disabled={item.disabled} className={`context-menu-item${item.danger ? ' danger' : ''}`}
+          onClick={() => { if (item.disabled) return; dismiss(); item.onSelect() }}>
           {item.icon}<span>{item.label}</span>
         </button>
       </div>)}

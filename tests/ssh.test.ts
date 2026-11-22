@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Server, utils, type Client, type Connection } from 'ssh2'
-import { createServer, connect, type AddressInfo, type Server as NetServer } from 'node:net'
+import { createServer, connect, type AddressInfo, type Server as NetServer, type Socket } from 'node:net'
 import { SSHService } from '../electron/ssh'
 import { createWorkspace } from '../src/shared/defaults'
 import type { Store } from '../electron/store'
@@ -9,6 +9,8 @@ import type { SessionEvent } from '../src/shared/api'
 const clients = new Set<Connection>()
 let server: Server, echo: NetServer, port = 0, echoPort = 0
 let dimensions = { cols: 0, rows: 0 }
+let latestConnection: Connection | undefined
+let remoteForwardCancels = 0
 beforeAll(async () => {
   const key = utils.generateKeyPairSync('ed25519')
   echo = createServer(socket => socket.pipe(socket))
@@ -16,23 +18,45 @@ beforeAll(async () => {
   echoPort = (echo.address() as AddressInfo).port
   server = new Server({ hostKeys: [key.private] }, client => {
     clients.add(client); client.on('close', () => clients.delete(client)); client.on('error', () => {})
-    client.on('authentication', context => { if (context.method === 'password' && context.username === 'tester' && context.password === 'test-password') context.accept(); else context.reject() })
+    client.on('authentication', context => {
+      if (context.method === 'password' && context.username === 'tester' && context.password === 'test-password') { context.accept(); return }
+      if (context.method === 'keyboard-interactive' && context.username === 'mfa') {
+        context.prompt([{ prompt: 'Password: ', echo: false }, { prompt: 'Verification code: ', echo: true }], answers => {
+          if (answers[0] === 'test-password' && answers[1] === '123456') context.accept(); else context.reject()
+        })
+        return
+      }
+      context.reject()
+    })
     client.on('ready', () => {
+      latestConnection = client
+      client.on('request', (accept, reject, name) => {
+        if (name === 'tcpip-forward') accept?.()
+        else if (name === 'cancel-tcpip-forward') { remoteForwardCancels++; accept?.() }
+        else reject?.()
+      })
       client.on('session', accept => {
         const session = accept()
         session.on('pty', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('window-change', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
-        session.on('shell', accept => { const stream = accept(); stream.write('real-ssh-ready\r\n'); stream.on('data', (data: Buffer) => stream.write(`echo:${data.toString()}`)) })
+        session.on('shell', accept => {
+          const stream = accept(); stream.write('real-ssh-ready\r\n')
+          stream.on('data', (data: Buffer) => {
+            if (data.toString().includes('bye')) { stream.write('goodbye\r\n'); stream.end(); return }
+            stream.write(`echo:${data.toString()}`)
+          })
+        })
         session.on('sftp', accept => {
           const sftp = accept(); let read = false
           sftp.on('OPENDIR', (id, path) => path === '/' ? sftp.handle(id, Buffer.from('dir')) : sftp.status(id, 2))
           sftp.on('READDIR', id => { if (read) sftp.status(id, 1); else { read = true; sftp.name(id, [{ filename: 'fixture.txt', longname: 'fixture.txt', attrs: { mode: 0o100600, uid: 1000, gid: 1000, size: 42, atime: 1700000000, mtime: 1700000000 } }]) } })
           sftp.on('CLOSE', id => sftp.status(id, 0))
+          sftp.on('REALPATH', (id, path) => sftp.name(id, [{ filename: path === '.' ? '/' : path, longname: path === '.' ? '/' : path, attrs: { mode: 0o040755, uid: 1000, gid: 1000, size: 0, atime: 1700000000, mtime: 1700000000 } }]))
         })
       })
       client.on('tcpip', (accept, reject, info) => {
-        if (info.destIP !== '127.0.0.1' || info.destPort !== echoPort) { reject(); return }
-        const socket = connect(echoPort, '127.0.0.1', () => { const stream = accept(); stream.pipe(socket).pipe(stream); stream.on('close', () => socket.destroy()); stream.on('error', () => socket.destroy()) })
+        if (info.destIP !== '127.0.0.1' || ![echoPort, port].includes(info.destPort)) { reject(); return }
+        const socket = connect(info.destPort, '127.0.0.1', () => { const stream = accept(); stream.pipe(socket).pipe(stream); stream.on('close', () => socket.destroy()); stream.on('error', () => socket.destroy()) })
         socket.on('error', () => reject())
       })
     })
@@ -46,7 +70,7 @@ afterAll(async () => {
 })
 function harness(confirm: () => Promise<boolean> = async () => true) {
   const workspace = createWorkspace()
-  workspace.hosts = [{ id: 'local', name: 'Local fixture', address: '127.0.0.1', port, username: 'tester', group: 'Tests', identityId: '', favorite: false, note: '' }]
+  workspace.hosts = [{ id: 'local', name: 'Local fixture', address: '127.0.0.1', port, username: 'tester', group: 'Tests', identityId: '', favorite: false, note: '', proxyJumpId: '', startupCommand: '', agentForward: false }]
   const store = { workspace, secrets: {}, knownHosts: {} as Record<string, string>, transaction: async (action: () => void) => { action(); return workspace } } as unknown as Store
   const events: SessionEvent[] = []
   const service = new SSHService(store, event => events.push(event), confirm)
@@ -54,18 +78,47 @@ function harness(confirm: () => Promise<boolean> = async () => true) {
   return { service, store, events, input }
 }
 async function until(check: () => boolean) { const start = Date.now(); while (!check()) { if (Date.now() - start > 5000) throw new Error('Condition not met'); await new Promise(resolve => setTimeout(resolve, 20)) } }
+async function freePort(): Promise<number> {
+  const reserved = createServer()
+  await new Promise<void>(resolve => reserved.listen(0, '127.0.0.1', resolve))
+  const port = (reserved.address() as AddressInfo).port
+  await new Promise<void>(resolve => reserved.close(() => resolve()))
+  return port
+}
+function readExactly(socket: Socket, length: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let buffer = Buffer.alloc(0)
+    const onData = (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk])
+      if (buffer.length >= length) { socket.off('data', onData); resolve(buffer.subarray(0, length)) }
+    }
+    socket.on('data', onData)
+    socket.once('error', reject)
+  })
+}
+function readAtLeast(socket: Socket, length: number): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    let buffer = Buffer.alloc(0)
+    const onData = (chunk: Buffer) => {
+      buffer = Buffer.concat([buffer, chunk])
+      if (buffer.length >= length) { socket.off('data', onData); resolve(buffer) }
+    }
+    socket.on('data', onData)
+    socket.once('error', reject)
+  })
+}
 describe('real SSH transport against a loopback server', () => {
   it('verifies, pins and connects, receives output, sends input and resizes a PTY', async () => {
     let prompts = 0
     const { service, store, events, input } = harness(async () => { prompts++; return true })
     try {
       await service.connect(input)
-      await until(() => events.some(e => e.data?.includes('real-ssh-ready')))
+      await until(() => events.some(e => e.type === 'data' && e.data?.includes('real-ssh-ready')))
       expect(store.knownHosts[`[127.0.0.1]:${port}`]).toMatch(/^SHA256:/)
       expect(prompts).toBe(1)
       expect(dimensions).toEqual({ cols: 100, rows: 30 })
       service.write(input.sessionId, '你好 SSH\r')
-      await until(() => events.some(e => e.data?.includes('echo:你好 SSH')))
+      await until(() => events.some(e => e.type === 'data' && e.data?.includes('echo:你好 SSH')))
       service.resize(input.sessionId, 120, 40)
       await until(() => dimensions.cols === 120)
       service.disconnect(input.sessionId)
@@ -90,9 +143,14 @@ describe('real SSH transport against a loopback server', () => {
     try { await expect(service.connect({ ...input, password: 'wrong' })).rejects.toThrow('身份验证失败'); expect(service.activeCount).toBe(0) }
     finally { service.closeAll() }
   })
+  it('resolves the remote home directory for the initial SFTP view', async () => {
+    const { service, input } = harness()
+    try { await service.connect(input); expect(await service.homeDirectory(input.sessionId)).toBe('/') }
+    finally { service.closeAll() }
+  })
   it('reads a remote directory through SFTP', async () => {
     const { service, input } = harness()
-    try { await service.connect(input); const files = await service.listFiles(input.sessionId, '/'); expect(files).toEqual([{ name: 'fixture.txt', size: 42, isDirectory: false, modified: 1700000000 }]) }
+    try { await service.connect(input); const files = await service.listFiles(input.sessionId, '/'); expect(files).toEqual([{ name: 'fixture.txt', size: 42, isDirectory: false, isSymlink: false, mode: 0o600, modified: 1700000000 }]) }
     finally { service.closeAll() }
   })
   it('forwards loopback TCP over SSH and closes the listener with its session', async () => {
@@ -100,7 +158,7 @@ describe('real SSH transport against a loopback server', () => {
     const reserved = createServer(); await new Promise<void>(resolve => reserved.listen(0, '127.0.0.1', resolve)); const localPort = (reserved.address() as AddressInfo).port; await new Promise<void>(resolve => reserved.close(() => resolve()))
     try {
       await service.connect(input)
-      await service.startForward({ sessionId: input.sessionId, localPort, remoteHost: '127.0.0.1', remotePort: echoPort })
+      await service.startForward({ kind: 'local', sessionId: input.sessionId, localPort, remoteHost: '127.0.0.1', remotePort: echoPort })
       const response = await new Promise<string>((resolve, reject) => { const socket = connect(localPort, '127.0.0.1', () => socket.write('forwarded-data')); socket.on('data', data => { resolve(data.toString()); socket.destroy() }); socket.on('error', reject) })
       expect(response).toBe('forwarded-data')
       service.disconnect(input.sessionId)
@@ -145,7 +203,7 @@ describe('real SSH transport against a loopback server', () => {
       await service.connect(input)
       const session = (service as unknown as { sessions: Map<string, { client: Client }> }).sessions.get(input.sessionId)!
       session.client.forwardOut = () => { throw new Error('transport already closed') }
-      await service.startForward({ sessionId: input.sessionId, localPort, remoteHost: '127.0.0.1', remotePort: echoPort })
+      await service.startForward({ kind: 'local', sessionId: input.sessionId, localPort, remoteHost: '127.0.0.1', remotePort: echoPort })
 
       await new Promise<void>((resolve, reject) => {
         const socket = connect(localPort, '127.0.0.1')
@@ -153,6 +211,167 @@ describe('real SSH transport against a loopback server', () => {
         socket.on('error', () => {})
         socket.on('close', () => { clearTimeout(timer); resolve() })
       })
+    } finally { service.closeAll() }
+  })
+
+  it('reports a clean remote shell exit as closed and removes the session', async () => {
+    const { service, events, input } = harness()
+    try {
+      await service.connect(input)
+      await until(() => events.some(event => event.type === 'ready'))
+      service.write(input.sessionId, 'bye\r')
+      await until(() => events.some(event => event.type === 'closed'))
+      expect(service.activeCount).toBe(0)
+      expect(events.filter(event => event.type === 'closed')).toHaveLength(1)
+    } finally { service.closeAll() }
+  })
+  it('accepts any pinned fingerprint when a host has multiple known keys', async () => {
+    const { service, store, input } = harness()
+    try {
+      await service.connect(input)
+      const address = `[127.0.0.1]:${port}`, actual = store.knownHosts[address]
+      service.disconnect(input.sessionId)
+      store.knownHosts[address] = `SHA256:an-imported-rsa-key\n${actual}`
+      await service.connect({ ...input, sessionId: 'multi-key' })
+      expect(service.activeCount).toBe(1)
+    } finally { service.closeAll() }
+  })
+  it('closes a jump transport that is still connecting when the session is cancelled', async () => {
+    const { service, store, input } = harness()
+    const baseline = new Set(clients)
+    store.workspace.identities.push({ id: 'jump-password', name: 'Jump password', kind: 'password', username: 'tester', fingerprint: '', publicKey: '', createdAt: '' })
+    store.secrets['jump-password'] = { password: 'test-password' }
+    store.workspace.hosts.push({ id: 'jump', name: 'Jump host', address: '127.0.0.1', port, username: 'tester', group: 'Tests', identityId: 'jump-password', favorite: false, note: '', proxyJumpId: '', startupCommand: '', agentForward: false })
+    store.workspace.hosts[0].proxyJumpId = 'jump'
+    try {
+      const pending = service.connect(input)
+      const failure = expect(pending).rejects.toThrow()
+      service.disconnect(input.sessionId)
+      await failure
+      await until(() => [...clients].every(client => baseline.has(client)))
+      expect(service.activeCount).toBe(0)
+    } finally { service.closeAll() }
+  })
+  it('answers keyboard-interactive challenges and rejects stale prompt identifiers', async () => {
+    const { service, store, events, input } = harness()
+    store.workspace.hosts[0].username = 'mfa'
+    try {
+      const pending = service.connect({ ...input, password: 'test-password' })
+      await until(() => events.some(event => event.type === 'prompt'))
+      const prompt = events.find(event => event.type === 'prompt')
+      if (prompt?.type !== 'prompt') throw new Error('prompt event missing')
+      expect(prompt.prompts.map(item => item.prompt)).toEqual(['Password: ', 'Verification code: '])
+      expect(prompt.prompts.map(item => item.echo)).toEqual([false, true])
+      expect(() => service.answerPrompt(input.sessionId, 'stale-request', [])).toThrow('已失效')
+      service.answerPrompt(input.sessionId, prompt.requestId, ['test-password', '123456'])
+      await pending
+      await until(() => events.some(event => event.type === 'ready'))
+      expect(events.some(event => event.type === 'prompt-end' && event.requestId === prompt.requestId)).toBe(true)
+      service.write(input.sessionId, 'after-mfa\r')
+      await until(() => events.some(event => event.type === 'data' && event.data?.includes('echo:after-mfa')))
+    } finally { service.closeAll() }
+  })
+  it('runs a declared startup command once after the shell opens', async () => {
+    const { service, store, events, input } = harness()
+    store.workspace.hosts[0].startupCommand = 'echo booted'
+    try {
+      await service.connect(input)
+      await until(() => events.some(event => event.type === 'data' && event.data?.includes('echo:echo booted')))
+    } finally { service.closeAll() }
+  })
+  it('connects through a jump host and closes both transports', async () => {
+    const { service, store, events, input } = harness()
+    const baselineClients = new Set(clients)
+    store.workspace.identities.push({ id: 'jump-password', name: 'Jump password', kind: 'password', username: 'tester', fingerprint: '', publicKey: '', createdAt: '' })
+    store.secrets['jump-password'] = { password: 'test-password' }
+    store.workspace.hosts.push({ id: 'jump', name: 'Jump host', address: '127.0.0.1', port, username: 'tester', group: 'Tests', identityId: 'jump-password', favorite: false, note: '', proxyJumpId: '', startupCommand: '', agentForward: false })
+    store.workspace.hosts[0].proxyJumpId = 'jump'
+    try {
+      await service.connect(input)
+      await until(() => events.some(event => event.type === 'ready'))
+      expect(service.activeCount).toBe(1)
+      service.write(input.sessionId, 'via-jump\r')
+      await until(() => events.some(event => event.type === 'data' && event.data?.includes('echo:via-jump')))
+      expect((service as unknown as { sessions: Map<string, { hops: Client[] }> }).sessions.get(input.sessionId)!.hops).toHaveLength(1)
+      const created = [...clients].filter(client => !baselineClients.has(client))
+      expect(created.length).toBeGreaterThanOrEqual(2)
+      service.disconnect(input.sessionId)
+      await until(() => created.every(client => !clients.has(client)))
+    } finally { service.closeAll() }
+  })
+  it('rejects a jump host without credentials before opening a transport', async () => {
+    const { service, store, input } = harness()
+    store.workspace.hosts.push({ id: 'jump', name: 'Jump host', address: '127.0.0.1', port, username: 'tester', group: 'Tests', identityId: '', favorite: false, note: '', proxyJumpId: '', startupCommand: '', agentForward: false })
+    store.workspace.hosts[0].proxyJumpId = 'jump'
+    try {
+      await expect(service.connect(input)).rejects.toThrow('缺少身份凭据')
+      expect(service.activeCount).toBe(0)
+    } finally { service.closeAll() }
+  })
+  it('serves a local SOCKS5 proxy over SSH and stops it cleanly', async () => {
+    const { service, input } = harness()
+    const localPort = await freePort()
+    try {
+      await service.connect(input)
+      const forward = await service.startForward({ kind: 'dynamic', sessionId: input.sessionId, localPort })
+      const socket = connect(localPort, '127.0.0.1')
+      await new Promise<void>((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+      socket.write(Buffer.from([5, 1, 0]))
+      expect([...await readExactly(socket, 2)]).toEqual([5, 0])
+      const request = Buffer.from([5, 1, 0, 1, 127, 0, 0, 1, echoPort >> 8, echoPort & 255])
+      socket.write(Buffer.concat([request, Buffer.from('via-socks')]))
+      const first = await readAtLeast(socket, 10)
+      expect([...first.subarray(0, 2)]).toEqual([5, 0])
+      let echo = first.subarray(10)
+      if (echo.length < 9) echo = Buffer.concat([echo, await readAtLeast(socket, 9 - echo.length)])
+      expect(echo.subarray(0, 9).toString()).toBe('via-socks')
+      service.stopForward(forward.id)
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error('SOCKS socket remained open')), 1000)
+        socket.once('close', () => { clearTimeout(timer); resolve() })
+        socket.once('error', () => { clearTimeout(timer); resolve() })
+      })
+    } finally { service.closeAll() }
+  })
+  it('accepts a remote TCP forwarding request and pipes it to a local target', async () => {
+    const { service, input } = harness()
+    const bindPort = await freePort()
+    try {
+      await service.connect(input)
+      const forward = await service.startForward({ kind: 'remote', sessionId: input.sessionId, bindAddress: '127.0.0.1', bindPort, targetHost: '127.0.0.1', targetPort: echoPort })
+      const response = await new Promise<string>((resolve, reject) => {
+        latestConnection!.forwardOut('127.0.0.1', bindPort, '192.0.2.10', 50000, (error, channel) => {
+          if (error) { reject(error); return }
+          channel.on('data', (data: Buffer) => { resolve(data.toString()); channel.close() })
+          channel.on('error', reject)
+          channel.write('remote-forward')
+        })
+      })
+      expect(response).toBe('remote-forward')
+      expect(forward.kind).toBe('remote')
+      service.stopForward(forward.id)
+      await until(() => remoteForwardCancels > 0)
+    } finally { service.closeAll() }
+  })
+  it('recursively removes a remote tree without following root deletion', async () => {
+    const { service, input } = harness()
+    try {
+      await service.connect(input)
+      const sftp = await service.getSftp(input.sessionId)
+      const calls: string[] = []
+      const fakeStats = (path: string) => ({ isDirectory: () => path === '/tree' || path === '/tree/sub', isSymbolicLink: () => false })
+      const readdir = (path: string) => {
+        if (path === '/tree') return [{ filename: 'sub', attrs: fakeStats('/tree/sub') }, { filename: 'a.txt', attrs: fakeStats('/tree/a.txt') }]
+        if (path === '/tree/sub') return [{ filename: 'b.txt', attrs: fakeStats('/tree/sub/b.txt') }]
+        return []
+      }
+      sftp.lstat = ((path: string, callback: (error: Error | null, stats: unknown) => void) => callback(null, fakeStats(path))) as unknown as typeof sftp.lstat
+      sftp.readdir = ((path: string, callback: (error: Error | null, entries: unknown[]) => void) => callback(null, readdir(path))) as unknown as typeof sftp.readdir
+      sftp.unlink = ((path: string, callback: (error?: Error) => void) => { calls.push(`unlink:${path}`); callback() }) as unknown as typeof sftp.unlink
+      sftp.rmdir = ((path: string, callback: (error?: Error) => void) => { calls.push(`rmdir:${path}`); callback() }) as unknown as typeof sftp.rmdir
+      expect(await service.remove(input.sessionId, ['/tree'])).toBe(4)
+      expect(calls).toEqual(['unlink:/tree/sub/b.txt', 'rmdir:/tree/sub', 'unlink:/tree/a.txt', 'rmdir:/tree'])
+      await expect(service.remove(input.sessionId, ['/'])).rejects.toThrow('根目录')
     } finally { service.closeAll() }
   })
 })

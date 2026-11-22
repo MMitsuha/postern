@@ -6,7 +6,7 @@ import type { Backup } from '../src/shared/schema'
 const passphrase = 'a-long-backup-passphrase-2026'
 function fixture(): Backup {
   const workspace = createWorkspace()
-  workspace.hosts.push({ id: 'test-host', name: 'Private backup host', address: '127.0.0.1', port: 22, username: 'tester', group: 'Tests', identityId: 'secret-id', note: '', favorite: false })
+  workspace.hosts.push({ id: 'test-host', name: 'Private backup host', address: '127.0.0.1', port: 22, username: 'tester', group: 'Tests', identityId: 'secret-id', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false })
   workspace.identities.push({ id: 'secret-id', name: 'Production key', kind: 'key', username: 'deploy', publicKey: 'ssh-ed25519 test', fingerprint: 'SHA256:test', createdAt: new Date().toISOString() })
   return { format: 'postern-vault', version: 1, createdAt: new Date().toISOString(), workspace, secrets: { 'secret-id': { privateKey: 'highly-sensitive-private-key', password: 'sensitive-password' } }, knownHosts: { '[example.com]:22': 'SHA256:verified' } }
 }

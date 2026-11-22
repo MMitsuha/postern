@@ -1,28 +1,87 @@
 import { useEffect, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
+import type { IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
-import { Search, X, Eraser, RotateCw, FolderOpen } from 'lucide-react'
+import { Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
-import type { Session } from '../types'
+import type { Notify, Session } from '../types'
 import type { Settings } from '../../shared/schema'
-import { Button, IconButton, Presence } from './ui'
-
+import { terminalFonts } from '../../shared/terminal-fonts'
+import { Button, IconButton, Modal, Presence } from './ui'
+import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from './ContextMenu'
 import { MotionSurface } from '../motion'
 
 const themes = {
   paper: { background: '#f3f2f2', foreground: '#444141', cursor: '#b68235', cursorAccent: '#f3f2f2', selectionBackground: '#b6823535', black: '#444141', red: '#a64d45', green: '#55704e', yellow: '#986d2e', blue: '#56788e', magenta: '#856881', cyan: '#50857d', white: '#d7d3d3', brightBlack: '#7d7979', brightRed: '#b45e55', brightGreen: '#68875b', brightYellow: '#b68235', brightBlue: '#6b8fa6', brightMagenta: '#a2829d', brightCyan: '#699d94', brightWhite: '#f8f4f4' },
   ink: { background: '#242321', foreground: '#d7d3ce', cursor: '#c59b5d', selectionBackground: '#c59b5d44', black: '#242321', red: '#dc8980', green: '#a7b992', yellow: '#d8b575', blue: '#97b8c8', magenta: '#c6a6bd', cyan: '#8fbeb3', white: '#e0dcd5', brightBlack: '#8d8982' }
 }
-export function TerminalPane({ session, active, settings, onStatus, onReconnect, onFiles, registerPaste }: { session: Session; active: boolean; settings: Settings; onStatus: (id: string, status: Session['status'], error?: string) => void; onReconnect: (session: Session) => void; onFiles: () => void; registerPaste: (id: string, fn: ((text: string) => void) | null) => void }) {
+const urlPattern = /(?:https?:\/\/|www\.)[^\s"'<>]+/g
+
+function beep(): void {
+  try {
+    const context = new AudioContext(), oscillator = context.createOscillator(), gain = context.createGain()
+    oscillator.frequency.value = 660; gain.gain.value = 0.03
+    oscillator.connect(gain); gain.connect(context.destination)
+    oscillator.start(); oscillator.stop(context.currentTime + 0.06)
+    oscillator.onended = () => { void context.close() }
+  } catch { /* audio is optional */ }
+}
+
+export function TerminalPane({ session, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder }: {
+  session: Session; platform: string; active: boolean; visible: boolean; settings: Settings; notify: Notify
+  onStatus: (id: string, status: Session['status'], error?: string) => void
+  onReconnect: (session: Session) => void; onFiles: () => void; registerPaste: (id: string, fn: ((text: string) => void) | null) => void
+  onFocus: () => void; onToggleSplit: () => void; splitOrder?: number
+}) {
   const container = useRef<HTMLDivElement>(null), terminal = useRef<Terminal | null>(null), fit = useRef<FitAddon | null>(null), searchAddon = useRef<SearchAddon | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
+  const settingsRef = useRef(settings)
+  settingsRef.current = settings
   const [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
+  const [menu, setMenu] = useState<ContextMenuAnchor | null>(null), [pendingPaste, setPendingPaste] = useState<string | null>(null)
+  const [logPath, setLogPath] = useState(''), [hasSelection, setHasSelection] = useState(false), [confirmLog, setConfirmLog] = useState(false)
   const initial = useRef({ session, settings })
+
+  function paste(text: string) {
+    const term = terminal.current
+    if (!term || !text) return
+    if (settingsRef.current.pasteConfirm && /[\r\n]/.test(text)) { setPendingPaste(text); return }
+    term.paste(text); term.focus()
+  }
+  async function pasteFromClipboard() {
+    try { paste(await api.readClipboard()) }
+    catch (e) { notify(errorMessage(e), 'error') }
+  }
+  async function copySelection() {
+    const term = terminal.current
+    if (!term?.hasSelection()) return
+    try { await navigator.clipboard.writeText(term.getSelection()); notify('已复制终端选区') }
+    catch (e) { notify(errorMessage(e), 'error') }
+  }
+  async function toggleLog() {
+    const term = terminal.current
+    try {
+      if (logPath) { await api.stopSessionLog(session.id); setLogPath(''); notify('会话日志已停止') }
+      else setConfirmLog(true)
+    } catch (e) { notify(errorMessage(e), 'error') }
+    term?.focus()
+  }
+  async function startLogging() {
+    try {
+      const path = await api.startSessionLog(session.id)
+      if (path) { setLogPath(path); notify('正在记录会话日志') }
+    } catch (e) { notify(errorMessage(e), 'error') } finally { setConfirmLog(false); terminal.current?.focus() }
+  }
+
   useEffect(() => {
     const { session: s, settings: prefs } = initial.current
-    const term = new Terminal({ theme: themes[prefs.terminalTheme], fontFamily: '"IBM Plex Mono", "Microsoft YaHei", monospace', fontSize: prefs.fontSize, lineHeight: 1.65, cursorStyle: prefs.cursorStyle, cursorBlink: true, scrollback: 10000, allowProposedApi: false })
+    const term = new Terminal({
+      theme: themes[prefs.terminalTheme], fontFamily: terminalFonts[prefs.fontFamily].stack, fontSize: prefs.fontSize,
+      lineHeight: prefs.lineHeight, cursorStyle: prefs.cursorStyle, cursorBlink: true, scrollback: prefs.scrollback,
+      allowProposedApi: false, macOptionIsMeta: true, rightClickSelectsWord: false
+    })
     const addon = new FitAddon(), search = new SearchAddon()
     terminal.current = term; fit.current = addon; searchAddon.current = search
     term.loadAddon(addon); term.loadAddon(search)
@@ -30,38 +89,137 @@ export function TerminalPane({ session, active, settings, onStatus, onReconnect,
     registerPaste(s.id, text => { term.paste(text); term.focus() })
     const resize = new ResizeObserver(() => { if (container.current?.offsetWidth) { addon.fit(); api.resize(s.id, term.cols, term.rows) } })
     resize.observe(container.current!)
-    let alive = true
+    let alive = true, copiedTimer: ReturnType<typeof setTimeout> | null = null
+    const disposables: IDisposable[] = []
     const off = api.onSession(event => {
       if (event.sessionId !== s.id) return
       if (event.type === 'data') term.write(event.data ?? '')
       else if (event.type === 'ready') { onStatus(s.id, 'connected'); addon.fit(); api.resize(s.id, term.cols, term.rows) }
-      else if (event.type === 'error') { term.writeln(`\r\n\x1b[31m${event.data}\x1b[0m`); onStatus(s.id, 'error', event.data) }
-      else if (event.type === 'closed') { term.writeln('\r\n\x1b[90m连接已关闭。\x1b[0m'); onStatus(s.id, 'closed') }
+      else if (event.type === 'error') { term.writeln(`\r\n\x1b[31m${event.data}\x1b[0m`); onStatus(s.id, 'error', event.data); setLogPath('') }
+      else if (event.type === 'closed') { term.writeln('\r\n\x1b[90m连接已关闭。\x1b[0m'); onStatus(s.id, 'closed'); setLogPath('') }
     })
-    const input = term.onData(data => api.write(s.id, data))
+    disposables.push(term.onData(data => api.write(s.id, data)))
+    disposables.push(term.onBell(() => { if (settingsRef.current.terminalBell) beep() }))
+    disposables.push(term.onSelectionChange(() => {
+      setHasSelection(term.hasSelection())
+      if (!settingsRef.current.copyOnSelect || !term.hasSelection()) return
+      if (copiedTimer) clearTimeout(copiedTimer)
+      copiedTimer = setTimeout(() => { const text = term.getSelection(); if (text) void navigator.clipboard.writeText(text).catch(() => {}) }, 150)
+    }))
+    const linkProvider = term.registerLinkProvider({
+      provideLinks: (lineNumber, callback) => {
+        const line = term.buffer.active.getLine(lineNumber - 1)
+        if (!line) { callback(undefined); return }
+        const text = line.translateToString(true), links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; decorations: { underline: boolean; pointerCursor: boolean }; activate: (event: MouseEvent, value: string) => void }[] = []
+        for (const match of text.matchAll(urlPattern)) {
+          if (match.index === undefined || !match[0]) continue
+          const url = match[0].startsWith('www.') ? `https://${match[0]}` : match[0]
+          links.push({
+            range: { start: { x: match.index + 1, y: lineNumber }, end: { x: match.index + match[0].length, y: lineNumber } },
+            text: match[0], decorations: { underline: true, pointerCursor: true },
+            activate: (event, value) => { if (event.metaKey || event.ctrlKey) void api.openExternal(url).catch(e => notify(errorMessage(e), 'error')) }
+          })
+        }
+        callback(links.length ? links : undefined)
+      }
+    })
+    disposables.push(linkProvider)
+    const containerElement = container.current!
+    const onPasteCapture = (event: ClipboardEvent) => {
+      const text = event.clipboardData?.getData('text')
+      if (!text || !settingsRef.current.pasteConfirm || !/[\r\n]/.test(text)) return
+      event.preventDefault(); event.stopImmediatePropagation(); setPendingPaste(text)
+    }
+    containerElement.addEventListener('paste', onPasteCapture, true)
     term.writeln(`正在连接 ${s.host.username}@${s.host.address}:${s.host.port} …\r\n`)
-    void api.connect({ sessionId: s.id, hostId: s.host.id, password: s.password, cols: term.cols, rows: term.rows }).catch(error => { if (alive) { const message = errorMessage(error); term.writeln(`\r\n\x1b[31m${message}\x1b[0m`); onStatus(s.id, 'error', message) } })
+    void api.connect({ sessionId: s.id, hostId: s.host.id, password: s.password, cols: term.cols, rows: term.rows }).catch(error => {
+      if (alive) { const message = errorMessage(error); term.writeln(`\r\n\x1b[31m${message}\x1b[0m`); onStatus(s.id, 'error', message) }
+    })
     term.attachCustomKeyEventHandler(event => {
-      if ((event.ctrlKey || event.metaKey) && event.key === 'f' && event.type === 'keydown') { setSearchOpen(true); return false }
-      if ((event.ctrlKey || event.metaKey) && event.shiftKey && event.key.toLowerCase() === 'c') { if (event.type === 'keydown') void navigator.clipboard.writeText(term.getSelection()); return false }
+      if (event.type !== 'keydown') return true
+      const mac = platform === 'darwin'
+      if ((mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey) && event.key.toLowerCase() === 'f') { setSearchOpen(true); return false }
+      if (event.metaKey && !event.ctrlKey && !event.shiftKey && event.key.toLowerCase() === 'c') { if (terminal.current?.hasSelection()) { void copySelection(); return false } return true }
+      if (event.ctrlKey && event.shiftKey && event.key.toLowerCase() === 'c') { void copySelection(); return false }
+      if ((mac ? event.metaKey : event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'v') { void pasteFromClipboard(); return false }
+      if (event.ctrlKey && event.key === 'Insert') { void copySelection(); return false }
+      if (event.shiftKey && event.key === 'Insert') { void pasteFromClipboard(); return false }
       return true
     })
-    return () => { alive = false; off(); resize.disconnect(); input.dispose(); registerPaste(s.id, null); term.dispose(); terminal.current = null; void api.disconnect(s.id) }
+    return () => {
+      alive = false
+      off(); addon && resize.disconnect(); disposables.forEach(disposable => disposable.dispose())
+      containerElement.removeEventListener('paste', onPasteCapture, true)
+      if (copiedTimer) clearTimeout(copiedTimer)
+      registerPaste(s.id, null)
+      if (logPathRef.current) void api.stopSessionLog(s.id)
+      term.dispose(); terminal.current = null
+      void api.disconnect(s.id)
+    }
   }, [onStatus, registerPaste])
-  useEffect(() => { if (active && terminal.current) { requestAnimationFrame(() => { fit.current?.fit(); terminal.current?.focus() }) } }, [active])
-  useEffect(() => { if (terminal.current) { terminal.current.options.theme = themes[settings.terminalTheme]; terminal.current.options.fontSize = settings.fontSize; terminal.current.options.cursorStyle = settings.cursorStyle; fit.current?.fit() } }, [settings])
+
+  const logPathRef = useRef(logPath)
+  logPathRef.current = logPath
+
+  useEffect(() => {
+    if (!visible || !terminal.current) return
+    requestAnimationFrame(() => { fit.current?.fit(); if (active) terminal.current?.focus() })
+  }, [active, visible])
+  useEffect(() => {
+    const term = terminal.current
+    if (!term) return
+    term.options.theme = themes[settings.terminalTheme]
+    term.options.fontSize = settings.fontSize
+    term.options.fontFamily = terminalFonts[settings.fontFamily].stack
+    term.options.lineHeight = settings.lineHeight
+    term.options.cursorStyle = settings.cursorStyle
+    term.options.scrollback = settings.scrollback
+    fit.current?.fit()
+  }, [settings])
   useEffect(() => {
     if (!active || !searchOpen) return
     const frame = requestAnimationFrame(() => searchInput.current?.focus())
     return () => cancelAnimationFrame(frame)
   }, [active, searchOpen])
+  useEffect(() => {
+    const search = () => { if (active) setSearchOpen(true) }
+    const log = () => { if (active) void toggleLog() }
+    window.addEventListener('postern:terminal-search', search)
+    window.addEventListener('postern:toggle-session-log', log)
+    return () => { window.removeEventListener('postern:terminal-search', search); window.removeEventListener('postern:toggle-session-log', log) }
+  }, [active, logPath])
   function closeSearch() { setSearchOpen(false); terminal.current?.focus() }
   const connected = session.status === 'connected'
-  return <section className={`terminal-pane theme-${settings.terminalTheme}`} hidden={!active} aria-label={`${session.host.name} 终端`}>
-    <div className="terminal-toolbar"><div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.username}@{session.host.address}</span><span className="tag" role="status">{connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span></div><div className="toolbar-actions"><IconButton label="搜索终端 (Ctrl+F)" onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton><IconButton label="清空终端" onClick={() => terminal.current?.clear()}><Eraser size={15} /></IconButton><IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton></div></div>
-    <Presence>{searchOpen && <MotionSurface className="terminal-search"><Search size={15} /><input ref={searchInput} autoFocus aria-label="搜索终端内容" placeholder="查找终端内容…" value={query} onChange={e => { setQuery(e.target.value); searchAddon.current?.findNext(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') { if (e.shiftKey) searchAddon.current?.findPrevious(query); else searchAddon.current?.findNext(query) } if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }} /><IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton></MotionSurface>}</Presence>
-    <div ref={container} className="terminal-container" />
+  const menuItems: ContextMenuItem[] = [
+    { id: 'copy', label: '复制选区', icon: <Copy size={14} />, disabled: !hasSelection, onSelect: () => void copySelection() },
+    { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={14} />, onSelect: () => void pasteFromClipboard() },
+    { id: 'select-all', label: '全选', icon: <TextSelect size={14} />, onSelect: () => { terminal.current?.selectAll(); terminal.current?.focus() } },
+    { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: true, onSelect: () => setSearchOpen(true) },
+    { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: () => { terminal.current?.clear(); terminal.current?.focus() } },
+    { id: 'log', label: logPath ? '停止记录会话日志' : '记录会话日志', icon: <ScrollText size={14} />, onSelect: () => void toggleLog() },
+    { id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: onFiles },
+    ...(!connected ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
+  ]
+  return <section className={`terminal-pane theme-${settings.terminalTheme} ${visible && splitOrder ? 'split-pane' : ''}`} hidden={!visible} aria-label={`${session.host.name} 终端`} style={splitOrder ? { order: splitOrder } : undefined} onFocusCapture={onFocus} onPointerDown={onFocus}>
+    <div className="terminal-toolbar">
+      <div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.username}@{session.host.address}</span><span className="tag" role="status">{connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span>{logPath && <span className="tag log-active" title={logPath}><ScrollText size={11} />记录中</span>}</div>
+      <div className="toolbar-actions">
+        <IconButton label={splitOrder ? '退出分屏' : '分屏显示'} onClick={onToggleSplit}><Columns2 size={15} /></IconButton>
+        <IconButton label={`搜索终端 (${platform === 'darwin' ? '⌘F' : 'Ctrl+Shift+F'})`} onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton>
+        <IconButton label={logPath ? '停止记录会话日志' : '记录会话日志'} aria-pressed={!!logPath} className={logPath ? 'active' : ''} onClick={() => void toggleLog()}><ScrollText size={15} /></IconButton>
+        <IconButton label="清空终端" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}><Eraser size={15} /></IconButton>
+        <IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton>
+      </div>
+    </div>
+    <Presence>{searchOpen && <MotionSurface className="terminal-search"><Search size={15} /><input ref={searchInput} autoFocus aria-label="搜索终端内容" placeholder="查找终端内容…" value={query} onChange={e => { setQuery(e.target.value); searchAddon.current?.findNext(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') { if (e.shiftKey) searchAddon.current?.findPrevious(query); else searchAddon.current?.findNext(query) } if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }} /><IconButton label="上一个结果" onClick={() => searchAddon.current?.findPrevious(query)}><ChevronUp size={14} /></IconButton><IconButton label="下一个结果" onClick={() => searchAddon.current?.findNext(query)}><ChevronDown size={14} /></IconButton><IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton></MotionSurface>}</Presence>
+    <div ref={container} className="terminal-container" onContextMenu={event => {
+      event.preventDefault()
+      if (settings.rightClickAction === 'paste') { void pasteFromClipboard(); return }
+      setMenu({ x: event.clientX, y: event.clientY, trigger: container.current! })
+    }} />
     {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span><Button onClick={() => onReconnect(session)}><RotateCw size={14} />重新连接</Button></div>}
-
+    <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={`${session.host.username}@${session.host.address}`} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
+    <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>
+    <Presence>{pendingPaste !== null && <Modal title="粘贴多行内容？" subtitle="终端可能立即执行粘贴内容中的命令，请先检查。" onClose={() => { setPendingPaste(null); terminal.current?.focus() }} wide><div className="form-body"><pre className="code-block paste-preview">{pendingPaste.length > 4000 ? `${pendingPaste.slice(0, 4000)}\n…` : pendingPaste}</pre><div className="modal-actions"><Button onClick={() => { setPendingPaste(null); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => { terminal.current?.paste(pendingPaste); setPendingPaste(null); terminal.current?.focus() }}>粘贴</Button></div></div></Modal>}</Presence>
   </section>
 }

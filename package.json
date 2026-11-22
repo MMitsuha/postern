@@ -1,6 +1,6 @@
 {
   "name": "postern",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "A considered home for every host. Cross-platform SSH client with local encrypted backups.",
   "desktopName": "Postern",
   "private": true,
@@ -14,14 +14,22 @@
     "build": "npm run typecheck && electron-vite build && node scripts/sync-licenses.mjs",
     "preview": "electron-vite preview",
     "test": "vitest run",
-    "test:e2e": "npm run build && node scripts/smoke.mjs && node scripts/motion.mjs",
+    "test:e2e": "npm run build && node scripts/smoke.mjs && node scripts/motion.mjs && node scripts/features.mjs",
     "test:packaged": "node scripts/test-packaged.mjs",
     "test:motion": "npm run build && node scripts/motion.mjs",
     "pack": "npm run build && electron-builder --dir",
     "dist": "npm run build && electron-builder",
     "dist:win": "npm run build && electron-builder --win",
     "dist:mac": "npm run build && electron-builder --mac",
-    "dist:linux": "npm run build && electron-builder --linux"
+    "dist:linux": "npm run build && electron-builder --linux",
+    "test:features": "npm run build && node scripts/features.mjs",
+    "build:linux": "npm run build && electron-builder --linux AppImage deb",
+    "test:linux": "sh scripts/test-linux.sh",
+    "test:mac-signing": "bash scripts/test-macos-signing.sh",
+    "dist:mac:notarized": "bash scripts/notarize-mac.sh",
+    "update:key": "node scripts/update-key.mjs .cache/update-private.pem",
+    "update:manifest": "node scripts/make-update-manifest.mjs",
+    "test:windows-signing": "bash scripts/test-windows-signing.sh"
   },
   "dependencies": {
     "ssh2": "^1.17.0",
@@ -78,20 +86,25 @@
     "npmRebuild": false,
     "win": {
       "target": [
-        "nsis"
-      ],
-      "artifactName": "Postern-${version}-${arch}.${ext}"
+        "nsis",
+        "portable"
+      ]
     },
     "nsis": {
       "oneClick": false,
-      "allowToChangeInstallationDirectory": true
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "Postern-${version}-setup-${arch}.${ext}"
     },
     "mac": {
       "target": [
         "dmg",
         "zip"
       ],
-      "category": "public.app-category.developer-tools"
+      "category": "public.app-category.developer-tools",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "build/entitlements.mac.plist",
+      "entitlementsInherit": "build/entitlements.mac.plist"
     },
     "linux": {
       "target": [
@@ -101,9 +114,13 @@
       "category": "Development",
       "maintainer": "Postern",
       "syncDesktopName": true
+    },
+    "portable": {
+      "artifactName": "Postern-${version}-portable-${arch}.${ext}"
     }
   },
   "overrides": {
     "minimatch@>=7.0.0 <11.0.1": "11.0.1"
-  }
+  },
+  "homepage": "https://gitlab.lan/mitsuha/myssh"
 }

@@ -23,7 +23,7 @@ describe('host identity defaults', () => {
   })
 
   it('never overwrites an existing host username when changing identity', () => {
-    const host = { id: 'existing', name: 'Existing', address: 'example.com', port: 22, username: 'operations', group: '', identityId: '', note: '', favorite: false }
+    const host = { id: 'existing', name: 'Existing', address: 'example.com', port: 22, username: 'operations', group: '', identityId: '', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false }
     render(<HostForm host={host} workspace={workspace} onSave={vi.fn()} onClose={vi.fn()} />)
     fireEvent.change(screen.getByLabelText('身份凭据', { exact: true }), { target: { value: 'deploy-identity' } })
     expect(screen.getByLabelText('用户名', { exact: true })).toHaveProperty('value', 'operations')

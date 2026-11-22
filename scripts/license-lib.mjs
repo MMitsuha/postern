@@ -1,5 +1,8 @@
 import { readFile, readdir } from 'node:fs/promises'
 import { join } from 'node:path'
+import { builtinModules } from 'node:module'
+
+const builtins = new Set([...builtinModules, ...builtinModules.map(name => `node:${name}`)])
 
 function packageName(specifier) {
   if (specifier.startsWith('@')) return specifier.split('/').slice(0, 2).join('/')
@@ -28,7 +31,7 @@ export async function discoverRendererPackages(root) {
     for (const pattern of patterns) {
       for (const match of source.matchAll(pattern)) {
         const specifier = match[1]
-        if (!specifier.startsWith('.') && !specifier.startsWith('/') && !specifier.startsWith('virtual:')) imports.add(packageName(specifier))
+        if (!specifier.startsWith('.') && !specifier.startsWith('/') && !specifier.startsWith('virtual:') && !builtins.has(specifier)) imports.add(packageName(specifier))
       }
     }
   }

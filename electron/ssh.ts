@@ -1,16 +1,39 @@
-import { Client, type ClientChannel, type SFTPWrapper } from 'ssh2'
+import { Client, type ClientChannel, type SFTPWrapper, type Stats } from 'ssh2'
 import { createHash, randomUUID } from 'node:crypto'
-import { createServer, type Server, type Socket } from 'node:net'
+import { connect as connectSocket, createServer, type Server, type Socket } from 'node:net'
+import { posix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import type { ConnectInput, ForwardInput } from '../src/shared/schema'
-import type { Forward, RemoteFile, SessionEvent } from '../src/shared/api'
+import type { ConnectInput, ForwardInput, Host, Secret } from '../src/shared/schema'
+import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent } from '../src/shared/api'
 import type { Store } from './store'
+import { startSocksProxy } from './socks'
 
-type Session = { client: Client; stream?: ClientChannel; sftp?: SFTPWrapper; ready: boolean }
+type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJS.Timeout }
+type Session = {
+  client: Client
+  host: Host
+  hops: Client[]
+  stream?: ClientChannel
+  sftp?: SFTPWrapper
+  ready: boolean
+  prompt?: Prompt
+  cancelReason?: string
+}
+type ForwardEntry =
+  | { info: Forward; kind: 'local'; close: () => void }
+  | { info: Forward; kind: 'remote'; close: () => void }
+  | { info: Forward; kind: 'dynamic'; close: () => void }
+type Auth = { username: string; password?: string; privateKey?: string; passphrase?: string; agent?: string; agentForward?: boolean }
+type ChainHost = { host: Host; auth: Auth }
+
+const PROMPT_TIMEOUT = 180000
+const MAX_CHAIN = 6
+const fingerprintsFor = (value: string | undefined): string[] => value ? value.split('\n').filter(Boolean) : []
+
 export class SSHService {
   private sessions = new Map<string, Session>()
-  private forwards = new Map<string, { info: Forward; server: Server; sockets: Set<Socket> }>()
-  constructor(private store: Store, private emit: (event: SessionEvent) => void, private confirmHost: (host: string, fingerprint: string) => Promise<boolean>) {}
+  private forwards = new Map<string, ForwardEntry>()
+  constructor(private store: Store, private emit: (event: SessionEvent) => void, private confirmHost: (host: string, fingerprint: string, label?: string) => Promise<boolean>) {}
   get activeCount(): number { return this.sessions.size }
 
   async connect(input: ConnectInput): Promise<void> {
@@ -18,38 +41,141 @@ export class SSHService {
     if (this.sessions.size >= 20) throw new Error('最多同时打开 20 个连接。')
     const host = this.store.workspace.hosts.find(h => h.id === input.hostId)
     if (!host) throw new Error('此主机不存在，请重新选择。')
-    const identity = this.store.workspace.identities.find(i => i.id === host.identityId)
-    const secret = identity ? this.store.secrets[identity.id] ?? {} : {}
-    const useAgent = identity?.kind === 'agent'
-    const agent = useAgent ? process.env.SSH_AUTH_SOCK || (process.platform === 'win32' ? '\\\\.\\pipe\\openssh-ssh-agent' : undefined) : undefined
-    if (useAgent && !agent) throw new Error('未检测到 SSH agent，请先启动 agent 并载入密钥。')
-    if (!useAgent && !secret.privateKey && !secret.password && !input.password) throw new Error('请为此主机选择身份凭据，或输入本次连接密码。')
+    const chain = this.chainFor(host)
+    const hosts: ChainHost[] = chain.map((entry, index) => ({
+      host: entry,
+      auth: this.authFor(entry, index === chain.length - 1 ? input.password : undefined, index === chain.length - 1)
+    }))
     const client = new Client()
-    const session: Session = { client, ready: false }
+    const session: Session = { client, host, hops: [], ready: false }
     this.sessions.set(input.sessionId, session)
+    let pendingSock: import('node:stream').Readable | undefined
+    try {
+      for (let index = 0; index < hosts.length; index++) {
+        const target = index === hosts.length - 1
+        const hopClient = target ? client : new Client()
+        if (!target) session.hops.push(hopClient)
+        await this.openClient(hopClient, hosts[index], pendingSock, session, input, target)
+        if (!target) pendingSock = await this.forwardStream(hopClient, hosts[index + 1].host)
+      }
+    } catch (error) {
+      const message = error instanceof Error ? error.message : String(error)
+      this.disconnectSession(input.sessionId, session)
+      throw new Error(session.cancelReason || message)
+    }
+  }
+
+  private chainFor(target: Host): Host[] {
+    const chain: Host[] = []
+    const seen = new Set<string>()
+    let current: Host | undefined = target
+    while (current) {
+      if (seen.has(current.id)) throw new Error('跳板机链路存在循环，请检查主机设置。')
+      seen.add(current.id)
+      chain.unshift(current)
+      if (chain.length > MAX_CHAIN) throw new Error(`跳板机链路最多支持 ${MAX_CHAIN} 层。`)
+      if (!current.proxyJumpId) break
+      const next = this.store.workspace.hosts.find(host => host.id === current!.proxyJumpId)
+      if (!next) throw new Error(`跳板机“${current.proxyJumpId}”不存在，请重新选择。`)
+      current = next
+    }
+    return chain
+  }
+
+  private authFor(host: Host, temporaryPassword: string | undefined, target: boolean): Auth {
+    const identity = this.store.workspace.identities.find(i => i.id === host.identityId)
+    const secret: Secret = identity ? this.store.secrets[identity.id] ?? {} : {}
+    const useAgent = identity?.kind === 'agent'
+    const agentPath = process.env.SSH_AUTH_SOCK || (process.platform === 'win32' ? '\\\\.\\pipe\\openssh-ssh-agent' : undefined)
+    const agent = useAgent || (target && host.agentForward) ? agentPath : undefined
+    if (useAgent && !agent) throw new Error(target ? '未检测到 SSH agent，请先启动 agent 并载入密钥。' : `跳板机“${host.name}”需要可用的 SSH agent。`)
+    const password = temporaryPassword ?? secret.password
+    if (!useAgent && !secret.privateKey && !password) {
+      throw new Error(target
+        ? '请为此主机选择身份凭据，或输入本次连接密码。'
+        : `跳板机“${host.name}”缺少身份凭据，请为它设置身份。`)
+    }
+    return {
+      username: host.username,
+      password,
+      privateKey: secret.privateKey,
+      passphrase: secret.passphrase,
+      agent,
+      agentForward: target && host.agentForward && !!agentPath
+    }
+  }
+
+  private forwardStream(hop: Client, next: Host): Promise<import('node:stream').Readable> {
+    return new Promise((resolve, reject) => {
+      try {
+        hop.forwardOut('127.0.0.1', 0, next.address, next.port, (error, stream) => {
+          if (error) reject(new Error(`无法通过跳板机连接到 ${next.address}:${next.port}：${error.message}`))
+          else resolve(stream)
+        })
+      } catch (error) { reject(error) }
+    })
+  }
+
+  private openClient(client: Client, entry: ChainHost, sock: import('node:stream').Readable | undefined, session: Session, input: ConnectInput, target: boolean): Promise<void> {
+    const { host, auth } = entry
+    const label = `${host.name}${target ? '' : '（跳板机）'} · ${host.username}@${host.address}:${host.port}`
+    const address = `[${host.address}]:${host.port}`
     let verificationError = ''
+    let settled = false
     return new Promise<void>((resolve, reject) => {
-      client.on('error', error => {
-        const message = verificationError || (error.level === 'client-authentication' ? '身份验证失败，请检查用户名、密码或服务器上的公钥。' : error.message)
+      const finish = (error?: Error) => {
+        if (settled) return
+        settled = true
+        if (error) reject(error); else resolve()
+      }
+      client.on('error', (error: Error & { level?: string }) => {
+        const message = session.cancelReason || verificationError || (error.level === 'client-authentication'
+          ? (target ? '身份验证失败，请检查用户名、密码或服务器上的公钥。' : `跳板机“${host.name}”身份验证失败。`)
+          : error.message)
         if (this.isCurrent(input.sessionId, session)) {
           this.emit({ sessionId: input.sessionId, type: 'error', data: message })
           this.disconnectSession(input.sessionId, session)
         }
-        reject(new Error(message))
+        finish(new Error(message))
       })
       client.on('close', () => {
-        const replaced = this.sessions.has(input.sessionId) && !this.isCurrent(input.sessionId, session)
-        if (!replaced) {
-          this.disconnectSession(input.sessionId, session)
-          this.emit({ sessionId: input.sessionId, type: 'closed' })
+        if (!this.isCurrent(input.sessionId, session)) { finish(new Error('连接已由另一会话替换。')); return }
+        const message = session.cancelReason || verificationError
+          || (target ? '连接已关闭。' : `跳板机“${host.name}”的连接已断开。`)
+        if (!target) this.emit({ sessionId: input.sessionId, type: 'error', data: message })
+        else if (session.ready) this.emit({ sessionId: input.sessionId, type: 'closed' })
+        this.disconnectSession(input.sessionId, session)
+        finish(new Error(message))
+      })
+      client.on('keyboard-interactive', (_name, instructions, _lang, prompts, finishPrompt) => {
+        if (!this.isCurrent(input.sessionId, session)) { finishPrompt([]); return }
+        if (prompts.length === 1 && /^\s*(?:password|passphrase)\s*[:：]?\s*$/i.test(prompts[0].prompt) && auth.password) { finishPrompt([auth.password]); return }
+        if (session.prompt) session.prompt.respond([])
+        const id = randomUUID()
+        let responded = false
+        const respond = (responses: string[]) => {
+          if (responded) return
+          responded = true
+          clearTimeout(timer)
+          if (session.prompt?.id === id) session.prompt = undefined
+          this.emit({ sessionId: input.sessionId, type: 'prompt-end', requestId: id })
+          try { finishPrompt(responses) } catch { /* the transport is already closing */ }
         }
-        if (!session.ready) reject(new Error(verificationError || '连接在建立终端前关闭。'))
+        const timer = setTimeout(() => respond([]), PROMPT_TIMEOUT)
+        session.prompt = { id, respond, timer }
+        const keyboardPrompts: KeyboardPrompt[] = prompts.map(prompt => ({ prompt: prompt.prompt, echo: !!prompt.echo }))
+        this.emit({ sessionId: input.sessionId, type: 'prompt', requestId: id, host: label, name: _name || '', instructions: instructions || '', prompts: keyboardPrompts })
       })
       client.on('ready', () => {
-        if (!this.isCurrent(input.sessionId, session)) { reject(new Error('连接已取消。')); return }
+        if (!this.isCurrent(input.sessionId, session)) { client.end(); finish(new Error('连接已取消。')); return }
+        if (!target) { finish(); return }
         client.shell({ term: 'xterm-256color', cols: input.cols, rows: input.rows }, (error, stream) => {
-          if (error) { reject(error); this.disconnectSession(input.sessionId, session); return }
-          if (!this.isCurrent(input.sessionId, session)) { stream.close(); reject(new Error('连接已取消。')); return }
+          if (error) {
+            this.emit({ sessionId: input.sessionId, type: 'error', data: error.message })
+            this.disconnectSession(input.sessionId, session)
+            finish(error); return
+          }
+          if (!this.isCurrent(input.sessionId, session)) { stream.close(); finish(new Error('连接已取消。')); return }
           session.stream = stream; session.ready = true
           this.emit({ sessionId: input.sessionId, type: 'ready' })
           const decoder = new StringDecoder('utf8'), errorDecoder = new StringDecoder('utf8')
@@ -60,43 +186,73 @@ export class SSHService {
             const rest = decoder.end() + errorDecoder.end()
             if (rest) this.emit({ sessionId: input.sessionId, type: 'data', data: rest })
             this.disconnectSession(input.sessionId, session)
+            this.emit({ sessionId: input.sessionId, type: 'closed' })
           })
           stream.on('error', (error: Error) => {
             if (!this.isCurrent(input.sessionId, session)) return
             this.emit({ sessionId: input.sessionId, type: 'error', data: error.message })
             this.disconnectSession(input.sessionId, session)
           })
-          resolve()
+          if (host.startupCommand.trim()) {
+            try { stream.write(host.startupCommand.trimEnd() + '\n') } catch { /* the shell may have exited immediately */ }
+          }
+          finish()
         })
       })
       try {
+        const socketOptions = sock ? { sock } : { host: host.address, port: host.port }
         client.connect({
-          host: host.address, port: host.port, username: host.username,
-          password: input.password ?? secret.password, privateKey: secret.privateKey, passphrase: secret.passphrase, agent,
-          readyTimeout: 120000, keepaliveInterval: this.store.workspace.settings.keepaliveInterval * 1000, keepaliveCountMax: 3,
+          ...socketOptions,
+          username: auth.username,
+          password: auth.password,
+          privateKey: auth.privateKey,
+          passphrase: auth.passphrase,
+          agent: auth.agent,
+          agentForward: auth.agentForward,
+          tryKeyboard: true,
+          readyTimeout: 300000,
+          keepaliveInterval: this.store.workspace.settings.keepaliveInterval * 1000,
+          keepaliveCountMax: 3,
           hostVerifier: (raw: Buffer, accept: (valid: boolean) => void) => {
             if (!this.isCurrent(input.sessionId, session)) { verificationError = '连接已取消。'; accept(false); return }
             const fingerprint = `SHA256:${createHash('sha256').update(raw).digest('base64').replace(/=+$/, '')}`
-            const address = `[${host.address}]:${host.port}`
-            const known = this.store.knownHosts[address]
-            if (known) {
-              if (known !== fingerprint) verificationError = `服务器指纹发生变化，已阻止连接。请向管理员核实。\n已保存：${known}\n当前：${fingerprint}`
-              accept(known === fingerprint); return
+            const known = fingerprintsFor(this.store.knownHosts[address])
+            if (known.length) {
+              if (!known.includes(fingerprint)) verificationError = `服务器指纹发生变化，已阻止连接。请向管理员核实。\n已保存：${known.join('\n')}\n当前：${fingerprint}`
+              accept(known.includes(fingerprint)); return
             }
-            void this.confirmHost(address, fingerprint).then(async allowed => {
+            void this.confirmHost(address, fingerprint, target ? undefined : `${host.name}（跳板机）`).then(async allowed => {
               if (!allowed || !this.isCurrent(input.sessionId, session)) { verificationError = '已取消信任此服务器。'; accept(false); return }
-              await this.store.transaction(() => { this.store.knownHosts[address] = fingerprint })
+              await this.store.transaction(() => {
+                const existing = fingerprintsFor(this.store.knownHosts[address])
+                if (!existing.includes(fingerprint)) this.store.knownHosts[address] = [...existing, fingerprint].join('\n')
+              })
               accept(true)
             }).catch(() => { verificationError = '无法保存服务器指纹。'; accept(false) })
           }
         })
       } catch (error) {
         this.disconnectSession(input.sessionId, session)
-        reject(error)
+        finish(error as Error)
       }
     })
   }
+
+  answerPrompt(sessionId: string, requestId: string, responses: string[]): void {
+    const session = this.sessions.get(sessionId)
+    if (!session?.prompt || session.prompt.id !== requestId) throw new Error('此验证请求已失效。')
+    if (responses.some(response => response.length > 10000)) throw new Error('验证输入过长。')
+    session.prompt.respond(responses)
+  }
+  cancelPrompt(sessionId: string, requestId: string): void {
+    const session = this.sessions.get(sessionId)
+    if (!session?.prompt || session.prompt.id !== requestId) return
+    session.cancelReason = '已取消身份验证。'
+    session.prompt.respond([])
+    this.disconnectSession(sessionId, session)
+  }
   private isCurrent(id: string, session: Session): boolean { return this.sessions.get(id) === session }
+  describe(id: string): Host | undefined { return this.sessions.get(id)?.host }
   write(id: string, data: string): void { this.sessions.get(id)?.stream?.write(data) }
   resize(id: string, cols: number, rows: number): void { this.sessions.get(id)?.stream?.setWindow(rows, cols, 0, 0) }
   disconnect(id: string): void {
@@ -106,8 +262,10 @@ export class SSHService {
   private disconnectSession(id: string, session: Session): void {
     if (!this.isCurrent(id, session)) return
     this.sessions.delete(id)
+    session.prompt?.respond([])
     for (const [key, value] of this.forwards) if (value.info.sessionId === id) this.stopForward(key)
     session.sftp?.end(); session.stream?.close(); session.client.end()
+    for (const hop of session.hops) hop.end()
   }
   closeAll(): void { for (const [id, session] of this.sessions) this.disconnectSession(id, session) }
   async getSftp(id: string): Promise<SFTPWrapper> {
@@ -122,45 +280,158 @@ export class SSHService {
       resolve(sftp)
     }))
   }
+  async homeDirectory(id: string): Promise<string> {
+    const sftp = await this.getSftp(id)
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('读取远程主目录超时。')), 3000)
+      try {
+        sftp.realpath('.', (error, path) => {
+          clearTimeout(timer)
+          if (error) reject(error); else resolve(path || '/')
+        })
+      } catch (error) { clearTimeout(timer); reject(error) }
+    })
+  }
   async listFiles(id: string, path: string): Promise<RemoteFile[]> {
     const sftp = await this.getSftp(id)
-    return new Promise((resolve, reject) => sftp.readdir(path, (error, files) => error ? reject(error) : resolve(files.filter(f => !['.', '..'].includes(f.filename)).map(f => ({ name: f.filename, size: f.attrs.size, isDirectory: f.attrs.isDirectory(), modified: f.attrs.mtime })).sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name)))))
+    return new Promise((resolve, reject) => sftp.readdir(path, (error, files) => {
+      if (error) { reject(error); return }
+      resolve(files.filter(file => !['.', '..'].includes(file.filename)).map(file => ({
+        name: file.filename,
+        size: file.attrs.size,
+        isDirectory: file.attrs.isDirectory(),
+        isSymlink: file.attrs.isSymbolicLink(),
+        mode: file.attrs.mode & 0o7777,
+        modified: file.attrs.mtime
+      })).sort((a, b) => Number(b.isDirectory) - Number(a.isDirectory) || a.name.localeCompare(b.name)))
+    }))
   }
+  async createDirectory(sessionId: string, path: string): Promise<void> {
+    const sftp = await this.getSftp(sessionId)
+    await new Promise<void>((resolve, reject) => sftp.mkdir(path, error => error ? reject(error) : resolve()))
+  }
+  async rename(sessionId: string, from: string, to: string): Promise<void> {
+    const sftp = await this.getSftp(sessionId)
+    await new Promise<void>((resolve, reject) => sftp.rename(from, to, error => error ? reject(error) : resolve()))
+  }
+  async remove(sessionId: string, paths: string[]): Promise<number> {
+    const sftp = await this.getSftp(sessionId)
+    let count = 0
+    for (const path of paths) {
+      if (!path.startsWith('/')) throw new Error('远程路径必须是绝对路径。')
+      if (posix.normalize(path) === '/') throw new Error('不能删除根目录。')
+      count += await this.removePath(sftp, path, 0)
+    }
+    return count
+  }
+  private async removePath(sftp: SFTPWrapper, path: string, depth: number): Promise<number> {
+    if (depth > 64) throw new Error('目录层级过深，已停止删除。')
+    const stats = await new Promise<Stats>((resolve, reject) => sftp.lstat(path, (error, value) => error ? reject(error) : resolve(value)))
+    if (stats.isDirectory() && !stats.isSymbolicLink()) {
+      const entries = await new Promise<{ filename: string; attrs: Stats }[]>((resolve, reject) => sftp.readdir(path, (error, value) => error ? reject(error) : resolve(value)))
+      let count = 1
+      for (const entry of entries) {
+        if (entry.filename === '.' || entry.filename === '..') continue
+        count += await this.removePath(sftp, `${path.replace(/\/$/, '')}/${entry.filename}`, depth + 1)
+      }
+      await new Promise<void>((resolve, reject) => sftp.rmdir(path, error => error ? reject(error) : resolve()))
+      return count
+    }
+    await new Promise<void>((resolve, reject) => sftp.unlink(path, error => error ? reject(error) : resolve()))
+    return 1
+  }
+
   async startForward(input: ForwardInput): Promise<Forward> {
     const session = this.sessions.get(input.sessionId)
     if (!session?.ready) throw new Error('请先连接主机，再建立隧道。')
-    const id = randomUUID(), sockets = new Set<Socket>()
+    const info: Forward = { id: randomUUID(), ...input }
+    if (input.kind === 'local') await this.startLocalForward(info, session)
+    else if (input.kind === 'remote') await this.startRemoteForward(info, session)
+    else await this.startDynamicForward(info, session)
+    if (!this.isCurrent(input.sessionId, session)) { this.stopForward(info.id); throw new Error('SSH 连接已关闭。') }
+    return info
+  }
+  private async startLocalForward(info: Forward, session: Session): Promise<void> {
+    if (info.kind !== 'local') return
+    const sockets = new Set<Socket>()
     const server = createServer(socket => {
       sockets.add(socket)
       socket.on('close', () => sockets.delete(socket))
       socket.on('error', () => socket.destroy())
       try {
-        session.client.forwardOut('127.0.0.1', socket.remotePort ?? 0, input.remoteHost, input.remotePort, (error, stream) => {
+        session.client.forwardOut('127.0.0.1', socket.remotePort ?? 0, info.remoteHost, info.remotePort, (error, stream) => {
           if (error) { socket.destroy(); return }
           stream.on('error', () => socket.destroy())
           socket.on('close', () => stream.close())
           stream.on('close', () => socket.destroy())
           socket.pipe(stream).pipe(socket)
         })
-      } catch {
-        socket.destroy()
-      }
+      } catch { socket.destroy() }
     })
     await new Promise<void>((resolve, reject) => {
       const onError = (error: Error) => { server.close(); reject(error) }
       server.once('error', onError)
-      server.listen(input.localPort, '127.0.0.1', () => { server.off('error', onError); resolve() })
+      server.listen(info.localPort, '127.0.0.1', () => { server.off('error', onError); resolve() })
     })
-    const info = { id, ...input }
-    this.forwards.set(id, { info, server, sockets })
-    server.on('error', () => this.stopForward(id))
-    if (!this.isCurrent(input.sessionId, session)) { this.stopForward(id); throw new Error('SSH 连接已关闭。') }
-    return info
+    this.forwards.set(info.id, {
+      info, kind: 'local',
+      close: () => { server.close(); for (const socket of sockets) socket.destroy() }
+    })
+    server.on('error', () => this.stopForward(info.id))
+  }
+  private async startRemoteForward(info: Forward, session: Session): Promise<void> {
+    if (info.kind !== 'remote') return
+    const sockets = new Set<Socket>()
+    const client = session.client
+    const matches = (destIP: string, destPort: number) => destPort === info.bindPort &&
+      (info.bindAddress === '0.0.0.0' || info.bindAddress === '::' || destIP === info.bindAddress)
+    const onConnection = (details: { destIP: string; destPort: number }, accept: () => ClientChannel, reject: () => void) => {
+      if (!matches(details.destIP, details.destPort)) return
+      let channel: ClientChannel
+      try { channel = accept() } catch { return }
+      const socket = connectSocket(info.targetPort, info.targetHost)
+      sockets.add(socket)
+      socket.on('close', () => { sockets.delete(socket); channel.close() })
+      socket.on('error', () => { channel.close(); socket.destroy() })
+      channel.on('error', () => socket.destroy())
+      channel.on('close', () => socket.destroy())
+      socket.pipe(channel).pipe(socket)
+      socket.on('error', () => { /* already closed above */ })
+    }
+    await new Promise<void>((resolve, reject) => {
+      try {
+        client.forwardIn(info.bindAddress, info.bindPort, error => {
+          if (error) { reject(new Error(`远端拒绝监听 ${info.bindAddress}:${info.bindPort}：${error.message}`)); return }
+          client.on('tcp connection', onConnection)
+          resolve()
+        })
+      } catch (error) { reject(error) }
+    })
+    this.forwards.set(info.id, {
+      info, kind: 'remote',
+      close: () => {
+        client.removeListener('tcp connection', onConnection)
+        try { client.unforwardIn(info.bindAddress, info.bindPort, () => {}) } catch { /* transport already closed */ }
+        for (const socket of sockets) socket.destroy()
+      }
+    })
+  }
+  private async startDynamicForward(info: Forward, session: Session): Promise<void> {
+    if (info.kind !== 'dynamic') return
+    const proxy = await startSocksProxy({
+      port: info.localPort,
+      connect: (host, port) => new Promise((resolve, reject) => {
+        try {
+          session.client.forwardOut('127.0.0.1', 0, host, port, (error, stream) => error ? reject(error) : resolve(stream))
+        } catch (error) { reject(error) }
+      })
+    })
+    this.forwards.set(info.id, { info, kind: 'dynamic', close: proxy.close })
   }
   stopForward(id: string): void {
     const entry = this.forwards.get(id)
     if (!entry) return
-    entry.server.close(); for (const socket of entry.sockets) socket.destroy()
     this.forwards.delete(id)
+    entry.close()
   }
 }

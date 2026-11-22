@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { PosternAPI, SessionEvent } from '../src/shared/api'
+import type { PosternAPI, SessionEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
   initialize: () => ipcRenderer.invoke('app:initialize'),
@@ -24,11 +24,53 @@ const api: PosternAPI = {
     ipcRenderer.on('ssh:event', listener)
     return () => { ipcRenderer.removeListener('ssh:event', listener) }
   },
+  answerKeyboardPrompt: (sessionId, requestId, responses) => ipcRenderer.invoke('ssh:prompt-answer', { sessionId, requestId, responses }),
+  cancelKeyboardPrompt: (sessionId, requestId) => ipcRenderer.invoke('ssh:prompt-cancel', { sessionId, requestId }),
+  startSessionLog: sessionId => ipcRenderer.invoke('session:log-start', sessionId),
+  stopSessionLog: sessionId => ipcRenderer.invoke('session:log-stop', sessionId),
+  homeDirectory: sessionId => ipcRenderer.invoke('sftp:home', sessionId),
   listFiles: (sessionId, path) => ipcRenderer.invoke('sftp:list', { sessionId, path }),
   upload: (sessionId, path) => ipcRenderer.invoke('sftp:upload', { sessionId, path }),
-  download: (sessionId, path) => ipcRenderer.invoke('sftp:download', { sessionId, path }),
+  download: (sessionId, paths) => ipcRenderer.invoke('sftp:download', { sessionId, paths }),
+  createDirectory: (sessionId, path) => ipcRenderer.invoke('sftp:mkdir', { sessionId, path }),
+  rename: (sessionId, from, to) => ipcRenderer.invoke('sftp:rename', { sessionId, from, to }),
+  remove: (sessionId, paths) => ipcRenderer.invoke('sftp:remove', { sessionId, paths }),
+  cancelTransfer: transferId => ipcRenderer.invoke('sftp:cancel-transfer', transferId),
+  onTransfer: callback => {
+    const listener = (_: Electron.IpcRendererEvent, event: TransferEvent) => callback(event)
+    ipcRenderer.on('sftp:transfer', listener)
+    return () => { ipcRenderer.removeListener('sftp:transfer', listener) }
+  },
   startForward: input => ipcRenderer.invoke('forward:start', input),
   stopForward: id => ipcRenderer.invoke('forward:stop', id),
+  knownHosts: () => ipcRenderer.invoke('known-hosts:list'),
+  forgetKnownHost: host => ipcRenderer.invoke('known-hosts:forget', host),
+  importSshConfig: () => ipcRenderer.invoke('import:ssh-config'),
+  importKnownHosts: () => ipcRenderer.invoke('import:known-hosts'),
+  readClipboard: () => ipcRenderer.invoke('app:read-clipboard'),
+  openExternal: url => ipcRenderer.invoke('app:open-external', url),
+  openDataFolder: () => ipcRenderer.invoke('app:open-data'),
+  openLogFolder: () => ipcRenderer.invoke('app:open-logs'),
+  openLicensesFolder: () => ipcRenderer.invoke('app:open-licenses'),
+  updateStatus: () => ipcRenderer.invoke('update:status'),
+  checkForUpdates: () => ipcRenderer.invoke('update:check'),
+  downloadUpdate: () => ipcRenderer.invoke('update:download'),
+  revealUpdate: () => ipcRenderer.invoke('update:reveal'),
+  cancelUpdate: () => ipcRenderer.invoke('update:cancel'),
+  onUpdateProgress: callback => {
+    const listener = (_: Electron.IpcRendererEvent, progress: UpdateProgress) => callback(progress)
+    ipcRenderer.on('update:progress', listener)
+    return () => { ipcRenderer.removeListener('update:progress', listener) }
+  },
+  logError: message => ipcRenderer.send('app:log-error', message),
   window: action => ipcRenderer.send('window:action', action)
 }
 contextBridge.exposeInMainWorld('postern', api)
+// Menu commands are separate from the typed workspace API so they remain a one-way channel.
+contextBridge.exposeInMainWorld('posternCommands', {
+  onCommand: (callback: (command: string) => void) => {
+    const listener = (_: Electron.IpcRendererEvent, command: string) => callback(command)
+    ipcRenderer.on('app:command', listener)
+    return () => { ipcRenderer.removeListener('app:command', listener) }
+  }
+})

@@ -3,6 +3,7 @@ import { mkdir, readFile, rename, writeFile, copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import { utils } from 'ssh2'
+import { generateKey } from './keys'
 import { z } from 'zod'
 import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
@@ -73,8 +74,9 @@ export class Store {
     } else if (input.kind === 'key') {
       let privateKey = input.privateKey ?? ''
       if (input.generate) {
-        const pair = await new Promise<{ private: string; public: string }>((resolve, reject) => {
-          utils.generateKeyPair('ed25519', { comment: `${input.username || 'user'}@postern`, ...(input.passphrase ? { passphrase: input.passphrase, cipher: 'aes256-ctr' } : {}) }, (error, keys) => error ? reject(error) : resolve(keys))
+        const pair = await generateKey({
+          type: input.keyType, bits: input.keyBits, curve: input.ecdsaCurve,
+          passphrase: input.passphrase, comment: `${input.username || 'user'}@postern`
         })
         privateKey = pair.private
       }

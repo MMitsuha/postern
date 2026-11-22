@@ -10,15 +10,15 @@ import type { Session } from '../src/renderer/types'
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 const session: Session = {
   id: 'session-a', status: 'connected',
-  host: { id: 'host-a', name: 'Host A', address: '127.0.0.1', port: 22, username: 'tester', group: '', identityId: '', note: '', favorite: false }
+  host: { id: 'host-a', name: 'Host A', address: '127.0.0.1', port: 22, username: 'tester', group: '', identityId: '', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false }
 }
 const initial: Forward[] = [
-  { id: 'forward-a', sessionId: session.id, localPort: 10001, remoteHost: '127.0.0.1', remotePort: 8001 },
-  { id: 'forward-b', sessionId: session.id, localPort: 10002, remoteHost: '127.0.0.1', remotePort: 8002 }
+  { id: 'forward-a', kind: 'local', sessionId: session.id, localPort: 10001, remoteHost: '127.0.0.1', remotePort: 8001 },
+  { id: 'forward-b', kind: 'local', sessionId: session.id, localPort: 10002, remoteHost: '127.0.0.1', remotePort: 8002 }
 ]
 function Harness() {
   const [forwards, setForwards] = useState(initial)
-  return <ForwardsPage session={session} forwards={forwards} setForwards={setForwards} notify={vi.fn()} />
+  return <ForwardsPage session={session} sessions={[session]} forwards={forwards} setForwards={setForwards} notify={vi.fn()} />
 }
 
 describe('forwarding UI state', () => {
@@ -38,8 +38,8 @@ describe('forwarding UI state', () => {
       await Promise.resolve()
     })
 
-    expect(screen.queryByText('127.0.0.1:10001')).toBeNull()
-    expect(screen.queryByText('127.0.0.1:10002')).toBeNull()
+    expect(screen.queryByText(/127\.0\.0\.1:10001/)).toBeNull()
+    expect(screen.queryByText(/127\.0\.0\.1:10002/)).toBeNull()
     expect(screen.getByText('暂无端口转发')).toBeTruthy()
   })
 })

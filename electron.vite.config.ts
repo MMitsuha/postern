@@ -3,7 +3,13 @@ import react from '@vitejs/plugin-react'
 import { resolve } from 'node:path'
 
 export default defineConfig({
-  main: { build: { rollupOptions: { input: { index: resolve('electron/main.ts') }, external: ['ssh2'] } } },
+  main: {
+    define: {
+      __POSTERN_UPDATE_URL__: JSON.stringify(process.env.POSTERN_UPDATE_URL ?? ''),
+      __POSTERN_UPDATE_PUBLIC_KEY__: JSON.stringify(process.env.POSTERN_UPDATE_PUBLIC_KEY ?? '')
+    },
+    build: { rollupOptions: { input: { index: resolve('electron/main.ts') }, external: ['ssh2'] } }
+  },
   preload: { build: { rollupOptions: { input: { preload: resolve('electron/preload.ts') } } } },
   renderer: {
     root: 'src/renderer',

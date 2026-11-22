@@ -54,6 +54,7 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
       })
       sftp.on('FSTAT', (id, key) => { const state = handles.get(key.toString()), data = state?.path ? remoteFiles.get(state.path) : null; if (data) sftp.attrs(id, attrs(data)); else sftp.status(id, 4) })
       sftp.on('CLOSE', (id, key) => { handles.delete(key.toString()); sftp.status(id, 0) })
+      sftp.on('REALPATH', (id, path) => sftp.name(id, [{ filename: path === '.' ? '/' : path, longname: path === '.' ? '/' : path, attrs: { mode: 0o040755, uid: 1000, gid: 1000, size: 0, atime: 1700000000, mtime: 1700000000 } }]))
     })
   }))
 })
@@ -61,7 +62,11 @@ await new Promise(resolve => ssh.listen(0, '127.0.0.1', resolve))
 const port = ssh.address().port
 const env = { ...process.env, POSTERN_USER_DATA: profile }
 delete env.ELECTRON_RUN_AS_NODE
-const launchOptions = process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: [], env } : { args: ['.'], env }
+const testArgs = [
+  ...(process.env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []),
+  ...(process.env.POSTERN_TEST_ARGS ? process.env.POSTERN_TEST_ARGS.split(/\s+/).filter(Boolean) : [])
+]
+const launchOptions = process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: testArgs, env } : { args: [...testArgs, '.'], env }
 let app
 const errors = []
 try {
@@ -190,7 +195,7 @@ try {
   await hostButton.click()
   await hostRow.click({ button: 'right' })
   await hostMenu.waitFor()
-  assert.equal(await hostMenu.getByRole('menuitem').count(), 6)
+  assert.equal(await hostMenu.getByRole('menuitem').count(), 7)
   await page.screenshot({ path: 'artifacts/host-context-menu.png', scale: 'css', animations: 'disabled' })
   await hostMenu.getByRole('menuitem', { name: '加入收藏', exact: true }).click()
   await hostRow.locator('.star-filled').waitFor()
@@ -287,7 +292,7 @@ try {
   await page.waitForFunction(() => document.querySelector('.sidebar-slot').getBoundingClientRect().width < 1)
   await page.getByRole('button', { name: '展开侧栏', exact: true }).click()
   await page.waitForFunction(() => Math.abs(document.querySelector('.sidebar-slot').getBoundingClientRect().width - document.querySelector('.sidebar').getBoundingClientRect().width) < 1)
-  await page.getByRole('button', { name: '搜索终端 (Ctrl+F)', exact: true }).click()
+  await page.getByRole('button', { name: /搜索终端/, exact: true }).click()
   await page.getByLabel('搜索终端内容', { exact: true }).fill('hello-postern')
   await page.getByLabel('搜索终端内容', { exact: true }).press('Escape')
   await page.locator('.terminal-search').waitFor({ state: 'detached' })

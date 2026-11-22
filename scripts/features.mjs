@@ -1,0 +1,567 @@
+import { _electron as electron } from 'playwright'
+import ssh2 from 'ssh2'
+import { createHash, generateKeyPairSync, sign } from 'node:crypto'
+import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { createServer as createTcpServer, connect as connectTcp } from 'node:net'
+import { createServer as createHttpServer } from 'node:http'
+import { resolve } from 'node:path'
+import assert from 'node:assert/strict'
+
+const { Server, utils } = ssh2
+await mkdir('artifacts', { recursive: true })
+const profile = await mkdtemp(resolve('artifacts/features-'))
+const logFile = resolve(profile, 'session.log')
+const uploadFile = resolve(profile, 'feature-upload.txt')
+const configFile = resolve(profile, 'ssh_config')
+const knownHostsFile = resolve(profile, 'known_hosts')
+const windowStateFile = resolve(profile, 'window-state.json')
+await writeFile(uploadFile, 'feature upload payload')
+const fileSystem = new Map([['/readme.txt', Buffer.from('feature readme')]])
+const directories = new Set(['/'])
+const clients = new Set()
+let latestConnection
+let terminalInput = ''
+let sshPort = 0
+let webdavBody = ''
+const fingerprintFor = seed => `SHA256:${createHash('sha256').update(Buffer.from(seed)).digest('base64').replace(/=+$/, '')}`
+
+const parent = path => { const index = path.lastIndexOf('/'); return index <= 0 ? '/' : path.slice(0, index) }
+const leaf = path => path.slice(path.lastIndexOf('/') + 1)
+const exists = path => fileSystem.has(path) || directories.has(path)
+const attrs = path => directories.has(path)
+  ? { mode: 0o040755, uid: 1000, gid: 1000, size: 0, atime: 1700000000, mtime: 1700000000 }
+  : { mode: 0o100644, uid: 1000, gid: 1000, size: fileSystem.get(path)?.length ?? 0, atime: 1700000000, mtime: 1700000000 }
+
+const updateArtifact = Buffer.from('postern update artifact · signed test payload')
+const updateKeyPair = generateKeyPairSync('ed25519')
+const updatePublicKey = updateKeyPair.publicKey.export({ format: 'der', type: 'spki' }).subarray(-32).toString('base64')
+const updateTarget = `${process.platform}-${process.arch}`
+const updatePayload = JSON.stringify({
+  format: 'postern-update', manifestVersion: 1, version: '1.0.1',
+  publishedAt: '2026-11-22T00:00:00.000Z', notes: '更新通道端到端测试。',
+  files: { [updateTarget]: { url: 'update-artifact.bin', size: updateArtifact.length, sha256: createHash('sha256').update(updateArtifact).digest('hex') } }
+}, null, 2)
+const updateSignature = sign(null, Buffer.from(updatePayload), updateKeyPair.privateKey).toString('base64')
+const updateServer = createHttpServer((request, response) => {
+  if (request.url === '/latest.json') { response.end(updatePayload); return }
+  if (request.url === '/latest.json.sig') { response.end(updateSignature); return }
+  if (request.url === '/update-artifact.bin') { response.end(updateArtifact); return }
+  response.statusCode = 404; response.end()
+})
+await new Promise(resolve => updateServer.listen(0, '127.0.0.1', resolve))
+const updatePort = updateServer.address().port
+const updateDirectory = resolve(profile, 'updates')
+const webdav = createHttpServer((request, response) => {
+  if (request.method === 'PROPFIND') { response.statusCode = 207; response.end(); return }
+  if (request.method === 'PUT') {
+    const chunks = []
+    request.on('data', chunk => chunks.push(chunk))
+    request.on('end', () => { webdavBody = Buffer.concat(chunks).toString(); response.statusCode = 201; response.end() })
+    return
+  }
+  if (request.method === 'GET') {
+    if (!webdavBody) { response.statusCode = 404; response.end(); return }
+    response.statusCode = 200; response.end(webdavBody); return
+  }
+  response.statusCode = 405; response.end()
+})
+await new Promise(resolve => webdav.listen(0, '127.0.0.1', resolve))
+const webdavPort = webdav.address().port
+const echo = createTcpServer(socket => socket.pipe(socket))
+await new Promise(resolve => echo.listen(0, '127.0.0.1', resolve))
+const echoPort = echo.address().port
+const pair = utils.generateKeyPairSync('ed25519')
+const ssh = new Server({ hostKeys: [pair.private] }, client => {
+  clients.add(client); client.on('close', () => clients.delete(client)); client.on('error', () => {})
+  client.on('authentication', context => {
+    if (context.method === 'password' && context.username === 'tester' && context.password === 'feature-secret') { context.accept(); return }
+    if (context.method === 'keyboard-interactive' && context.username === 'mfa') {
+      context.prompt([{ prompt: 'Password: ', echo: false }, { prompt: 'Verification code: ', echo: true }], answers => {
+        if (answers[0] === 'feature-secret' && answers[1] === '123456') context.accept(); else context.reject()
+      })
+      return
+    }
+    context.reject()
+  })
+  client.on('ready', () => {
+    latestConnection = client
+    client.on('request', (accept, reject, name) => {
+      if (name === 'tcpip-forward' || name === 'cancel-tcpip-forward') accept?.()
+      else reject?.()
+    })
+    client.on('session', accept => {
+      const session = accept()
+      session.on('pty', accept => accept?.())
+      session.on('window-change', accept => accept?.())
+      session.on('shell', accept => {
+        client.hasShell = true
+        const stream = accept()
+        stream.write('FEATURE_READY\r\n')
+        stream.on('data', data => { terminalInput += data.toString(); stream.write(`echo:${data.toString()}`) })
+      })
+      session.on('sftp', accept => {
+        const sftp = accept(), handles = new Map(); let sequence = 0
+        const makeHandle = state => { const buffer = Buffer.from(String(++sequence)); handles.set(buffer.toString(), state); return buffer }
+        sftp.on('OPENDIR', (id, path) => directories.has(path) ? sftp.handle(id, makeHandle({ dir: path, read: false })) : sftp.status(id, 2))
+        sftp.on('READDIR', (id, key) => {
+          const state = handles.get(key.toString())
+          if (!state?.dir) { sftp.status(id, 4); return }
+          if (state.read) { sftp.status(id, 1); return }
+          state.read = true
+          const names = []
+          for (const [path, data] of fileSystem) if (parent(path) === state.dir) names.push({ filename: leaf(path), longname: leaf(path), attrs: attrs(path), size: data.length })
+          for (const path of directories) if (path !== '/' && parent(path) === state.dir) names.push({ filename: leaf(path), longname: leaf(path), attrs: attrs(path) })
+          sftp.name(id, names)
+        })
+        sftp.on('OPEN', (id, path, flags) => {
+          if ((flags & 8) || (flags & 32)) {
+            if (flags & 32 && exists(path)) { sftp.status(id, 4); return }
+            if (!exists(path)) fileSystem.set(path, Buffer.alloc(0))
+          }
+          if (directories.has(path)) { sftp.status(id, 4); return }
+          if (!fileSystem.has(path)) { sftp.status(id, 2); return }
+          sftp.handle(id, makeHandle({ path }))
+        })
+        sftp.on('WRITE', (id, key, offset, data) => {
+          const state = handles.get(key.toString())
+          if (!state?.path) { sftp.status(id, 4); return }
+          const previous = fileSystem.get(state.path) ?? Buffer.alloc(0), next = Buffer.alloc(Math.max(previous.length, offset + data.length))
+          previous.copy(next); data.copy(next, offset); fileSystem.set(state.path, next); sftp.status(id, 0)
+        })
+        sftp.on('READ', (id, key, offset, length) => {
+          const state = handles.get(key.toString()), data = state?.path ? fileSystem.get(state.path) : null
+          if (!data) { sftp.status(id, 4); return }
+          if (offset >= data.length) sftp.status(id, 1); else sftp.data(id, data.subarray(offset, offset + length))
+        })
+        const respondAttrs = (id, path) => exists(path) ? sftp.attrs(id, attrs(path)) : sftp.status(id, 2)
+        sftp.on('STAT', respondAttrs); sftp.on('LSTAT', respondAttrs)
+        sftp.on('FSTAT', (id, key) => { const state = handles.get(key.toString()); if (state?.path) sftp.attrs(id, attrs(state.path)); else sftp.status(id, 4) })
+        sftp.on('MKDIR', (id, path) => { if (exists(path)) sftp.status(id, 4); else { directories.add(path); sftp.status(id, 0) } })
+        sftp.on('RENAME', (id, from, to) => {
+          if (fileSystem.has(from)) { const data = fileSystem.get(from); fileSystem.delete(from); fileSystem.set(to, data) }
+          else if (directories.has(from)) {
+            for (const path of [...directories]) if (path === from || path.startsWith(`${from}/`)) { directories.delete(path); directories.add(to + path.slice(from.length)) }
+            for (const [path, data] of [...fileSystem]) if (path.startsWith(`${from}/`)) { fileSystem.delete(path); fileSystem.set(to + path.slice(from.length), data) }
+          } else { sftp.status(id, 2); return }
+          sftp.status(id, 0)
+        })
+        sftp.on('REMOVE', (id, path) => { if (fileSystem.delete(path)) sftp.status(id, 0); else sftp.status(id, 2) })
+        sftp.on('RMDIR', (id, path) => {
+          const children = [...fileSystem.keys()].some(item => parent(item) === path) || [...directories].some(item => item !== path && parent(item) === path)
+          if (!directories.has(path) || path === '/') sftp.status(id, 2)
+          else if (children) sftp.status(id, 4)
+          else { directories.delete(path); sftp.status(id, 0) }
+        })
+        sftp.on('SETSTAT', id => sftp.status(id, 0))
+        sftp.on('CLOSE', (id, key) => { handles.delete(key.toString()); sftp.status(id, 0) })
+        sftp.on('REALPATH', (id, path) => sftp.name(id, [{ filename: path === '.' ? '/' : path, longname: path === '.' ? '/' : path, attrs: attrs('/') }]))
+      })
+    })
+    client.on('tcpip', (accept, reject, info) => {
+      if (info.destIP !== '127.0.0.1' || ![sshPort, echoPort].includes(info.destPort)) { reject(); return }
+      const socket = connectTcp(info.destPort, '127.0.0.1', () => {
+        const stream = accept(); stream.pipe(socket).pipe(stream)
+        stream.on('close', () => socket.destroy()); stream.on('error', () => socket.destroy())
+      })
+      socket.on('error', () => reject())
+    })
+  })
+})
+await new Promise(resolve => ssh.listen(0, '127.0.0.1', resolve))
+sshPort = ssh.address().port
+const port = sshPort
+
+const env = {
+  ...process.env, POSTERN_USER_DATA: profile,
+  POSTERN_UPDATE_URL: `http://127.0.0.1:${updatePort}/`,
+  POSTERN_UPDATE_PUBLIC_KEY: updatePublicKey,
+  POSTERN_UPDATE_DOWNLOAD_DIR: updateDirectory
+}
+delete env.ELECTRON_RUN_AS_NODE
+const testArgs = [
+  ...(process.env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []),
+  ...(process.env.POSTERN_TEST_ARGS ? process.env.POSTERN_TEST_ARGS.split(/\s+/).filter(Boolean) : [])
+]
+const launchOptions = process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: testArgs, env } : { args: [...testArgs, '.'], env }
+let app
+const errors = []
+const launch = async () => {
+  app = await electron.launch(launchOptions)
+  const page = await app.firstWindow()
+  page.on('pageerror', error => errors.push(error.message))
+  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()) })
+  page.setDefaultTimeout(15000)
+  await page.getByRole('heading', { name: '主机', exact: true, level: 1 }).waitFor()
+  await app.evaluate(({ dialog }) => { dialog.showMessageBox = async () => ({ response: 1, checkboxChecked: false }) })
+  return page
+}
+const until = async (check, timeout = 5000) => { const start = Date.now(); while (!check()) { if (Date.now() - start > timeout) throw new Error('Condition not met'); await new Promise(resolve => setTimeout(resolve, 30)) } }
+const freePort = async () => {
+  const server = createTcpServer(); await new Promise(resolve => server.listen(0, '127.0.0.1', resolve))
+  const free = server.address().port; await new Promise(resolve => server.close(resolve)); return free
+}
+const readAtLeast = (socket, length) => new Promise((resolve, reject) => {
+  let buffer = Buffer.alloc(0)
+  const onData = chunk => { buffer = Buffer.concat([buffer, chunk]); if (buffer.length >= length) { socket.off('data', onData); resolve(buffer) } }
+  socket.on('data', onData); socket.once('error', reject)
+})
+const echoThrough = async localPort => {
+  const socket = connectTcp(localPort, '127.0.0.1')
+  await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+  socket.write('tunnel-payload')
+  const data = await readAtLeast(socket, 14)
+  socket.destroy()
+  return data.toString()
+}
+const socksEcho = async localPort => {
+  const socket = connectTcp(localPort, '127.0.0.1')
+  await new Promise((resolve, reject) => { socket.once('connect', resolve); socket.once('error', reject) })
+  socket.write(Buffer.from([5, 1, 0]))
+  await readAtLeast(socket, 2)
+  socket.write(Buffer.from([5, 1, 0, 1, 127, 0, 0, 1, echoPort >> 8, echoPort & 255]))
+  await readAtLeast(socket, 10)
+  socket.write('socks-payload')
+  const data = await readAtLeast(socket, 12)
+  socket.destroy()
+  return data.toString()
+}
+
+try {
+  let page = await launch()
+  const nav = page.getByRole('navigation', { name: '页面导航' })
+  const dialog = () => page.getByRole('dialog')
+
+  async function saveIdentity() {
+    await nav.getByRole('link', { name: '身份管理', exact: true }).click()
+    await page.getByRole('button', { name: '新建身份', exact: true }).click()
+    let modal = dialog()
+    await modal.getByRole('button', { name: '密码', exact: true }).click()
+    await modal.getByLabel('身份名称', { exact: true }).fill('Feature identity')
+    await modal.getByLabel('默认用户名（可选）', { exact: true }).fill('tester')
+    await modal.getByLabel('登录密码', { exact: true }).fill('feature-secret')
+    await modal.getByRole('button', { name: '保存身份', exact: true }).click()
+    await modal.waitFor({ state: 'hidden' })
+  }
+  async function addHost({ name, username = 'tester', jumpId = '', startupCommand = '', identity = true }) {
+    await nav.getByRole('link', { name: '主机', exact: true }).click()
+    await page.locator('.sidebar-add').click()
+    const modal = dialog()
+    await modal.getByLabel('主机名称', { exact: true }).fill(name)
+    await modal.getByLabel('主机地址', { exact: true }).fill('127.0.0.1')
+    await modal.getByLabel('端口', { exact: true }).fill(String(port))
+    await modal.getByLabel('用户名', { exact: true }).fill(username)
+    await modal.getByLabel('分组', { exact: true }).fill('Features')
+    if (identity) {
+      const state = await page.evaluate(() => window.postern.initialize())
+      const record = state.workspace.identities.find(item => item.name === 'Feature identity')
+      await modal.getByLabel('身份凭据', { exact: true }).selectOption(record.id)
+    }
+    if (jumpId) await modal.getByLabel('跳板机', { exact: true }).selectOption(jumpId)
+    if (startupCommand) await modal.getByLabel('启动命令（可选）', { exact: true }).fill(startupCommand)
+    await modal.getByRole('button', { name: '保存主机', exact: true }).click()
+    await modal.waitFor({ state: 'hidden' })
+  }
+  async function connectHost(name) {
+    await page.locator('.tree-host').filter({ hasText: name }).getByRole('button', { name: `连接 ${name}`, exact: true }).click()
+  }
+  async function closeActiveSession() {
+    const tab = page.locator('.session-tab.active')
+    await tab.getByRole('button', { name: /关闭 .* 会话/ }).click()
+    const confirmation = page.getByRole('dialog', { name: '关闭此连接？' })
+    if (await confirmation.count()) await confirmation.getByRole('button', { name: '关闭连接', exact: true }).click()
+    await tab.waitFor({ state: 'detached' })
+  }
+  async function activateSession(name) {
+    await page.getByRole('tab').filter({ hasText: name }).click()
+    await page.locator('.terminal-pane:not([hidden]) .connection-crumb').getByText('已连接', { exact: true }).waitFor()
+  }
+
+  await saveIdentity()
+  console.log('PASS: feature identity saved')
+
+  await addHost({ name: 'Jump host' })
+  let state = await page.evaluate(() => window.postern.initialize())
+  const identity = state.workspace.identities.find(item => item.name === 'Feature identity')
+  const jump = state.workspace.hosts.find(item => item.name === 'Jump host')
+  await addHost({ name: 'Target host', jumpId: jump.id, startupCommand: 'echo started' })
+  state = await page.evaluate(() => window.postern.initialize())
+  const target = state.workspace.hosts.find(item => item.name === 'Target host')
+  assert.equal(target.proxyJumpId, jump.id)
+  assert.equal(target.startupCommand, 'echo started')
+  await connectHost('Target host')
+  await activateSession('Target host')
+  await until(() => terminalInput.includes('echo started'))
+  assert.ok(clients.size >= 2, 'The jump and target transports are both open')
+  await page.screenshot({ path: 'artifacts/features-jump.png', scale: 'css', animations: 'disabled' })
+  console.log('PASS: host form advanced fields persist and a jump-host session connects')
+
+  await addHost({ name: 'MFA host', username: 'mfa', identity: false })
+  await connectHost('MFA host')
+  let modal = page.getByRole('dialog', { name: '连接 MFA host' })
+  await modal.getByLabel('本次连接密码', { exact: true }).fill('feature-secret')
+  await modal.getByRole('button', { name: '连接主机', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '服务器身份验证' })
+  await modal.waitFor()
+  assert.equal(await modal.locator('input').count(), 2)
+  await page.screenshot({ path: 'artifacts/features-mfa.png', scale: 'css', animations: 'disabled' })
+  await modal.locator('input').nth(0).fill('feature-secret')
+  await modal.locator('input').nth(1).fill('123456')
+  await modal.getByRole('button', { name: '提交验证', exact: true }).click()
+  await page.locator('.terminal-pane:not([hidden]) .connection-crumb').getByText('已连接', { exact: true }).waitFor()
+  await closeActiveSession()
+  console.log('PASS: keyboard-interactive (MFA) prompts are answered through the UI')
+
+  await connectHost('Jump host')
+  await activateSession('Jump host')
+  await page.getByRole('button', { name: '分屏显示', exact: true }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.terminal-pane:not([hidden])').length === 2)
+  assert.equal(await page.locator('.terminals.split').count(), 1)
+  await page.locator('section[aria-label="Target host 终端"]').click()
+  await page.waitForFunction(() => document.querySelector('.session-tab.active')?.textContent.includes('Target host'))
+  await page.screenshot({ path: 'artifacts/features-split.png', scale: 'css', animations: 'disabled' })
+  await page.locator('.statusbar-split button').click()
+  await page.waitForFunction(() => document.querySelectorAll('.terminal-pane:not([hidden])').length === 1)
+  console.log('PASS: split panes show two live terminals, switch focus and collapse cleanly')
+  const tabCount = await page.locator('.session-tab').count()
+  await page.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea').press('Control+W')
+  await page.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea').press('Control+C')
+  await page.waitForTimeout(150)
+  assert.equal(await page.locator('.session-tab').count(), tabCount, 'Shell control keys must not close sessions')
+  console.log('PASS: terminal control keys are not stolen by application accelerators')
+
+  await activateSession('Target host')
+  console.log('SFTP step: session active')
+  await nav.getByRole('link', { name: 'SFTP 文件', exact: true }).click()
+  console.log('SFTP step: page opened')
+  await page.getByRole('button', { name: 'readme.txt', exact: true }).waitFor()
+  console.log('SFTP step: root listed')
+  await page.locator('tr').filter({ hasText: 'readme.txt' }).getByText('-0644', { exact: true }).waitFor()
+  console.log('SFTP step: mode shown')
+  await page.getByRole('button', { name: '新建文件夹', exact: true }).click()
+  modal = dialog()
+  await modal.getByLabel('文件夹名称', { exact: true }).fill('ops')
+  await modal.getByRole('button', { name: '创建', exact: true }).click()
+  const opsRow = page.locator('tr').filter({ hasText: 'ops' })
+  await opsRow.waitFor()
+  console.log('SFTP step: folder created')
+  await opsRow.getByText('d0755', { exact: true }).waitFor()
+  await page.getByRole('button', { name: 'ops', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('input[aria-label="远程目录路径"]').value === '/ops')
+  console.log('SFTP step: entered folder')
+  await app.evaluate(({ dialog: system }, file) => { system.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }) }, uploadFile)
+  await page.getByRole('button', { name: '上传文件', exact: true }).click()
+  await page.getByText('feature-upload.txt 已上传', { exact: true }).waitFor()
+  console.log('SFTP step: uploaded')
+  await page.getByRole('button', { name: 'feature-upload.txt', exact: true }).waitFor()
+  console.log('SFTP step: uploaded file listed')
+  await page.getByLabel('选择 feature-upload.txt', { exact: true }).check()
+  await page.getByRole('button', { name: '重命名', exact: true }).click()
+  modal = dialog()
+  await modal.getByLabel('新名称', { exact: true }).fill('renamed.txt')
+  await modal.getByRole('button', { name: '重命名', exact: true }).click()
+  await page.getByRole('button', { name: 'renamed.txt', exact: true }).waitFor()
+  console.log('SFTP step: renamed')
+  console.log('SFTP step: renamed listed')
+  await page.getByLabel('选择 renamed.txt', { exact: true }).check()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '删除所选项目？' })
+  await modal.getByRole('button', { name: '永久删除', exact: true }).click()
+  await page.getByRole('button', { name: 'renamed.txt', exact: true }).waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '上级目录', exact: true }).click()
+  await page.getByLabel('远程目录路径', { exact: true }).waitFor()
+  await page.waitForFunction(() => document.querySelector('input[aria-label="远程目录路径"]').value === '/')
+  console.log('SFTP step: back at root')
+  await page.getByLabel('选择 ops', { exact: true }).check()
+  await page.getByRole('button', { name: '删除', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '删除所选项目？' })
+  await modal.getByRole('button', { name: '永久删除', exact: true }).click()
+  await page.getByRole('button', { name: 'ops', exact: true }).waitFor({ state: 'detached' })
+  console.log('SFTP step: folder deleted')
+  await page.screenshot({ path: 'artifacts/features-sftp.png', scale: 'css', animations: 'disabled' })
+  console.log('PASS: create, upload into, rename and recursively remove SFTP entries')
+
+  await nav.getByRole('link', { name: '端口转发', exact: true }).click()
+  console.log('Tunnel step: page open')
+  const localPort = await freePort()
+  await page.getByRole('button', { name: '新建隧道', exact: true }).click()
+  modal = dialog()
+  await modal.getByLabel('本机监听端口', { exact: true }).fill(String(localPort))
+  await modal.getByLabel('目标端口', { exact: true }).fill(String(echoPort))
+  await modal.getByRole('button', { name: '建立隧道', exact: true }).click()
+  let row = page.locator('.forward-row').filter({ hasText: `127.0.0.1:${localPort}` })
+  await row.waitFor()
+  console.log('Tunnel step: local created')
+  assert.equal(await echoThrough(localPort), 'tunnel-payload')
+  await row.getByRole('button', { name: '停止', exact: true }).click()
+  await row.waitFor({ state: 'detached' })
+
+  const socksPort = await freePort()
+  await page.getByRole('button', { name: '新建隧道', exact: true }).click()
+  modal = dialog()
+  await modal.getByRole('button', { name: '动态 SOCKS5', exact: true }).click()
+  await modal.getByLabel('本机 SOCKS5 端口', { exact: true }).fill(String(socksPort))
+  await modal.getByRole('button', { name: '建立隧道', exact: true }).click()
+  row = page.locator('.forward-row').filter({ hasText: `127.0.0.1:${socksPort}` })
+  await row.waitFor()
+  console.log('Tunnel step: dynamic created')
+  assert.equal(await socksEcho(socksPort), 'socks-payload')
+  await row.getByRole('button', { name: '停止', exact: true }).click()
+  await row.waitFor({ state: 'detached' })
+
+  const bindPort = await freePort()
+  await page.getByRole('button', { name: '新建隧道', exact: true }).click()
+  modal = dialog()
+  await modal.getByRole('button', { name: '远程转发', exact: true }).click()
+  await modal.getByLabel('远端监听端口', { exact: true }).fill(String(bindPort))
+  await modal.getByLabel('本机目标端口', { exact: true }).fill(String(echoPort))
+  await modal.getByRole('button', { name: '建立隧道', exact: true }).click()
+  row = page.locator('.forward-row').filter({ hasText: `服务器 127.0.0.1:${bindPort}` })
+  await row.waitFor()
+  console.log('Tunnel step: remote created')
+  const shellConnection = [...clients].find(client => client.hasShell)
+  assert.ok(shellConnection, 'A shell transport is available for remote forwarding')
+  const forwarded = await new Promise((resolve, reject) => {
+    shellConnection.forwardOut('127.0.0.1', bindPort, '203.0.113.7', 40000, (error, channel) => {
+      if (error) { reject(error); return }
+      channel.on('data', data => { resolve(data.toString()); channel.close() })
+      channel.on('error', reject)
+      channel.write('remote-payload')
+    })
+  })
+  assert.equal(forwarded, 'remote-payload')
+  await row.getByRole('button', { name: '停止', exact: true }).click()
+  await row.waitFor({ state: 'detached' })
+  await page.screenshot({ path: 'artifacts/features-tunnels.png', scale: 'css', animations: 'disabled' })
+  console.log('PASS: local, dynamic SOCKS5 and remote tunnels carry real traffic through the UI')
+
+  await activateSession('Target host')
+  await app.evaluate(({ dialog: system }, file) => { system.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, logFile)
+  await page.getByRole('button', { name: '记录会话日志', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '开始记录会话日志？' })
+  await modal.getByText('日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。', { exact: true }).waitFor()
+  await modal.getByRole('button', { name: '选择保存位置', exact: true }).click()
+  await page.getByText('正在记录会话日志', { exact: true }).waitFor()
+  const sessionId = new URL(page.url()).hash.replace('#/sessions/', '')
+  await page.evaluate(id => window.postern.write(id, 'log-check\r'), sessionId)
+  await until(() => terminalInput.includes('log-check'))
+  await page.waitForTimeout(500)
+  await page.getByRole('button', { name: '停止记录会话日志', exact: true }).click()
+  await page.getByText('会话日志已停止', { exact: true }).waitFor()
+  const log = await readFile(logFile, 'utf8')
+  assert.ok(log.includes('# Postern session log'))
+  assert.ok(log.includes('log-check'))
+  console.log('PASS: session transcript logging writes the real terminal stream')
+  await page.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea').focus()
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+F' : 'Control+Shift+F')
+  await page.getByLabel('搜索终端内容', { exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.locator('.terminal-search').waitFor({ state: 'detached' })
+  console.log('PASS: terminal search opens from the native application menu')
+
+  await nav.getByRole('link', { name: '偏好设置', exact: true }).click()
+  await page.getByText('信任的服务器', { exact: true }).waitFor()
+  await page.getByText(`[127.0.0.1]:${port}`, { exact: true }).waitFor()
+  await writeFile(configFile, `Host imported-feature\n  HostName imported.example.com\n  User deploy\n  Port 2222\n`)
+  await app.evaluate(({ dialog: system }, file) => { system.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }) }, configFile)
+  await page.getByRole('button', { name: '导入 OpenSSH 配置', exact: true }).click()
+  await page.getByText('已导入 1 台主机', { exact: true }).waitFor()
+  state = await page.evaluate(() => window.postern.initialize())
+  assert.ok(state.workspace.hosts.some(host => host.name === 'imported-feature' && host.address === 'imported.example.com' && host.port === 2222))
+  const knownKey = Buffer.from('feature-known-key').toString('base64')
+  await writeFile(knownHostsFile, `[import.example]:2222 ssh-ed25519 ${knownKey}\n`)
+  await app.evaluate(({ dialog: system }, file) => { system.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }) }, knownHostsFile)
+  await page.getByRole('button', { name: '导入 known_hosts', exact: true }).click()
+  await page.getByText('已导入 1 个指纹', { exact: true }).waitFor()
+  await page.getByText('[import.example]:2222', { exact: true }).waitFor()
+  const importedHostRow = page.locator('.known-host-list li').filter({ hasText: '[import.example]:2222' })
+  await importedHostRow.getByRole('button', { name: '移除', exact: true }).click()
+  await page.getByRole('dialog', { name: '移除信任的服务器？' }).getByRole('button', { name: '移除指纹', exact: true }).click()
+  await page.getByText('已移除信任的服务器', { exact: true }).waitFor()
+  await page.getByText('[import.example]:2222', { exact: true }).waitFor({ state: 'detached' })
+  console.log('PASS: OpenSSH config and known_hosts import, plus fingerprint removal, work in Settings')
+  const updateStatus = await page.evaluate(() => window.postern.updateStatus())
+  if (updateStatus.configured) {
+    await page.getByRole('button', { name: '检查更新', exact: true }).click()
+    await page.getByText('发现 Postern 1.0.1', { exact: false }).waitFor()
+    await page.screenshot({ path: 'artifacts/features-update.png', scale: 'css', animations: 'disabled' })
+    await page.getByRole('button', { name: '下载更新', exact: true }).click()
+    await page.getByText(`已下载 update-artifact.bin`, { exact: false }).waitFor()
+    assert.deepEqual(await readFile(resolve(updateDirectory, 'update-artifact.bin')), updateArtifact)
+    console.log('PASS: signed update manifests are verified and downloaded artifacts match SHA-256')
+  } else {
+    await page.getByText('此构建未配置更新通道', { exact: false }).waitFor()
+    console.log('SKIP: signed update channel is not configured in this build')
+  }
+
+  await nav.getByRole('link', { name: '加密备份', exact: true }).click()
+  await page.getByRole('button', { name: '配置 WebDAV', exact: true }).click()
+  modal = page.getByRole('dialog', { name: 'WebDAV 云端备份' })
+  await modal.getByLabel('WebDAV 目录地址', { exact: true }).fill(`http://127.0.0.1:${webdavPort}/dav/`)
+  await modal.getByLabel('账号', { exact: true }).fill('dav-user')
+  await modal.getByLabel('应用密码', { exact: true }).fill('dav-app-password')
+  await modal.getByRole('button', { name: '保存配置', exact: true }).click()
+  await page.getByText('WebDAV 配置已保存', { exact: true }).waitFor()
+  await page.getByText(`http://127.0.0.1:${webdavPort}/dav/`, { exact: false }).waitFor()
+  await page.getByRole('button', { name: '测试连接', exact: true }).click()
+  await page.getByText('WebDAV 连接正常', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '立即备份', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '备份到云端' })
+  await modal.getByLabel('备份口令', { exact: true }).fill('feature-cloud-passphrase')
+  await modal.getByLabel('再次输入口令', { exact: true }).fill('feature-cloud-passphrase')
+  await modal.getByRole('button', { name: '上传到云端', exact: true }).click()
+  await page.getByText('云端备份已完成', { exact: true }).waitFor()
+  assert.equal(JSON.parse(webdavBody).format, 'postern-encrypted')
+  assert.ok(!webdavBody.includes('feature-secret'))
+  assert.ok(!webdavBody.includes('Target host'))
+  await page.screenshot({ path: 'artifacts/features-cloud.png', scale: 'css', animations: 'disabled' })
+  await page.getByRole('button', { name: '云端恢复', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '从云端恢复' })
+  await modal.getByLabel('备份口令', { exact: true }).fill('feature-cloud-passphrase')
+  await modal.getByRole('button', { name: '从云端读取', exact: true }).click()
+  await page.getByText('备份已恢复，工作区已更新', { exact: true }).waitFor()
+  state = await page.evaluate(() => window.postern.initialize())
+  assert.ok(state.workspace.hosts.some(host => host.name === 'Target host'))
+  assert.equal(state.workspace.cloud.endpoint, `http://127.0.0.1:${webdavPort}/dav/`)
+  assert.equal(await page.locator('.session-tab').count(), 0)
+  console.log('PASS: manual WebDAV backup stores only an encrypted envelope and restores the workspace')
+
+  await page.getByRole('button', { name: '命令面板 (Ctrl+Shift+P)', exact: true }).click()
+  const palette = page.locator('.command-palette')
+  await palette.waitFor()
+  await palette.getByLabel('搜索命令', { exact: true }).fill('偏好设置')
+  await page.screenshot({ path: 'artifacts/features-command-palette.png', scale: 'css', animations: 'disabled' })
+  await palette.getByLabel('搜索命令', { exact: true }).press('Enter')
+  await page.getByRole('heading', { name: '偏好设置', exact: true, level: 1 }).waitFor()
+  console.log('PASS: command palette filters commands and navigates pages')
+  await page.keyboard.press(process.platform === 'darwin' ? 'Meta+Shift+P' : 'Control+Shift+P')
+  await palette.waitFor()
+  await page.keyboard.press('Escape')
+  await palette.waitFor({ state: 'detached' })
+  console.log('PASS: command palette opens from the native keyboard shortcut')
+
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 80, y: 80, width: 1100, height: 760 }))
+  await page.waitForTimeout(700)
+  await app.close(); app = undefined
+  const windowState = JSON.parse(await readFile(windowStateFile, 'utf8'))
+  assert.equal(windowState.width, 1100)
+  assert.equal(windowState.height, 760)
+  page = await launch()
+  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
+  assert.equal(bounds.width, 1100)
+  assert.equal(bounds.height, 760)
+  console.log('PASS: window size is persisted and restored after restart')
+
+  assert.deepEqual(errors, [], 'No renderer exceptions')
+  console.log('PASS: no renderer errors; all advanced feature checks complete')
+} catch (error) {
+  console.log('FEATURE FAILURE:', error?.message || error)
+  if (app) { const pages = app.windows(); if (pages[0]) await pages[0].screenshot({ path: 'artifacts/features-failure.png', scale: 'css', animations: 'disabled' }).catch(() => {}) }
+  throw error
+} finally {
+  if (app) await Promise.race([app.close(), new Promise(resolve => setTimeout(resolve, 5000))])
+  for (const client of clients) client.end()
+  await new Promise(resolve => ssh.close(resolve))
+  await new Promise(resolve => echo.close(resolve))
+  await new Promise(resolve => webdav.close(resolve))
+  await new Promise(resolve => updateServer.close(resolve))
+}

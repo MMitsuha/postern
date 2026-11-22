@@ -37,6 +37,7 @@ try {
   await run('check-package-licenses.mjs', [asar])
   await run('smoke.mjs')
   await run('motion.mjs')
+  await run('features.mjs')
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
   process.exitCode = 1

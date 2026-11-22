@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema } from '../src/shared/schema'
 
-const host = { id: 'demo-atlas-01', name: 'Legacy host', address: '127.0.0.1', port: 22, username: 'tester', group: 'Tests', identityId: '', note: '', favorite: false }
+const host = { id: 'demo-atlas-01', name: 'Legacy host', address: '127.0.0.1', port: 22, username: 'tester', group: 'Tests', identityId: '', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false }
 const snippet = { id: 'sn-disk', name: '磁盘使用情况', command: 'df -h', group: '系统维护' }
 describe('removing retired example data', () => {
   it('starts with an empty workspace and independently owned arrays', () => {

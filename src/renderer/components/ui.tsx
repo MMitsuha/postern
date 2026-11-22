@@ -40,7 +40,7 @@ export function PageHeader({ title, action }: { title: string; action?: ReactNod
   return <header className="page-heading"><h1>{title}</h1>{action}</header>
 }
 export function formatDate(value: string) { return new Intl.DateTimeFormat('zh-CN', { year: 'numeric', month: 'short', day: 'numeric' }).format(new Date(value)) }
-export function formatBytes(bytes: number) { if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`; return `${(bytes / 1024 / 1024).toFixed(1)} MB` }
+export function formatBytes(bytes: number) { if (bytes < 1024) return `${bytes} B`; if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`; if (bytes < 1024 * 1024 * 1024) return `${(bytes / 1024 / 1024).toFixed(1)} MB`; return `${(bytes / 1024 / 1024 / 1024).toFixed(1)} GB` }
 
 export function Toast({ message, type, onClose }: { message: string; type: 'success' | 'error'; onClose: () => void }) {
   return <MotionSurface className={`toast ${type}`} role="status">{type === 'success' ? <Check size={16} /> : <Info size={17} />}<span>{message}</span><IconButton label="关闭提示" onClick={onClose}><X size={14} /></IconButton></MotionSurface>

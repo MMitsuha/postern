@@ -1,9 +1,35 @@
 import type { ConnectInput, ForwardInput, Host, IdentityInput, Settings, Snippet, Workspace } from './schema'
+import type { UpdateInfo } from './update'
 
-export type SessionEvent = { sessionId: string; type: 'data' | 'ready' | 'closed' | 'error'; data?: string }
-export type RemoteFile = { name: string; size: number; isDirectory: boolean; modified: number }
-export type Forward = { id: string; sessionId: string; localPort: number; remoteHost: string; remotePort: number }
+export type KeyboardPrompt = { prompt: string; echo: boolean }
+export type SessionEvent =
+  | { sessionId: string; type: 'data'; data?: string }
+  | { sessionId: string; type: 'ready' }
+  | { sessionId: string; type: 'closed' }
+  | { sessionId: string; type: 'error'; data?: string }
+  | { sessionId: string; type: 'prompt'; requestId: string; host: string; name: string; instructions: string; prompts: KeyboardPrompt[] }
+  | { sessionId: string; type: 'prompt-end'; requestId: string }
+export type RemoteFile = { name: string; size: number; isDirectory: boolean; isSymlink: boolean; mode: number; modified: number }
+export type Forward = ForwardInput & { id: string }
+export type KnownHost = { host: string; fingerprints: string[] }
+export type TransferEvent = {
+  id: string
+  sessionId: string
+  direction: 'upload' | 'download'
+  name: string
+  transferred: number
+  total: number
+  state: 'start' | 'progress' | 'done' | 'error' | 'cancelled'
+  error?: string
+}
+export type TransferFailure = { name: string; error: string }
+export type UploadResult = { names: string[]; failed: TransferFailure[]; cancelled: boolean }
+export type DownloadResult = { names: string[]; failed: TransferFailure[]; cancelled: boolean }
+export type ImportResult = { workspace: Workspace; imported: number; skipped: number; warnings: string[] }
+export type KnownHostsImportResult = { knownHosts: KnownHost[]; imported: number; skipped: number }
 export type InitialState = { workspace: Workspace; platform: string; secureStorage: boolean; version: string }
+export type UpdateStatus = { configured: boolean; currentVersion: string; target: string }
+export type UpdateProgress = { transferred: number; total: number }
 export interface PosternAPI {
   initialize(): Promise<InitialState>
   saveHost(host: Host): Promise<Workspace>
@@ -23,11 +49,38 @@ export interface PosternAPI {
   write(sessionId: string, data: string): void
   resize(sessionId: string, cols: number, rows: number): void
   onSession(callback: (event: SessionEvent) => void): () => void
+  answerKeyboardPrompt(sessionId: string, requestId: string, responses: string[]): Promise<void>
+  cancelKeyboardPrompt(sessionId: string, requestId: string): Promise<void>
+  startSessionLog(sessionId: string): Promise<string | null>
+  stopSessionLog(sessionId: string): Promise<string | null>
+  homeDirectory(sessionId: string): Promise<string>
   listFiles(sessionId: string, path: string): Promise<RemoteFile[]>
-  upload(sessionId: string, path: string): Promise<string | null>
-  download(sessionId: string, path: string): Promise<boolean>
+  upload(sessionId: string, path: string): Promise<UploadResult>
+  download(sessionId: string, paths: string[]): Promise<DownloadResult>
+  createDirectory(sessionId: string, path: string): Promise<void>
+  rename(sessionId: string, from: string, to: string): Promise<void>
+  remove(sessionId: string, paths: string[]): Promise<number>
+  cancelTransfer(transferId: string): Promise<void>
+  onTransfer(callback: (event: TransferEvent) => void): () => void
   startForward(input: ForwardInput): Promise<Forward>
   stopForward(id: string): Promise<void>
+  knownHosts(): Promise<KnownHost[]>
+  forgetKnownHost(host: string): Promise<KnownHost[]>
+  importSshConfig(): Promise<ImportResult | null>
+  importKnownHosts(): Promise<KnownHostsImportResult | null>
+  readClipboard(): Promise<string>
+  openExternal(url: string): Promise<void>
+  openDataFolder(): Promise<void>
+  openLogFolder(): Promise<void>
+  openLicensesFolder(): Promise<void>
+  updateStatus(): Promise<UpdateStatus>
+  checkForUpdates(): Promise<UpdateInfo | null>
+  downloadUpdate(): Promise<{ name: string }>
+  revealUpdate(): Promise<void>
+  cancelUpdate(): Promise<void>
+  onUpdateProgress(callback: (progress: UpdateProgress) => void): () => void
+  logError(message: string): void
   window(action: 'minimize' | 'maximize' | 'close'): void
 }
-declare global { interface Window { postern?: PosternAPI } }
+export interface PosternCommands { onCommand(callback: (command: string) => void): () => void }
+declare global { interface Window { postern?: PosternAPI; posternCommands?: PosternCommands } }

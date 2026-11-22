@@ -2,12 +2,19 @@ import { z } from 'zod'
 import { removeLegacyExamples } from './migrations'
 
 const id = z.string().min(1).max(100)
+export const addressPattern = /^[a-zA-Z0-9.:%_\-]+$/
+const address = z.string().trim().min(1).max(253).regex(addressPattern, '请输入主机名或 IP 地址')
+const localPort = z.number().int().min(1024).max(65535)
+const servicePort = z.number().int().min(1).max(65535)
 export const hostSchema = z.object({
   id, name: z.string().trim().min(1).max(100),
-  address: z.string().trim().min(1).max(253).regex(/^[a-zA-Z0-9.:%_\-]+$/, '请输入主机名或 IP 地址'),
+  address,
   port: z.number().int().min(1).max(65535), username: z.string().trim().min(1).max(100).refine(value => !/\p{Cc}/u.test(value), '用户名不能包含控制字符'),
   group: z.string().trim().max(60), identityId: z.string().max(100),
-  note: z.string().max(2000), favorite: z.boolean()
+  note: z.string().max(2000), favorite: z.boolean(),
+  proxyJumpId: z.string().max(100).default(''),
+  startupCommand: z.string().max(4000).default(''),
+  agentForward: z.boolean().default(false)
 })
 export const identitySchema = z.object({
   id, name: z.string().trim().min(1).max(100), kind: z.enum(['key', 'password', 'agent']),
@@ -20,7 +27,14 @@ export const settingsSchema = z.object({
   fontSize: z.number().int().min(11).max(22).default(14),
   cursorStyle: z.enum(['block', 'bar', 'underline']).default('bar'),
   keepaliveInterval: z.number().int().min(5).max(120).default(30),
-  confirmClose: z.boolean().default(true)
+  confirmClose: z.boolean().default(true),
+  fontFamily: z.enum(['plex', 'menlo', 'consolas', 'jetbrains', 'system']).default('plex'),
+  lineHeight: z.number().min(1).max(2).default(1.65),
+  scrollback: z.number().int().min(1000).max(100000).default(10000),
+  copyOnSelect: z.boolean().default(false),
+  pasteConfirm: z.boolean().default(true),
+  terminalBell: z.boolean().default(false),
+  rightClickAction: z.enum(['menu', 'paste']).default('menu')
 })
 export const cloudSchema = z.object({
   endpoint: z.string().max(2000), username: z.string().max(300), hasPassword: z.boolean(), lastBackup: z.string().max(50)
@@ -35,11 +49,29 @@ export const workspaceSchema = z.preprocess(removeLegacyExamples, z.object({
   }
   const identities = new Set(workspace.identities.map(i => i.id))
   if (workspace.hosts.some(h => h.identityId && !identities.has(h.identityId))) context.addIssue({ code: 'custom', path: ['hosts'], message: '主机引用的身份不存在。' })
+  const byId = new Map(workspace.hosts.map(host => [host.id, host]))
+  for (const host of workspace.hosts) {
+    if (!host.proxyJumpId) continue
+    if (host.proxyJumpId === host.id || !byId.has(host.proxyJumpId)) {
+      context.addIssue({ code: 'custom', path: ['hosts'], message: `主机“${host.name}”的跳板机设置无效。` })
+      continue
+    }
+    const seen = new Set([host.id])
+    let cursor = byId.get(host.proxyJumpId)
+    while (cursor) {
+      if (seen.has(cursor.id)) {
+        context.addIssue({ code: 'custom', path: ['hosts'], message: `主机“${host.name}”的跳板机链路存在循环。` })
+        break
+      }
+      seen.add(cursor.id)
+      cursor = cursor.proxyJumpId ? byId.get(cursor.proxyJumpId) : undefined
+    }
+  }
 }))
 export const secretSchema = z.object({ password: z.string().max(10000).optional(), privateKey: z.string().max(100000).optional(), passphrase: z.string().max(10000).optional() })
 export const backupSchema = z.object({
   format: z.literal('postern-vault'), version: z.literal(1), createdAt: z.string(),
-  workspace: workspaceSchema, secrets: z.record(id, secretSchema), knownHosts: z.record(z.string().max(400), z.string().max(200))
+  workspace: workspaceSchema, secrets: z.record(id, secretSchema), knownHosts: z.record(z.string().max(400), z.string().max(20000))
 }).superRefine((backup, context) => {
   for (const identity of backup.workspace.identities) {
     const secret = backup.secrets[identity.id]
@@ -49,13 +81,21 @@ export const backupSchema = z.object({
 export const identityInputSchema = z.object({
   name: z.string().trim().min(1).max(100), kind: z.enum(['key', 'password', 'agent']),
   username: z.string().max(100), password: z.string().max(10000).optional(),
-  privateKey: z.string().max(100000).optional(), passphrase: z.string().max(10000).optional(), generate: z.boolean().optional()
+  privateKey: z.string().max(100000).optional(), passphrase: z.string().max(10000).optional(), generate: z.boolean().optional(),
+  keyType: z.enum(['ed25519', 'rsa', 'ecdsa']).default('ed25519'),
+  keyBits: z.number().int().min(2048).max(8192).optional(),
+  ecdsaCurve: z.union([z.literal(256), z.literal(384), z.literal(521)]).optional()
 })
 export const connectSchema = z.object({ sessionId: id, hostId: id, password: z.string().max(10000).optional(), cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) })
-export const forwardSchema = z.object({
-  sessionId: id, localPort: z.number().int().min(1024).max(65535),
-  remoteHost: z.string().min(1).max(253).regex(/^[a-zA-Z0-9.:%_\-]+$/), remotePort: z.number().int().min(1).max(65535)
-})
+export const forwardSchema = z.discriminatedUnion('kind', [
+  z.object({ kind: z.literal('local'), sessionId: id, localPort, remoteHost: address, remotePort: servicePort }),
+  z.object({
+    kind: z.literal('remote'), sessionId: id,
+    bindAddress: address.default('127.0.0.1'), bindPort: servicePort,
+    targetHost: address.default('127.0.0.1'), targetPort: servicePort
+  }),
+  z.object({ kind: z.literal('dynamic'), sessionId: id, localPort })
+])
 export type Host = z.infer<typeof hostSchema>
 export type Identity = z.infer<typeof identitySchema>
 export type Snippet = z.infer<typeof snippetSchema>

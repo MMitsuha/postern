@@ -6,7 +6,11 @@ import assert from 'node:assert/strict'
 await mkdir('artifacts', { recursive: true })
 const env = { ...process.env, POSTERN_USER_DATA: await mkdtemp(resolve('artifacts/motion-')) }
 delete env.ELECTRON_RUN_AS_NODE
-const app = await electron.launch(process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: [], env } : { args: ['.'], env })
+const testArgs = [
+  ...(process.env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []),
+  ...(process.env.POSTERN_TEST_ARGS ? process.env.POSTERN_TEST_ARGS.split(/\s+/).filter(Boolean) : [])
+]
+const app = await electron.launch(process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: testArgs, env } : { args: [...testArgs, '.'], env })
 const errors = []
 try {
   const page = await app.firstWindow()
