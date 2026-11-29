@@ -102,4 +102,118 @@ describe('SFTP transfer context', () => {
     await waitFor(() => expect(remove).toHaveBeenCalledWith('session-a', ['/one.txt', '/two.txt']))
     await waitFor(() => expect(notify).toHaveBeenCalledWith('已删除 2 个项目'))
   })
+
+  it('discards the delete confirmation when the SFTP session changes', async () => {
+    const sessionA = session('session-a', 'A'), sessionB = session('session-b', 'B')
+    vi.spyOn(api, 'listFiles').mockResolvedValue([remoteFile('shared.txt')])
+    const remove = vi.spyOn(api, 'remove').mockResolvedValue(1)
+    const notify = vi.fn(), onConnect = vi.fn()
+    const view = render(<FilesPage session={sessionA} notify={notify} onConnect={onConnect} />)
+    fireEvent.click(await screen.findByLabelText('选择 shared.txt'))
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    expect(screen.getByRole('dialog', { name: '删除所选项目？' })).toBeTruthy()
+
+    view.rerender(<FilesPage session={sessionB} notify={notify} onConnect={onConnect} />)
+    await screen.findByLabelText('选择 shared.txt')
+    const staleConfirm = screen.queryByRole('button', { name: '永久删除' })
+    if (staleConfirm) fireEvent.click(staleConfirm)
+    expect(remove).not.toHaveBeenCalled()
+    expect(staleConfirm).toBeNull()
+  })
+
+  it('reloads the directory when a recursive delete fails after removing some entries', async () => {
+    vi.spyOn(api, 'listFiles')
+      .mockResolvedValueOnce([remoteFile('one.txt'), remoteFile('two.txt')])
+      .mockResolvedValue([remoteFile('two.txt')])
+    vi.spyOn(api, 'remove').mockRejectedValue(new Error('Permission denied'))
+    const notify = vi.fn()
+    render(<FilesPage session={session('session-a', 'A')} notify={notify} onConnect={vi.fn()} />)
+    await screen.findByText('one.txt')
+    fireEvent.click(screen.getByLabelText('全选文件'))
+    fireEvent.click(screen.getByRole('button', { name: '删除' }))
+    fireEvent.click(screen.getByRole('button', { name: '永久删除' }))
+
+    await waitFor(() => expect(notify).toHaveBeenCalledWith('Permission denied', 'error'))
+    await waitFor(() => expect(screen.queryByLabelText('选择 one.txt')).toBeNull())
+    expect(screen.getByLabelText('选择 two.txt')).toBeTruthy()
+    await waitFor(() => expect(screen.queryByRole('button', { name: '永久删除' })).toBeNull())
+  })
+
+  it('refreshes the listing after each concurrent upload to the same directory', async () => {
+    const files = [remoteFile('initial.txt')]
+    vi.spyOn(api, 'listFiles').mockImplementation(async () => [...files])
+    const finishUploads: Array<(result: UploadResult) => void> = []
+    vi.spyOn(api, 'upload').mockImplementation(() => new Promise<UploadResult>(resolve => { finishUploads.push(resolve) }))
+    render(<FilesPage session={session('session-a', 'A')} notify={vi.fn()} onConnect={vi.fn()} />)
+    await screen.findByText('initial.txt')
+    const upload = screen.getByRole('button', { name: '上传文件' })
+    fireEvent.click(upload)
+    fireEvent.click(upload)
+
+    for (const [index, name] of ['first.txt', 'second.txt'].entries()) {
+      files.push(remoteFile(name))
+      await act(async () => finishUploads[index]({ names: [name], failed: [], cancelled: false }))
+      expect(screen.getByText(name)).toBeTruthy()
+    }
+  })
+
+  it('refreshes the previous directory if pending navigation fails after an upload', async () => {
+    const files = [remoteFile('initial.txt')]
+    let failNavigation: (error: Error) => void = () => {}
+    vi.spyOn(api, 'listFiles').mockImplementation(async (_id, path) => {
+      if (path === '/missing') return new Promise<RemoteFile[]>((_resolve, reject) => { failNavigation = reject })
+      return [...files]
+    })
+    let finishUpload: (result: UploadResult) => void = () => {}
+    vi.spyOn(api, 'upload').mockImplementation(() => new Promise<UploadResult>(resolve => { finishUpload = resolve }))
+    render(<FilesPage session={session('session-a', 'A')} notify={vi.fn()} onConnect={vi.fn()} />)
+    await screen.findByText('initial.txt')
+    fireEvent.click(screen.getByRole('button', { name: '上传文件' }))
+    const field = screen.getByLabelText('远程目录路径') as HTMLInputElement
+    fireEvent.change(field, { target: { value: '/missing' } })
+    fireEvent.submit(field.form!)
+
+    files.push(remoteFile('uploaded.txt'))
+    await act(async () => finishUpload({ names: ['uploaded.txt'], failed: [], cancelled: false }))
+    await act(async () => failNavigation(new Error('No such directory')))
+
+    expect(screen.getByText('No such directory')).toBeTruthy()
+    expect(screen.getByLabelText('选择 uploaded.txt')).toBeTruthy()
+  })
+
+  it('updates the path field when an upload finishes during navigation back to its directory', async () => {
+    const folder: RemoteFile = { ...remoteFile('other'), isDirectory: true, mode: 0o040755 }
+    let finishReturn: (files: RemoteFile[]) => void = () => {}
+    vi.spyOn(api, 'listFiles')
+      .mockResolvedValueOnce([folder])
+      .mockResolvedValueOnce([remoteFile('other.txt')])
+      .mockImplementationOnce(() => new Promise<RemoteFile[]>(resolve => { finishReturn = resolve }))
+      .mockResolvedValue([folder, remoteFile('uploaded.txt')])
+    let finishUpload: (result: UploadResult) => void = () => {}
+    vi.spyOn(api, 'upload').mockImplementation(() => new Promise<UploadResult>(resolve => { finishUpload = resolve }))
+    render(<FilesPage session={session('session-a', 'A')} notify={vi.fn()} onConnect={vi.fn()} />)
+    fireEvent.click(await screen.findByText('上传文件'))
+    fireEvent.click(await screen.findByRole('button', { name: 'other' }))
+    await screen.findByText('other.txt')
+    fireEvent.click(screen.getByRole('button', { name: '上级目录' }))
+
+    await act(async () => finishUpload({ names: ['uploaded.txt'], failed: [], cancelled: false }))
+    await act(async () => finishReturn([folder]))
+
+    expect(screen.getByLabelText('远程目录路径')).toHaveProperty('value', '/')
+    expect(screen.getByLabelText('选择 uploaded.txt')).toBeTruthy()
+  })
+
+  it('opens the parent of a directory entered with a trailing slash', async () => {
+    const list = vi.spyOn(api, 'listFiles').mockResolvedValue([remoteFile('file.txt')])
+    render(<FilesPage session={session('session-a', 'A')} notify={vi.fn()} onConnect={vi.fn()} />)
+    await screen.findByText('file.txt')
+    const field = screen.getByLabelText('远程目录路径') as HTMLInputElement
+    fireEvent.change(field, { target: { value: '/home/tester/' } })
+    fireEvent.submit(field.form!)
+    await waitFor(() => expect(screen.getByRole('button', { name: '刷新目录' })).toHaveProperty('disabled', false))
+    fireEvent.click(screen.getByRole('button', { name: '上级目录' }))
+    await waitFor(() => expect(field.value).toBe('/home'))
+    expect(list).toHaveBeenLastCalledWith('session-a', '/home')
+  })
 })
