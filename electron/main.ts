@@ -30,6 +30,7 @@ if (process.env.POSTERN_USER_DATA) app.setPath('userData', process.env.POSTERN_U
 if (process.platform === 'win32') app.setAppUserModelId('io.postern.desktop')
 const ownsInstance = app.requestSingleInstanceLock()
 if (!ownsInstance) app.quit()
+const appIcon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
 let win: BrowserWindow | null = null
 let ssh: SSHService
 let store: Store
@@ -442,7 +443,7 @@ function createWindow(state: WindowState): void {
   win = new BrowserWindow({
     ...(state.x !== undefined && state.y !== undefined ? { x: state.x, y: state.y } : {}),
     width: state.width, height: state.height, minWidth: 900, minHeight: 640,
-    title: 'Postern', icon: app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png'),
+    title: 'Postern', icon: appIcon,
     backgroundColor: '#f3f2f2', show: false,
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 15, y: 16 } } : { frame: false }),
     webPreferences: { preload: join(__dirname, '../preload/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
@@ -486,6 +487,7 @@ function createWindow(state: WindowState): void {
 
 if (ownsInstance) app.whenReady().then(async () => {
   await initLogging()
+  if (!app.isPackaged) app.dock?.setIcon(appIcon)
   Menu.setApplicationMenu(buildMenu())
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback(webContents === win?.webContents && permission === 'clipboard-sanitized-write'))
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => webContents === win?.webContents && permission === 'clipboard-sanitized-write')
