@@ -7,7 +7,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
-npm ci --no-audit --no-fund
+npm run ci:install
 npm run build
 CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --publish never
 

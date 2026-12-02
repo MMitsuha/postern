@@ -85,7 +85,7 @@ verify:
   <<: *cache_linux
   timeout: 20m
   script:
-    - npm ci --no-audit --no-fund
+    - npm run ci:install
     - npm run typecheck
     - npm test
     - npm audit --audit-level=moderate
@@ -103,7 +103,7 @@ macos:test:
     - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
   before_script: *macos_node
   script:
-    - npm ci --no-audit --no-fund
+    - npm run ci:install
     - npm test
     - npm run build
 
@@ -115,7 +115,7 @@ windows:test:
   rules: *native_verification
   before_script: *windows_node
   script:
-    - npm ci --no-audit --no-fund
+    - npm run ci:install
     - npm test
     - npm run build
 

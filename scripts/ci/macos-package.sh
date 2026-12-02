@@ -6,7 +6,7 @@ set -euo pipefail
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
-npm ci --no-audit --no-fund
+npm run ci:install
 npm test
 npm run build
 

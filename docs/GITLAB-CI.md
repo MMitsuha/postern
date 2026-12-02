@@ -33,6 +33,8 @@
 
 容器任务继承 `docker` 标签，macOS 和 Windows 原生任务使用各自的 Shell Runner。流水线缓存 `.npm/`、`.cache/electron/` 和 `.cache/electron-builder/`。三平台安装包体积较大，GitLab 的 **Maximum artifacts size** 应允许对应包的上传。
 
+各平台的安装步骤使用 `npm run ci:install`。它从 `nodejs.org` 下载并校验当前 Node.js 版本的头文件，再执行 `npm ci`，使 `node-gyp` 能使用 `tar` 8 构建 SSH 原生模块。
+
 ## CI/CD 变量
 
 在 **Settings → CI/CD → Variables** 中配置。证书/口令建议设为 **Protected** 且仅在受保护 Tag 或受保护分支可用；口令设为 **Masked**。证书和更新私钥建议使用 **File** 类型，避免把多行内容写入普通变量。
