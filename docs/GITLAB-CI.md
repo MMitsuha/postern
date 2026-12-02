@@ -1,37 +1,37 @@
 # Postern GitLab CI/CD
 
-仓库根的 `.gitlab-ci.yml` 负责验证、桌面回归、三平台打包、签名、GitLab Release 以及可选的签名更新清单。它不向外部服务上传代码或制品；所有上传都发生在你的 GitLab 实例和发布环境内。
+仓库根的 `.gitlab-ci.yml` 默认使用带 `docker` 标签的 Runner 执行验证、Linux 桌面回归和 Linux 打包。启用 `POSTERN_NATIVE_CI=true` 后，流水线还支持 macOS 和 Windows 原生任务、三平台 GitLab Release 及可选的签名更新清单。
 
 ## 流水线结构
 
 | 阶段 | 任务 | 触发条件 | 说明 |
 | --- | --- | --- | --- |
-| verify | `verify` | MR、默认分支、Tag | `npm ci`、类型检查、117+ 测试、全依赖与生产依赖审计 |
-| verify | `macos:test` | 默认分支、版本 Tag | macOS 原生 `npm test` 与生产构建 |
-| verify | `windows:test` | 默认分支、版本 Tag | Windows 原生 `npm test`、PowerShell 参数测试与生产构建 |
+| verify | `verify` | MR、分支、Tag | `npm ci`、类型检查、测试、全依赖与生产依赖审计 |
+| verify | `macos:test` | 默认分支或版本 Tag，启用原生 CI | macOS 原生 `npm test` 与生产构建 |
+| verify | `windows:test` | 默认分支或版本 Tag，启用原生 CI | Windows 原生 `npm test`、PowerShell 参数测试与生产构建 |
 | verify | `version:check` | `vX.Y.Z` Tag | 要求 Tag 与 `package.json` 版本严格一致 |
 | test | `linux:e2e` | MR、默认分支、版本 Tag | Docker + Xvfb + gnome-keyring，真实打包应用回归 |
-| test | `macos:e2e` | 默认分支/版本 Tag，手动 | 需要已登录 GUI 会话；运行签名前的打包应用回归 |
-| test | `windows:e2e` | 默认分支/版本 Tag，手动 | 原生 Windows GUI 回归 |
+| test | `macos:e2e` | 默认分支或版本 Tag，启用原生 CI 后手动运行 | 需要已登录 GUI 会话，运行签名前的打包应用回归 |
+| test | `windows:e2e` | 默认分支或版本 Tag，启用原生 CI 后手动运行 | 原生 Windows GUI 回归 |
 | package | `linux:package` | 版本 Tag | AppImage / DEB，生成归一化资产与校验和 |
-| package | `macos:package` | 版本 Tag | DMG / ZIP；存在凭据时签名并公证 |
-| package | `windows:package` | 版本 Tag | NSIS Setup / Portable；存在证书时 Authenticode 签名 |
-| release | `update:manifest` | 版本 Tag + 私有密钥，手动 | 从三平台资产生成并签名 `latest.json`，供更新服务器发布 |
-| release | `release` | 版本 Tag | 仅当 Linux/macOS/Windows 验证、Linux e2e、版本检查和三平台打包成功时创建 GitLab Release |
+| package | `macos:package` | 版本 Tag，启用原生 CI | DMG / ZIP，存在凭据时签名并公证 |
+| package | `windows:package` | 版本 Tag，启用原生 CI | NSIS Setup / Portable，存在证书时 Authenticode 签名 |
+| release | `update:manifest` | 版本 Tag，启用原生 CI 且提供私钥后手动运行 | 从三平台资产生成并签名 `latest.json`，供更新服务器发布 |
+| release | `release` | 版本 Tag，启用原生 CI | 三平台验证、Linux e2e、版本检查和三平台打包通过后创建 GitLab Release |
 
 `release` 通过 `needs` 强制依赖 Linux 验证、macOS/Windows 原生测试、`linux:e2e`、版本检查和三个 package 任务，因此单元测试或 Linux 桌面回归失败不会发布。三平台安装包只在版本 Tag 上构建，避免默认分支每次提交永久占用大体积 artifacts。
 
 ## 运行器要求
 
-在 GitLab **Settings → CI/CD → Runners** 注册以下运行器，或在 `.gitlab-ci.yml` 中改成你已有的标签：
+在 GitLab **Settings → CI/CD → Runners** 确认项目可使用带 `docker` 标签的 Runner。启用原生 CI 时，还需要 `macos` 和 `windows` Runner。
 
 | 标签 | 执行器 | 要求 |
 | --- | --- | --- |
-| `docker` | Docker | 可拉取 `node:24-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；建议 4 CPU / 8 GB |
-| `macos` | Shell | macOS 13+、Node.js 24、Xcode Command Line Tools；签名/公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
-| `windows` | Shell | Windows 10/11、Node.js 24、PowerShell；electron-builder 会下载 NSIS；签名可选 |
+| `docker` | Docker | 可拉取 `node:24.23.0-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试。建议 4 CPU / 8 GB |
+| `macos` | Shell | macOS 13+、Xcode Command Line Tools，能访问 `nodejs.org`。签名和公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
+| `windows` | Shell | Windows 10/11、PowerShell 7，能访问 `nodejs.org`。electron-builder 会下载 NSIS，签名可选 |
 
-`verify`、`linux:package`、`linux:e2e` 等 Docker 任务使用 `docker` 标签；macOS/Windows 使用 shell 执行器。三平台安装包体积较大，请把 GitLab 项目的 **Maximum artifacts size** 配到至少 300 MB/任务（或启用对象存储）；否则 package 任务的 artifact 上传会失败。如果希望避免每次安装 Electron 依赖，建议预先在运行器上缓存 npm 和 Electron（流水线已配置 `.npm/`、`.cache/electron/`、`.cache/electron-builder/` 缓存键）。
+容器任务继承 `docker` 标签，macOS 和 Windows 原生任务使用各自的 Shell Runner。流水线缓存 `.npm/`、`.cache/electron/` 和 `.cache/electron-builder/`。三平台安装包体积较大，GitLab 的 **Maximum artifacts size** 应允许对应包的上传。
 
 ## CI/CD 变量
 
@@ -41,7 +41,9 @@
 
 | 变量 | 默认 | 用途 |
 | --- | --- | --- |
-| `NODE_IMAGE` | `node:24-bookworm` | Linux Docker 任务镜像；Docker Hub 不可用时改为镜像仓库地址 |
+| `POSTERN_NODE_VERSION` | `24.23.0` | Linux 镜像使用的 Node.js 版本。原生作业从 `nodejs.org` 下载相同版本，校验 SHA-256 后加入作业的 `PATH` |
+| `NODE_IMAGE` | `node:${POSTERN_NODE_VERSION}-bookworm` | Linux Docker 任务镜像。Docker Hub 不可用时可指定镜像仓库地址 |
+| `POSTERN_NATIVE_CI` | 未设置 | 两个原生 Runner 就绪后设为 `true`，启用原生测试、三平台打包与发布 |
 | `RELEASE_CLI_IMAGE` | `registry.gitlab.com/gitlab-org/release-cli:latest` | Release 任务镜像 |
 | `ELECTRON_MIRROR` | npmmirror | Electron 二进制下载镜像 |
 | `ELECTRON_BUILDER_BINARIES_MIRROR` | npmmirror | electron-builder 工具镜像 |
@@ -82,6 +84,8 @@
 配置 URL 与公钥后，`linux:package`、`macos:package`、`windows:package` 构建出的应用会在设置页显示已配置的更新通道。发布 Tag 上可手动运行 `update:manifest`，从三平台归一化资产生成 `latest.json` 与 `.sig`。将该文件和对应安装包上传到 `POSTERN_UPDATE_URL` 指向的目录后，用户即可手动检查、验签和下载更新。更新不会静默安装。
 
 ## 发布流程
+
+默认在 `vX.Y.Z` 标签流水线中生成 Linux AppImage、DEB 和校验和，可从 `linux:package` 的 artifacts 下载。启用 `POSTERN_NATIVE_CI=true` 后，按以下流程创建三平台 GitLab Release。
 
 1. 更新 `package.json` 版本并提交，例如 `npm version 1.0.1 --no-git-tag-version`（或手动修改后 `npm install --package-lock-only`）。
 2. 推送默认分支并等待 `verify`、`linux:e2e` 以及 macOS/Windows 原生测试通过。
