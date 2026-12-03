@@ -30,6 +30,9 @@ export type KnownHostsImportResult = { knownHosts: KnownHost[]; imported: number
 export type InitialState = { workspace: Workspace; platform: string; secureStorage: boolean; version: string }
 export type UpdateStatus = { configured: boolean; currentVersion: string; target: string }
 export type UpdateProgress = { transferred: number; total: number }
+export type SyncLogin = { endpoint: string; username: string; password: string }
+export type SyncStatus = { endpoint: string; username: string; loggedIn: boolean; revision: number | null; lastSynced: string }
+export type SyncOutcome = { workspace: Workspace; status: SyncStatus; conflicts: string[] }
 export interface PosternAPI {
   initialize(): Promise<InitialState>
   saveHost(host: Host): Promise<Workspace>
@@ -37,9 +40,14 @@ export interface PosternAPI {
   saveSnippet(snippet: Snippet): Promise<Workspace>
   deleteSnippet(id: string): Promise<Workspace>
   createIdentity(input: IdentityInput): Promise<Workspace>
+  renameIdentity(id: string, name: string): Promise<Workspace>
   deleteIdentity(id: string): Promise<Workspace>
   pickPrivateKey(): Promise<string | null>
   saveSettings(settings: Settings): Promise<Workspace>
+  syncStatus(): Promise<SyncStatus>
+  syncLogin(input: SyncLogin): Promise<SyncStatus>
+  syncRun(): Promise<SyncOutcome>
+  syncLogout(): Promise<SyncStatus>
   saveCloud(config: { endpoint: string; username: string; password?: string }): Promise<Workspace>
   testCloud(): Promise<void>
   backup(input: { passphrase: string; target: 'cloud' | 'file' }): Promise<{ workspace: Workspace; cancelled: boolean }>

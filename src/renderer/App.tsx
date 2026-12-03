@@ -3,7 +3,7 @@ import {
   ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, ArrowUpRight, BookOpen, Columns2, Command, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
   Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
 } from 'lucide-react'
-import type { Workspace, Host } from '../shared/schema'
+import { sameConnectionTarget, type Workspace, type Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
 import { uiFonts } from '../shared/ui-fonts'
 import { api, errorMessage, isDesktop } from './api'
@@ -78,6 +78,13 @@ export function App() {
     }).catch(error => setLoadError(errorMessage(error)))
     return () => { if (toastTimer.current) clearTimeout(toastTimer.current) }
   }, [])
+  useEffect(() => {
+    if (!passwordHost) return
+    const host = workspace?.hosts.find(item => item.id === passwordHost.id)
+    if (host && sameConnectionTarget(host, passwordHost)) return
+    setPasswordHost(null)
+    notify('主机连接配置已更改，请重新选择主机。', 'error')
+  }, [workspace, passwordHost, notify])
   useEffect(() => api.onSession(event => {
     if (event.type === 'prompt') { setPaletteOpen(false); setPrompts(current => [...current.filter(item => item.requestId !== event.requestId), event]) }
     else if (event.type === 'prompt-end') setPrompts(current => current.filter(item => item.requestId !== event.requestId))
@@ -192,8 +199,10 @@ export function App() {
     setBulkClose(null)
   }
   function reconnect(session: Session) {
+    const host = workspace?.hosts.find(item => item.id === session.host.id)
+    if (!host) { notify('此主机已移除，请重新选择主机。', 'error'); return }
     removeSession(session)
-    connect(session.host)
+    connect(host)
   }
   async function favorite(host: Host) { try { setWorkspace(await api.saveHost({ ...host, favorite: !host.favorite })) } catch (e) { notify(errorMessage(e), 'error') } }
   async function duplicateHost(host: Host) {

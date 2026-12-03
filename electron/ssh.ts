@@ -3,7 +3,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { connect as connectSocket, createServer, type Server, type Socket } from 'node:net'
 import { posix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import type { ConnectInput, ForwardInput, Host, Secret } from '../src/shared/schema'
+import { sameConnectionTarget, type ConnectInput, type ForwardInput, type Host, type Secret } from '../src/shared/schema'
 import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent } from '../src/shared/api'
 import type { Store } from './store'
 import { startSocksProxy } from './socks'
@@ -12,6 +12,7 @@ type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJ
 type Session = {
   client: Client
   host: Host
+  trustRecords: Store['knownHosts']
   hops: Client[]
   stream?: ClientChannel
   sftp?: SFTPWrapper
@@ -41,13 +42,14 @@ export class SSHService {
     if (this.sessions.size >= 20) throw new Error('最多同时打开 20 个连接。')
     const host = this.store.workspace.hosts.find(h => h.id === input.hostId)
     if (!host) throw new Error('此主机不存在，请重新选择。')
+    if (input.expectedTarget && !sameConnectionTarget(host, input.expectedTarget)) throw new Error('主机连接配置已更改，请核对后重新连接。')
     const chain = this.chainFor(host)
     const hosts: ChainHost[] = chain.map((entry, index) => ({
       host: entry,
       auth: this.authFor(entry, index === chain.length - 1 ? input.password : undefined, index === chain.length - 1)
     }))
     const client = new Client()
-    const session: Session = { client, host, hops: [], ready: false }
+    const session: Session = { client, host, trustRecords: this.store.knownHosts, hops: [], ready: false }
     this.sessions.set(input.sessionId, session)
     let pendingSock: import('node:stream').Readable | undefined
     try {
@@ -215,6 +217,7 @@ export class SSHService {
           keepaliveCountMax: 3,
           hostVerifier: (raw: Buffer, accept: (valid: boolean) => void) => {
             if (!this.isCurrent(input.sessionId, session)) { verificationError = '连接已取消。'; accept(false); return }
+            if (session.trustRecords[address] !== this.store.knownHosts[address]) { verificationError = '主机信任配置已更新，请重新连接。'; accept(false); return }
             const fingerprint = `SHA256:${createHash('sha256').update(raw).digest('base64').replace(/=+$/, '')}`
             const known = fingerprintsFor(this.store.knownHosts[address])
             if (known.length) {
@@ -225,9 +228,12 @@ export class SSHService {
               if (!allowed || !this.isCurrent(input.sessionId, session)) { verificationError = '已取消信任此服务器。'; accept(false); return }
               await this.store.transaction(() => {
                 const existing = fingerprintsFor(this.store.knownHosts[address])
-                if (!existing.includes(fingerprint)) this.store.knownHosts[address] = [...existing, fingerprint].join('\n')
+                if (!this.isCurrent(input.sessionId, session) || session.trustRecords !== this.store.knownHosts || (existing.length && !existing.includes(fingerprint))) {
+                  throw new Error('主机信任配置已更新，请重新连接。')
+                }
+                if (!existing.length) this.store.knownHosts[address] = fingerprint
               })
-              accept(true)
+              accept(this.isCurrent(input.sessionId, session) && fingerprintsFor(this.store.knownHosts[address]).includes(fingerprint))
             }).catch(() => { verificationError = '无法保存服务器指纹。'; accept(false) })
           }
         })

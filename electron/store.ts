@@ -1,16 +1,32 @@
 import { app, safeStorage } from 'electron'
-import { mkdir, readFile, rename, writeFile, copyFile } from 'node:fs/promises'
+import { mkdir, readFile, copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
+import { isDeepStrictEqual } from 'node:util'
 import { utils } from 'ssh2'
 import { generateKey } from './keys'
 import { z } from 'zod'
 import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
 import { cloudUrl, type CloudCredentials } from './cloud'
+import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument } from '../src/shared/sync'
+import type { SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
+import { exchange, loginSync, logoutSync, syncEndpoint, SyncRejected, SyncUnauthorized } from './sync'
+import { atomicWriteFile } from './file-transfer'
+import { mergeDocuments } from '../src/shared/sync-merge'
 
-const diskSchema = z.object({ workspace: workspaceSchema, sealed: z.string(), knownHosts: z.record(z.string(), z.string()) })
-const privateSchema = z.object({ identities: z.record(z.string(), secretSchema), cloudPassword: z.string() })
+const accountSchema = z.object({
+  endpoint: z.string(), username: z.string(), revision: z.number().int().positive().nullable(), lastSynced: z.string()
+})
+const diskSchema = z.object({
+  workspace: workspaceSchema, sealed: z.string(), knownHosts: z.record(z.string(), z.string()),
+  syncAccount: accountSchema.optional(), deviceId: z.string().uuid().optional(),
+  pendingPublicSync: persistedSyncDocumentSchema.optional(), unverifiedPins: z.record(z.string(), z.string()).optional()
+})
+const privateSchema = z.object({
+  identities: z.record(z.string(), secretSchema), cloudPassword: z.string(), syncToken: z.string().default(''),
+  pendingSync: persistedSyncDocumentSchema.optional()
+})
 
 export class Store {
   workspace: Workspace = createWorkspace()
@@ -18,6 +34,11 @@ export class Store {
   knownHosts: Record<string, string> = {}
   cloudPassword = ''
   secureStorage = false
+  private syncAccount: z.infer<typeof accountSchema> = { endpoint: '', username: '', revision: null, lastSynced: '' }
+  private syncToken = ''
+  private deviceId: string = randomUUID()
+  private pendingSync?: PersistedSyncDocument
+  private unverifiedPins: Record<string, string> = {}
   private sealed = ''
   private queue: Promise<unknown> = Promise.resolve()
   private file: string
@@ -34,6 +55,10 @@ export class Store {
     const parsed = diskSchema.parse(stored)
     this.workspace = parsed.workspace
     this.knownHosts = parsed.knownHosts
+    this.syncAccount = parsed.syncAccount ?? this.syncAccount
+    this.deviceId = parsed.deviceId ?? this.deviceId
+    this.pendingSync = parsed.pendingPublicSync
+    this.unverifiedPins = parsed.unverifiedPins ?? {}
     this.sealed = parsed.sealed
     if (this.sealed) {
       if (!this.secureStorage) throw new Error('系统密钥库不可用，无法解锁保存的凭据。请解锁系统密钥库后重新启动。')
@@ -41,30 +66,150 @@ export class Store {
       const privateData = privateSchema.parse(JSON.parse(result.result))
       this.secrets = privateData.identities
       this.cloudPassword = privateData.cloudPassword
+      this.syncToken = privateData.syncToken
+      this.pendingSync = privateData.pendingSync ?? this.pendingSync
     }
     if (JSON.stringify(stored.workspace) !== JSON.stringify(this.workspace)) await this.persist()
   }
 
   snapshot(): Workspace { return structuredClone(this.workspace) }
-  async transaction(action: () => void | Promise<void>): Promise<Workspace> {
-    const operation = this.queue.then(async () => {
-      const previous = { workspace: this.snapshot(), secrets: structuredClone(this.secrets), knownHosts: { ...this.knownHosts }, cloudPassword: this.cloudPassword }
-      try { await action(); await this.persist(); return this.snapshot() }
-      catch (error) { Object.assign(this, previous); throw error }
-    })
+  private serialize<T>(action: () => Promise<T>): Promise<T> {
+    const operation = this.queue.then(action)
     this.queue = operation.catch(() => {})
     return operation
   }
+  private async commit(action: () => void | Promise<void>): Promise<Workspace> {
+    const previous = {
+      workspace: this.snapshot(), secrets: structuredClone(this.secrets), knownHosts: { ...this.knownHosts },
+      cloudPassword: this.cloudPassword, syncAccount: { ...this.syncAccount }, syncToken: this.syncToken,
+      pendingSync: this.pendingSync, unverifiedPins: this.unverifiedPins
+    }
+    try { await action(); await this.persist(); return this.snapshot() }
+    catch (error) { Object.assign(this, previous); throw error }
+  }
+  transaction(action: () => void | Promise<void>): Promise<Workspace> { return this.serialize(() => this.commit(action)) }
   private async persist(): Promise<void> {
     workspaceSchema.parse(this.workspace)
     const hasSecrets = Object.values(this.secrets).some(s => s.password || s.privateKey || s.passphrase) || !!this.cloudPassword
-    if (hasSecrets && !this.secureStorage) throw new Error('系统密钥库不可用。请启用 Keychain、凭据管理器或 Secret Service 后保存凭据。')
-    const sealed = hasSecrets ? (await safeStorage.encryptStringAsync(JSON.stringify({ identities: this.secrets, cloudPassword: this.cloudPassword }))).toString('base64') : ''
+    const pending = this.pendingSync
+    const pendingSecrets = pending?.cloud.password || pending?.identities.some(({ secret }) => secret.password || secret.privateKey || secret.passphrase)
+    if ((hasSecrets || pendingSecrets) && !this.secureStorage) throw new Error('系统密钥库不可用。请启用 Keychain、凭据管理器或 Secret Service 后保存凭据。')
+    const sealed = this.secureStorage && (hasSecrets || this.syncToken || pending)
+      ? (await safeStorage.encryptStringAsync(JSON.stringify({ identities: this.secrets, cloudPassword: this.cloudPassword, syncToken: this.syncToken, pendingSync: pending }))).toString('base64') : ''
     await mkdir(join(this.file, '..'), { recursive: true })
-    const temporary = `${this.file}.${randomUUID()}.tmp`
-    await writeFile(temporary, JSON.stringify({ workspace: this.workspace, knownHosts: this.knownHosts, sealed }, null, 2), { mode: 0o600 })
-    await rename(temporary, this.file)
+    await atomicWriteFile(this.file, JSON.stringify({
+      workspace: this.workspace, knownHosts: this.knownHosts, syncAccount: this.syncAccount, deviceId: this.deviceId, sealed,
+      pendingPublicSync: this.secureStorage ? undefined : pending, unverifiedPins: this.unverifiedPins
+    }, null, 2))
     this.sealed = sealed
+  }
+  syncStatus(): SyncStatus { return { ...this.syncAccount, loggedIn: !!this.syncToken } }
+
+  async syncLogin(input: SyncLogin): Promise<SyncStatus> {
+    const endpoint = syncEndpoint(input.endpoint)
+    await this.transaction(async () => {
+      const token = await loginSync(endpoint, input.username, input.password)
+      if (endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
+        this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
+        this.pendingSync = undefined
+        this.unverifiedPins = {}
+      }
+      this.syncToken = token
+    })
+    return this.syncStatus()
+  }
+
+  async syncLogout(): Promise<SyncStatus> {
+    await this.transaction(async () => {
+      // A disconnected device can still forget its session.
+      if (this.syncToken) await logoutSync(this.syncAccount.endpoint, this.syncToken).catch(() => {})
+      this.syncToken = ''
+    })
+    return this.syncStatus()
+  }
+
+  private syncDocument(): SyncDocument {
+    const { hosts, settings, snippets, identities, cloud } = this.workspace
+    const parsed = syncDocumentSchema.safeParse({
+      hosts, settings, snippets,
+      knownHosts: Object.fromEntries(Object.entries(this.knownHosts).map(([key, pin]) => [key, pin || this.unverifiedPins[key] || ''])),
+      identities: identities.map(identity => ({ ...identity, secret: this.secrets[identity.id] ?? {} })),
+      cloud: { endpoint: cloud.endpoint, username: cloud.username, lastBackup: cloud.lastBackup, password: this.cloudPassword }
+    })
+    if (!parsed.success) throw new Error('本机工作区数据不完整，无法同步。')
+    return parsed.data
+  }
+
+  private applySync(document: SyncDocument): void {
+    const { hosts, snippets, settings, identities, cloud, knownHosts } = document
+    if (cloud.endpoint) cloudUrl(cloud.endpoint)
+    const { password, ...cloudConfig } = cloud
+    this.workspace = {
+      version: 1, hosts, snippets, settings,
+      identities: identities.map(({ secret, ...identity }) => identity),
+      cloud: { ...cloudConfig, hasPassword: !!password }
+    }
+    this.cloudPassword = password
+    this.secrets = Object.fromEntries(identities.map(identity => [identity.id, identity.secret]))
+    this.unverifiedPins = {}
+    this.knownHosts = Object.fromEntries(Object.entries(knownHosts).map(([address, fingerprint]) => {
+      if (Object.hasOwn(this.knownHosts, address) && normalizeKnownHostPins(this.knownHosts[address]) !== fingerprint) {
+        if (fingerprint) this.unverifiedPins[address] = fingerprint
+        return [address, '']
+      }
+      return [address, fingerprint]
+    }))
+  }
+
+  async syncRun(): Promise<SyncOutcome> {
+    return this.serialize(async () => {
+      if (!this.syncToken) throw new Error('请先登录同步服务器。')
+      const current = this.syncDocument()
+      const pending = this.pendingSync
+      const submitted = pending ?? current
+      if (!pending) await this.commit(() => { this.pendingSync = submitted })
+      try {
+        let result = await this.submitSync(submitted)
+        const paths = new Set(result.conflicts)
+        if (pending) {
+          // An earlier response was lost. Replay it before publishing edits made
+          // since that attempt, using the acknowledged document as the new base.
+          const original = upgradeSyncDocument(submitted)
+          const rebased = isDeepStrictEqual(original, current) ? result : mergeDocuments(original, current, result.document)
+          rebased.conflicts.forEach(path => paths.add(path))
+          await this.commit(() => {
+            this.applySync(rebased.document)
+            this.syncAccount.revision = result.revision
+            this.pendingSync = this.syncDocument()
+          })
+          result = await this.submitSync(this.pendingSync!)
+          result.conflicts.forEach(path => paths.add(path))
+        }
+        const workspace = await this.commit(() => {
+          this.applySync(result.document)
+          this.syncAccount.revision = result.revision
+          this.syncAccount.lastSynced = new Date().toISOString()
+          this.pendingSync = undefined
+        })
+        // The UI displays categories and counts. Keep server-provided text and
+        // identity identifiers inside the main process.
+        const conflicts = [...paths].map(path => {
+          const [group, field] = path.split('.')
+          if (group === 'settings' && Object.hasOwn(current.settings, field)) return 'settings.' + field
+          return ['settings', 'hosts', 'snippets', 'identities', 'cloud', 'knownHosts'].includes(group) ? group : 'workspace'
+        })
+        return { workspace, status: this.syncStatus(), conflicts }
+      } catch (error) {
+        if (error instanceof SyncUnauthorized) await this.commit(() => { this.syncToken = '' })
+        if (error instanceof SyncRejected) await this.commit(() => { this.pendingSync = undefined })
+        throw error
+      }
+    })
+  }
+  private submitSync(document: PersistedSyncDocument) {
+    const { endpoint, username, revision } = this.syncAccount
+    const requestId = createHash('sha256').update(JSON.stringify([this.deviceId, endpoint, username, revision, document])).digest('hex')
+    return exchange(endpoint, this.syncToken, revision, document, requestId)
   }
   async createIdentity(input: IdentityInput): Promise<Workspace> {
     let secret: Secret = {}, fingerprint = '', publicKey = ''
@@ -119,6 +264,7 @@ export class Store {
       this.workspace.cloud = cloud
       this.secrets = structuredClone(backup.secrets)
       this.knownHosts = { ...backup.knownHosts }
+      this.unverifiedPins = {}
     })
   }
 }

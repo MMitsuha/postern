@@ -108,6 +108,15 @@ function readAtLeast(socket: Socket, length: number): Promise<Buffer> {
   })
 }
 describe('real SSH transport against a loopback server', () => {
+  it('rejects a connection if the synced endpoint differs from the password prompt', async () => {
+    const { service, store, input } = harness()
+    const current = store.workspace.hosts[0]
+    for (const changed of [{ address: 'old.example' }, { port: 123 }, { username: 'other' }, { identityId: 'old' }, { proxyJumpId: 'old' }, { startupCommand: 'date' }, { agentForward: !current.agentForward }]) {
+      const expectedTarget = { ...current, ...changed }
+      await expect(service.connect({ ...input, expectedTarget })).rejects.toThrow('主机连接配置已更改')
+    }
+    expect(service.activeCount).toBe(0)
+  })
   it('verifies, pins and connects, receives output, sends input and resizes a PTY', async () => {
     let prompts = 0
     const { service, store, events, input } = harness(async () => { prompts++; return true })
@@ -147,6 +156,19 @@ describe('real SSH transport against a loopback server', () => {
     const { service, input } = harness()
     try { await service.connect(input); expect(await service.homeDirectory(input.sessionId)).toBe('/') }
     finally { service.closeAll() }
+  })
+  it('rejects a pending first-use confirmation after sync replaces the trust records', async () => {
+    let answer!: (value: boolean) => void
+    const { service, store, input } = harness(() => new Promise(resolve => { answer = resolve }))
+    try {
+      const pending = service.connect(input)
+      await until(() => !!answer)
+      const address = `[127.0.0.1]:${port}`
+      store.knownHosts = { [address]: '' }
+      answer(true)
+      await expect(pending).rejects.toThrow()
+      expect(store.knownHosts[address]).toBe('')
+    } finally { service.closeAll() }
   })
   it('reads a remote directory through SFTP', async () => {
     const { service, input } = harness()

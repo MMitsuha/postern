@@ -42,6 +42,30 @@ export const settingsSchema = z.object({
 export const cloudSchema = z.object({
   endpoint: z.string().max(2000), username: z.string().max(300), hasPassword: z.boolean(), lastBackup: z.string().max(50)
 })
+
+// Each host has at most one outgoing jump. Visit each chain once, even for
+// large imports where many hosts share the same sequence of gateways.
+export function invalidProxyJumps(hosts: ReadonlyArray<{ id: string; proxyJumpId: string }>) {
+  const targets = new Map(hosts.map(host => [host.id, host.proxyJumpId]))
+  const missing = hosts.filter(host => host.proxyJumpId && !targets.has(host.proxyJumpId)).map(host => host.id)
+  const visited = new Set<string>(), cycles: string[][] = []
+  for (const host of hosts) {
+    if (visited.has(host.id)) continue
+    const chain = new Set<string>()
+    let id: string | undefined = host.id
+    while (id && !visited.has(id)) {
+      chain.add(id)
+      visited.add(id)
+      id = targets.get(id)
+    }
+    if (id && chain.has(id)) {
+      const path = [...chain]
+      cycles.push(path.slice(path.indexOf(id)))
+    }
+  }
+  return { missing, cycles }
+}
+
 export const workspaceSchema = z.preprocess(removeLegacyExamples, z.object({
   version: z.literal(1), hosts: z.array(hostSchema).max(5000), identities: z.array(identitySchema).max(1000),
   snippets: z.array(snippetSchema).max(2000), settings: settingsSchema, cloud: cloudSchema
@@ -52,24 +76,9 @@ export const workspaceSchema = z.preprocess(removeLegacyExamples, z.object({
   }
   const identities = new Set(workspace.identities.map(i => i.id))
   if (workspace.hosts.some(h => h.identityId && !identities.has(h.identityId))) context.addIssue({ code: 'custom', path: ['hosts'], message: '主机引用的身份不存在。' })
-  const byId = new Map(workspace.hosts.map(host => [host.id, host]))
-  for (const host of workspace.hosts) {
-    if (!host.proxyJumpId) continue
-    if (host.proxyJumpId === host.id || !byId.has(host.proxyJumpId)) {
-      context.addIssue({ code: 'custom', path: ['hosts'], message: `主机“${host.name}”的跳板机设置无效。` })
-      continue
-    }
-    const seen = new Set([host.id])
-    let cursor = byId.get(host.proxyJumpId)
-    while (cursor) {
-      if (seen.has(cursor.id)) {
-        context.addIssue({ code: 'custom', path: ['hosts'], message: `主机“${host.name}”的跳板机链路存在循环。` })
-        break
-      }
-      seen.add(cursor.id)
-      cursor = cursor.proxyJumpId ? byId.get(cursor.proxyJumpId) : undefined
-    }
-  }
+  const jumps = invalidProxyJumps(workspace.hosts)
+  if (jumps.missing.length) context.addIssue({ code: 'custom', path: ['hosts'], message: '引用的跳板机不存在。' })
+  if (jumps.cycles.length) context.addIssue({ code: 'custom', path: ['hosts'], message: '跳板机链路存在循环。' })
 }))
 export const secretSchema = z.object({ password: z.string().max(10000).optional(), privateKey: z.string().max(100000).optional(), passphrase: z.string().max(10000).optional() })
 export const backupSchema = z.object({
@@ -89,7 +98,13 @@ export const identityInputSchema = z.object({
   keyBits: z.number().int().min(2048).max(8192).optional(),
   ecdsaCurve: z.union([z.literal(256), z.literal(384), z.literal(521)]).optional()
 })
-export const connectSchema = z.object({ sessionId: id, hostId: id, password: z.string().max(10000).optional(), cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) })
+const targetSchema = hostSchema.pick({ address: true, port: true, username: true, identityId: true, proxyJumpId: true, agentForward: true, startupCommand: true })
+type ConnectionTarget = z.infer<typeof targetSchema>
+export function sameConnectionTarget(a: ConnectionTarget, b: ConnectionTarget) {
+  return a.address === b.address && a.port === b.port && a.username === b.username && a.identityId === b.identityId &&
+    a.proxyJumpId === b.proxyJumpId && a.agentForward === b.agentForward && a.startupCommand === b.startupCommand
+}
+export const connectSchema = z.object({ sessionId: id, hostId: id, expectedTarget: targetSchema.optional(), password: z.string().max(10000).optional(), cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) })
 export const forwardSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local'), sessionId: id, localPort, remoteHost: address, remotePort: servicePort }),
   z.object({

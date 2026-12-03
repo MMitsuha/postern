@@ -1,0 +1,310 @@
+import { afterEach, beforeEach, expect, it, vi } from 'vitest'
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { createHash } from 'node:crypto'
+import { tmpdir } from 'node:os'
+import { join } from 'node:path'
+import { Store } from '../electron/store'
+
+vi.mock('electron', () => ({
+  app: {},
+  safeStorage: {
+    isAsyncEncryptionAvailable: async () => true,
+    getSelectedStorageBackend: () => 'gnome_libsecret',
+    encryptStringAsync: async (value: string) => Buffer.from(value),
+    decryptStringAsync: async (value: Buffer) => ({ result: value.toString() })
+  }
+}))
+
+const login = { endpoint: 'http://127.0.0.1:8787', username: 'tester', password: 'login-only-fixture' }
+const token = 'session-token-fixture-1234567890'
+let dir: string
+let store: Store
+const request = vi.fn<typeof fetch>()
+beforeEach(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'postern-sync-'))
+  store = new Store(dir)
+  await store.load()
+  request.mockReset()
+  vi.stubGlobal('fetch', request)
+})
+afterEach(async () => { vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }) })
+
+async function signIn() {
+  request.mockResolvedValueOnce(Response.json({ token }))
+  return store.syncLogin(login)
+}
+
+it.each(['public', 'sealed'])('replays the original %s legacy journal after restart and preserves newer edits', async placement => {
+  await signIn()
+  const file = join(dir, 'workspace.json')
+  const disk = JSON.parse(await readFile(file, 'utf8'))
+  const legacy = {
+    settings: { terminalTheme: 'paper', fontSize: 15, cursorStyle: 'bar', keepaliveInterval: 30, confirmClose: true },
+    hosts: [], identities: [], snippets: [], knownHosts: {},
+    cloud: { endpoint: '', username: '', lastBackup: '', password: '' }
+  }
+  const sealed = JSON.parse(Buffer.from(disk.sealed, 'base64').toString())
+  if (placement === 'public') disk.pendingPublicSync = legacy
+  else sealed.pendingSync = legacy
+  disk.sealed = Buffer.from(JSON.stringify(sealed)).toString('base64')
+  disk.workspace.settings.fontSize = 15
+  disk.workspace.settings.scrollback = 45000
+  await writeFile(file, JSON.stringify(disk))
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  const id = createHash('sha256').update(JSON.stringify([disk.deviceId, login.endpoint, login.username, null, legacy])).digest('hex')
+  request.mockImplementationOnce(async (_url, init) => {
+    expect(JSON.parse(init!.body as string)).toEqual({ document: legacy, baseRevision: null, requestId: id })
+    return Response.json({ revision: 1, conflicts: [], document: { ...legacy, settings: { ...store.workspace.settings, ...legacy.settings, cursorStyle: 'block' } } })
+  })
+  request.mockImplementationOnce(async (_url, init) => Response.json({ revision: 2, conflicts: [], document: JSON.parse(init!.body as string).document }))
+  const result = await reloaded.syncRun()
+  expect(result.workspace.settings).toMatchObject({ fontSize: 15, scrollback: 45000, cursorStyle: 'block' })
+})
+
+it('keeps credentials out of the renderer and persists merged secret material with its revision', async () => {
+  await signIn()
+  const pin = '[example.org]:22'
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document, baseRevision } = JSON.parse(init!.body as string)
+    expect(baseRevision).toBeNull()
+    const identity = { id: 'credential', name: 'Login', kind: 'password', username: 'alice', fingerprint: '', publicKey: '', createdAt: '', secret: { password: 'ssh-only-fixture' } }
+    document.identities.push(identity)
+    document.knownHosts[pin] = 'SHA256:abcdefghijklmnopqrstuvwxyzabcdefghijklmnopq'
+    document.cloud = { endpoint: 'https://example.org/webdav/', username: 'alice', password: 'dav-only-fixture', lastBackup: '' }
+    return Response.json({ document, revision: 3, conflicts: [] })
+  })
+  const result = await store.syncRun()
+  expect(result.status.revision).toEqual(3)
+  expect(result.workspace.identities[0].id).toEqual('credential')
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.secrets.credential.password).toEqual('ssh-only-fixture')
+  expect(reloaded.credentials().password).toEqual('dav-only-fixture')
+  expect(reloaded.syncStatus()).toEqual(result.status)
+  for (const view of [JSON.stringify(result), await readFile(join(dir, 'workspace.json'), 'utf8')])
+    for (const sensitive of [login.password, token, 'ssh-only-fixture', 'dav-only-fixture']) expect(view).not.toContain(sensitive)
+})
+
+it('clears expired tokens on disk without discarding the prior revision', async () => {
+  await signIn()
+  request.mockImplementationOnce(async (_url, init) => Response.json({ document: JSON.parse(init!.body as string).document, revision: 2, conflicts: [] }))
+  await store.syncRun()
+  request.mockResolvedValueOnce(new Response('sensitive server error', { status: 401 }))
+  await expect(store.syncRun()).rejects.toThrow('登录')
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.syncStatus()).toMatchObject({ loggedIn: false, revision: 2 })
+})
+
+it('rejects an insecure server before sending the password', async () => {
+  await expect(store.syncLogin({ ...login, endpoint: 'http://example.org' })).rejects.toThrow('HTTPS')
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('preserves local changes queued while the merged document is in flight', async () => {
+  await signIn()
+  let observed!: () => void
+  const started = new Promise<void>(resolve => { observed = resolve })
+  let release!: () => void
+  const paused = new Promise<void>(resolve => { release = resolve })
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    observed()
+    await paused
+    document.settings.cursorStyle = 'block'
+    return Response.json({ document, revision: 1, conflicts: [] })
+  })
+  const syncing = store.syncRun()
+  await started
+  const editing = store.transaction(() => { store.workspace.settings.fontSize = 19 })
+  release()
+  await Promise.all([syncing, editing])
+  expect(store.workspace.settings).toMatchObject({ fontSize: 19, cursorStyle: 'block' })
+})
+
+it('retries an unacknowledged sync with the same request ID after restart', async () => {
+  await signIn()
+  request.mockRejectedValueOnce(new Error('connection reset'))
+  await expect(store.syncRun()).rejects.toThrow('网络')
+  const failed = JSON.parse(request.mock.calls[1][1]!.body as string)
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  request.mockImplementationOnce(async (_url, init) => {
+    const retry = JSON.parse(init!.body as string)
+    expect(retry).toEqual(failed)
+    expect(retry.requestId).toMatch(/^[a-f0-9]{64}$/)
+    return Response.json({ document: retry.document, revision: 1, conflicts: [] })
+  })
+  request.mockImplementationOnce(async (_url, init) => {
+    const followUp = JSON.parse(init!.body as string)
+    expect(followUp.baseRevision).toBe(1)
+    followUp.document.settings.fontSize = 16
+    return Response.json({ document: followUp.document, revision: 2, conflicts: [] })
+  })
+  expect((await reloaded.syncRun()).workspace.settings.fontSize).toBe(16)
+})
+
+it('requires secure storage to apply secret material, and leaves local state intact on failure', async () => {
+  store.secureStorage = false
+  await signIn()
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    document.settings.fontSize = 20
+    document.cloud = { ...document.cloud, password: 'secret-sync-fixture' }
+    return Response.json({ document, revision: 1, conflicts: [] })
+  })
+  await expect(store.syncRun()).rejects.toThrow('密钥库')
+  expect(store.workspace.settings.fontSize).toBe(14)
+  expect(store.cloudPassword).toBe('')
+  expect(store.syncStatus()).toMatchObject({ revision: null, loggedIn: true })
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.syncStatus().loggedIn).toBe(false)
+})
+
+it('requires explicit verification when the server returns a different locally pinned key', async () => {
+  await signIn()
+  const address = '[host]:22'
+  store.knownHosts[address] = 'SHA256:old'
+  request.mockImplementation(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    document.knownHosts[address] = 'SHA256:new'
+    return Response.json({ document, revision: 1, conflicts: [] })
+  })
+  await store.syncRun()
+  expect(store.knownHosts[address]).toBe('')
+  await store.syncRun()
+  expect(store.knownHosts[address]).toBe('')
+})
+
+it('forgets the revision when switching accounts and retains it across logout and same-account login', async () => {
+  await signIn()
+  request.mockImplementationOnce(async (_url, init) => Response.json({ document: JSON.parse(init!.body as string).document, revision: 2, conflicts: [] }))
+  await store.syncRun()
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  expect(await store.syncLogout()).toMatchObject({ loggedIn: false, revision: 2 })
+  expect(await signIn()).toMatchObject({ loggedIn: true, revision: 2 })
+  request.mockResolvedValueOnce(Response.json({ token }))
+  const next = await store.syncLogin({ ...login, username: 'second' })
+  expect(next).toMatchObject({ username: 'second', revision: null, lastSynced: '' })
+})
+
+it('keeps local re-verification pending without clearing a fingerprint verified by another device', async () => {
+  await signIn()
+  const address = '[host]:22'
+  store.knownHosts[address] = ''
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    document.knownHosts[address] = 'SHA256:confirmed-by-peer'
+    return Response.json({ document, revision: 2, conflicts: [] })
+  })
+  await store.syncRun()
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.knownHosts[address]).toBe('')
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    expect(document.knownHosts[address]).toBe('SHA256:confirmed-by-peer')
+    return Response.json({ document, revision: 2, conflicts: [] })
+  })
+  await reloaded.syncRun()
+  expect(reloaded.knownHosts[address]).toBe('')
+})
+
+it('recovers a lost first acknowledgement before sending edits made since the failed request', async () => {
+  await signIn()
+  store.workspace.snippets.push({ id: 's', command: 'pwd', name: 'old', group: '' })
+  request.mockRejectedValueOnce(new Error('response lost'))
+  await expect(store.syncRun()).rejects.toThrow()
+  const original = JSON.parse(request.mock.calls[1][1]!.body as string)
+  await store.transaction(() => { store.workspace.snippets[0].name = 'edited offline' })
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  const ack = structuredClone(original.document)
+  ack.settings.fontSize = 17
+  request.mockResolvedValueOnce(Response.json({ revision: 3, document: ack, conflicts: [] }))
+  request.mockImplementationOnce(async (_url, init) => {
+    const update = JSON.parse(init!.body as string)
+    return Response.json({ revision: 4, document: update.document, conflicts: [] })
+  })
+  const result = await reloaded.syncRun()
+  expect(JSON.parse(request.mock.calls[2][1]!.body as string)).toEqual(original)
+  expect(JSON.parse(request.mock.calls[3][1]!.body as string)).toMatchObject({ baseRevision: 3 })
+  expect(result.workspace.snippets[0].name).toBe('edited offline')
+  expect(result.workspace.settings.fontSize).toBe(17)
+  expect(result.status.revision).toBe(4)
+})
+
+it.each([400, 413])('sends the corrected document after an uncommitted HTTP %s rejection', async status => {
+  await signIn()
+  store.workspace.snippets.push({ id: 's', command: 'pwd', name: 'old', group: '' })
+  request.mockResolvedValueOnce(new Response(null, { status }))
+  await expect(store.syncRun()).rejects.toThrow()
+  await store.transaction(() => { store.workspace.snippets = [] })
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    return Response.json({ revision: 1, document, conflicts: [] })
+  })
+  const result = await store.syncRun()
+  expect(result.workspace.snippets).toEqual([])
+  expect(JSON.parse(request.mock.calls[2][1]!.body as string).document.snippets).toEqual([])
+})
+
+it('keeps pending identity and WebDAV secrets only inside the sealed payload', async () => {
+  await signIn()
+  await store.createIdentity({ name: 'fixture', kind: 'password', keyType: 'ed25519', username: 'alice', password: 'journal-secret-fixture' })
+  await store.saveCloud({ endpoint: 'https://example.org/path', username: 'alice', password: 'journal-dav-fixture' })
+  request.mockRejectedValueOnce(new Error('network interruption'))
+  await expect(store.syncRun()).rejects.toThrow()
+  const file = await readFile(join(dir, 'workspace.json'), 'utf8')
+  const disk = JSON.parse(file)
+  expect(disk.pendingPublicSync).toBeUndefined()
+  expect(file).not.toContain('journal-secret-fixture')
+  expect(file).not.toContain('journal-dav-fixture')
+  const sealed = JSON.parse(Buffer.from(disk.sealed, 'base64').toString())
+  expect(sealed.pendingSync.identities[0].secret.password).toBe('journal-secret-fixture')
+  expect(sealed.pendingSync.cloud.password).toBe('journal-dav-fixture')
+})
+
+it('retains a multi-key known_hosts import when the server returns its pins in a different order', async () => {
+  await signIn()
+  const address = '[host]:22'
+  const pins = ['SHA256:ecdsa', 'SHA256:ed25519', 'SHA256:rsa']
+  store.knownHosts[address] = [...pins].reverse().join('\n')
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    document.knownHosts[address] = pins.join('\n')
+    return Response.json({ document, revision: 1, conflicts: [] })
+  })
+  await store.syncRun()
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.knownHosts[address].split('\n').sort()).toEqual(pins)
+})
+
+it('round trips ProxyJump hosts, startup and agent forwarding options, and custom terminal preferences', async () => {
+  await signIn()
+  const common = { address: 'example.org', port: 22, username: 'alice', group: '', identityId: '', note: '', favorite: false, proxyJumpId: '', startupCommand: '', agentForward: false }
+  await store.transaction(() => {
+    store.workspace.hosts = [
+      { ...common, id: 'jump', name: 'Jump' },
+      { ...common, id: 'target', name: 'Target', proxyJumpId: 'jump', startupCommand: 'pwd', agentForward: true }
+    ]
+    store.workspace.settings = {
+      ...store.workspace.settings, uiFontFamily: 'mono', terminalTheme: 'custom',
+      terminalColors: { foreground: '#cccccc', background: '#000000', cursor: '#ffffff' },
+      scrollback: 32000, rightClickAction: 'paste', terminalBell: true
+    }
+  })
+  const before = store.snapshot()
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    return Response.json({ document, revision: 1, conflicts: [] })
+  })
+  const outcome = await store.syncRun()
+  expect(outcome.workspace).toEqual(before)
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.workspace).toEqual(before)
+})

@@ -1,0 +1,43 @@
+import { homedir } from 'node:os'
+import { join, resolve } from 'node:path'
+import { createInterface } from 'node:readline/promises'
+import { Writable } from 'node:stream'
+import { createSyncServer } from './service'
+import { SyncStore } from './store'
+
+async function readPassword() {
+  if (process.env.MYSSH_SYNC_PASSWORD !== undefined) return process.env.MYSSH_SYNC_PASSWORD
+  if (!process.stdin.isTTY) throw new Error('请在终端输入密码，或设置 MYSSH_SYNC_PASSWORD。')
+  const muted = new Writable({ write(_data, _encoding, done) { done() } })
+  const input = createInterface({ input: process.stdin, output: muted, terminal: true })
+  process.stdout.write('账号密码（至少 12 个字符，输入隐藏）：')
+  try { return await input.question('') }
+  finally { input.close(); process.stdout.write('\n') }
+}
+
+async function main() {
+  const directory = resolve(process.env.MYSSH_SYNC_DIR || join(homedir(), '.myssh-sync'))
+  const [, , command, username, ...extra] = process.argv
+  if (command === 'create-user' && username && !extra.length) {
+    const password = await readPassword()
+    const store = new SyncStore(directory)
+    try { await store.createUser(username, password) }
+    finally { store.close() }
+    console.log('同步账号已创建。')
+  } else if (command === 'serve' && !username) {
+    const port = Number(process.env.MYSSH_SYNC_PORT ?? 8787)
+    if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('MYSSH_SYNC_PORT 无效。')
+    const { server, store } = createSyncServer(directory)
+    server.once('close', () => store.close())
+    await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', ok) })
+    const address = server.address()
+    if (!address || typeof address === 'string') throw new Error('同步服务监听失败。')
+    console.log(`MySSH 同步服务已启动 http://127.0.0.1:${address.port}`)
+    process.once('SIGTERM', () => server.close())
+    process.once('SIGINT', () => server.close())
+  } else { throw new Error('用法：sync.mjs serve 或 sync.mjs create-user <用户名>') }
+}
+void main().catch((error: unknown) => {
+  console.error(error instanceof Error ? error.message : '同步服务启动失败。')
+  process.exitCode = 1
+})

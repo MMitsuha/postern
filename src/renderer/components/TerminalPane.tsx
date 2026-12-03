@@ -130,7 +130,9 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     }
     containerElement.addEventListener('paste', onPasteCapture, true)
     term.writeln(`正在连接 ${s.host.username}@${s.host.address}:${s.host.port} …\r\n`)
-    void api.connect({ sessionId: s.id, hostId: s.host.id, password: s.password, cols: term.cols, rows: term.rows }).catch(error => {
+    const { address, port, username, identityId, proxyJumpId, startupCommand, agentForward } = s.host
+    const expectedTarget = { address, port, username, identityId, proxyJumpId, startupCommand, agentForward }
+    void api.connect({ sessionId: s.id, hostId: s.host.id, expectedTarget, password: s.password, cols: term.cols, rows: term.rows }).catch(error => {
       if (alive) { const message = errorMessage(error); term.writeln(`\r\n\x1b[31m${message}\x1b[0m`); onStatus(s.id, 'error', message) }
     })
     term.attachCustomKeyEventHandler(event => {

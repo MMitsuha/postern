@@ -7,6 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { atomicWriteFile, downloadFile, uploadFile, TransferCancelled } from './file-transfer'
 import { Store } from './store'
+import { syncLoginSchema } from './sync'
 import { SSHService } from './ssh'
 import { decryptBackup, encryptBackup } from './crypto'
 import { downloadBackup, testCloud, uploadBackup } from './cloud'
@@ -20,7 +21,7 @@ import { updateTarget, type UpdateInfo } from '../src/shared/update'
 import { parseSshConfig } from '../src/shared/ssh-config'
 import { planSshImport } from '../src/shared/ssh-import'
 import { parseKnownHosts } from '../src/shared/known-hosts'
-import { hostSchema, snippetSchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
+import { hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
 import type { KnownHost } from '../src/shared/api'
 
 declare const __POSTERN_UPDATE_URL__: string
@@ -267,6 +268,11 @@ function registerIpc(): void {
   handle('snippet:save', snippetSchema, snippet => store.transaction(() => { const index = store.workspace.snippets.findIndex(entry => entry.id === snippet.id); if (index < 0) store.workspace.snippets.push(snippet); else store.workspace.snippets[index] = snippet }))
   handle('snippet:delete', idSchema, id => store.transaction(() => { store.workspace.snippets = store.workspace.snippets.filter(snippet => snippet.id !== id) }))
   handle('identity:create', identityInputSchema, input => store.createIdentity(input))
+  handle('identity:rename', identitySchema.pick({ id: true, name: true }), ({ id, name }) => store.transaction(() => {
+    const identity = store.workspace.identities.find(item => item.id === id)
+    if (!identity) throw new Error('此身份已不存在。')
+    identity.name = name
+  }))
   handle('identity:delete', idSchema, id => store.transaction(() => {
     if (store.workspace.hosts.some(host => host.identityId === id)) throw new Error('此身份仍被主机使用，请先修改这些主机的身份设置。')
     store.workspace.identities = store.workspace.identities.filter(identity => identity.id !== id); delete store.secrets[id]
@@ -278,6 +284,10 @@ function registerIpc(): void {
     return readFile(result.filePaths[0], 'utf8')
   })
   handle('settings:save', settingsSchema, settings => store.transaction(() => { store.workspace.settings = settings }))
+  handle('sync:status', z.undefined(), () => store.syncStatus())
+  handle('sync:login', syncLoginSchema, input => store.syncLogin(input))
+  handle('sync:run', z.undefined(), () => store.syncRun())
+  handle('sync:logout', z.undefined(), () => store.syncLogout())
   handle('cloud:save', z.object({ endpoint: z.string().max(2000), username: z.string().max(300), password: z.string().max(10000).optional() }), input => store.saveCloud(input))
   handle('cloud:test', z.undefined(), () => testCloud(store.credentials()))
   handle('backup:create', backupInput, async input => {

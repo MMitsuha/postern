@@ -1,0 +1,95 @@
+import { z } from 'zod'
+import { cloudUrl } from './cloud-url'
+import { cloudSchema, hostSchema, identitySchema, invalidProxyJumps, secretSchema, settingsSchema, snippetSchema } from './schema'
+
+// Defaults are appropriate for migrating local files. On the wire, an omitted
+// field must not turn into an edit that resets a setting on every other device.
+const setting = settingsSchema.shape
+const syncSettingsSchema = z.strictObject({
+  uiFontFamily: setting.uiFontFamily.removeDefault(),
+  terminalTheme: setting.terminalTheme.removeDefault(),
+  terminalColors: setting.terminalColors.removeDefault(),
+  fontSize: setting.fontSize.removeDefault(),
+  cursorStyle: setting.cursorStyle.removeDefault(),
+  keepaliveInterval: setting.keepaliveInterval.removeDefault(),
+  confirmClose: setting.confirmClose.removeDefault(),
+  fontFamily: setting.fontFamily.removeDefault(),
+  lineHeight: setting.lineHeight.removeDefault(),
+  scrollback: setting.scrollback.removeDefault(),
+  copyOnSelect: setting.copyOnSelect.removeDefault(),
+  pasteConfirm: setting.pasteConfirm.removeDefault(),
+  terminalBell: setting.terminalBell.removeDefault(),
+  rightClickAction: setting.rightClickAction.removeDefault()
+})
+
+export function normalizeKnownHostPins(pins: string) {
+  return [...new Set(pins.split(/\r?\n/).map(pin => pin.trim()).filter(Boolean))].sort().join('\n')
+}
+
+const syncIdentitySchema = identitySchema.extend({ secret: secretSchema.strict() }).strict()
+const syncCloudSchema = cloudSchema.omit({ hasPassword: true }).extend({
+  endpoint: cloudSchema.shape.endpoint.refine(value => {
+    if (!value) return true
+    try { cloudUrl(value); return true } catch { return false }
+  }, 'WebDAV 目录地址无效。'),
+  password: z.string().max(10000)
+}).strict()
+
+export const syncDocumentSchema = z.strictObject({
+  settings: syncSettingsSchema,
+  hosts: z.array(hostSchema.strict()).max(5000),
+  identities: z.array(syncIdentitySchema).max(1000),
+  snippets: z.array(snippetSchema.strict()).max(2000),
+  knownHosts: z.record(z.string().min(1).max(400), z.string().max(20000).transform(normalizeKnownHostPins)),
+  cloud: syncCloudSchema
+}).superRefine((doc, ctx) => {
+  for (const key of ['hosts', 'identities', 'snippets'] as const) {
+    if (new Set(doc[key].map(row => row.id)).size !== doc[key].length) {
+      ctx.addIssue({ code: 'custom', path: [key], message: '同步数据中存在重复标识。' })
+    }
+  }
+  const identities = new Set(doc.identities.map(row => row.id))
+  if (doc.hosts.some(host => host.identityId && !identities.has(host.identityId))) {
+    ctx.addIssue({ code: 'custom', path: ['hosts'], message: '同步数据引用了缺失的身份。' })
+  }
+  const jumps = invalidProxyJumps(doc.hosts)
+  if (jumps.missing.length || jumps.cycles.length) ctx.addIssue({ code: 'custom', path: ['hosts'], message: '同步数据的跳板机链路无效。' })
+  if (doc.identities.some(identity => (identity.kind === 'key' && !identity.secret.privateKey) ||
+    (identity.kind === 'password' && !identity.secret.password))) {
+    ctx.addIssue({ code: 'custom', path: ['identities'], message: '同步数据缺少身份凭据。' })
+  }
+})
+
+export const syncResultSchema = z.strictObject({
+  revision: z.number().int().positive(),
+  document: syncDocumentSchema,
+  conflicts: z.array(z.string().max(160))
+})
+
+export type SyncDocument = z.infer<typeof syncDocumentSchema>
+export type SyncResult = z.infer<typeof syncResultSchema>
+
+// Pending requests retain their original serialized shape until acknowledged.
+// Request IDs and server receipts both authenticate that representation.
+export const legacySyncDocumentSchema = z.strictObject({
+  settings: syncSettingsSchema.pick({ terminalTheme: true, fontSize: true, cursorStyle: true, keepaliveInterval: true, confirmClose: true }).extend({
+    terminalTheme: z.enum(['paper', 'ink'])
+  }),
+  hosts: z.array(hostSchema.omit({ proxyJumpId: true, startupCommand: true, agentForward: true }).strict()).max(5000),
+  identities: syncDocumentSchema.shape.identities,
+  snippets: syncDocumentSchema.shape.snippets,
+  knownHosts: z.record(z.string().min(1).max(400), z.string().max(200)),
+  cloud: syncCloudSchema
+})
+export const persistedSyncDocumentSchema = z.union([syncDocumentSchema, legacySyncDocumentSchema])
+export type PersistedSyncDocument = z.infer<typeof persistedSyncDocumentSchema>
+
+export function upgradeSyncDocument(document: PersistedSyncDocument, base?: SyncDocument | null): SyncDocument {
+  if ('uiFontFamily' in document.settings) return document as SyncDocument
+  const before = new Map(base?.hosts.map(host => [host.id, host]))
+  return syncDocumentSchema.parse({
+    ...document,
+    hosts: document.hosts.map(host => ({ ...before.get(host.id), ...host })),
+    settings: { ...(base?.settings ?? settingsSchema.parse({})), ...document.settings }
+  })
+}

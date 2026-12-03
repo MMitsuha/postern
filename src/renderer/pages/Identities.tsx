@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import { KeyRound, Plus, ArrowUpRight, Copy, Trash2, Upload, Fingerprint } from 'lucide-react'
+import { KeyRound, Plus, ArrowUpRight, Copy, Trash2, Upload, Fingerprint, Pencil } from 'lucide-react'
 import type { IdentityInput, Workspace } from '../../shared/schema'
 import { api, errorMessage } from '../api'
 import { useListMotion } from '../motion'
@@ -9,6 +9,7 @@ import { Button, Presence, Empty, Field, Modal, PageHeader, formatDate } from '.
 const identityKinds = { key: 'SSH 密钥', agent: 'SSH Agent', password: '登录密码' }
 export function Identities({ workspace, update, notify }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify }) {
   const [adding, setAdding] = useState(false), [selected, setSelected] = useState(''), [deleting, setDeleting] = useState(false)
+  const [renaming, setRenaming] = useState<string | null>(null)
   const identity = workspace.identities.find(i => i.id === selected) ?? workspace.identities[0]
   const listRef = useListMotion<HTMLDivElement>(workspace.identities.map(item => item.id).join('|'))
   const hosts = workspace.hosts.filter(h => h.identityId === identity?.id)
@@ -17,7 +18,10 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
     {identity ? <div className="identity-layout">
       <div className="identity-index" ref={listRef}>{workspace.identities.map(item => <button key={item.id} data-motion-key={item.id} className={`identity-index-item ${identity.id === item.id ? 'selected' : ''}`} onClick={() => setSelected(item.id)}><KeyRound size={16} /><span><strong>{item.name}</strong><small>{identityKinds[item.kind]}</small></span></button>)}</div>
       <article className="identity-folio" key={identity.id}>
-        <h2>{identity.name}</h2>
+        <header className="identity-title">
+          <h2>{identity.name}</h2>
+          <Button variant="ghost" onClick={() => setRenaming(identity.id)}><Pencil size={14} />重命名</Button>
+        </header>
         <div className="identity-meta"><div><span>用户名</span><strong>{identity.username || '由主机指定'}</strong></div><div><span>创建时间</span><strong>{formatDate(identity.createdAt)}</strong></div><div><span>关联主机</span><strong>{hosts.length} 台</strong></div></div>
         {identity.publicKey && <><div className="section-caption"><span>公钥</span><Button variant="ghost" onClick={() => { void navigator.clipboard.writeText(identity.publicKey).then(() => notify('公钥已复制')).catch(e => notify(errorMessage(e), 'error')) }}><Copy size={13} />复制公钥</Button></div><div className="code-block">{identity.publicKey}</div><div className="fingerprint" title="公钥指纹"><Fingerprint size={15} />{identity.fingerprint}</div></>}
         <div className="section-caption"><span>关联主机</span></div><div className="tags">{hosts.length ? hosts.map(host => <span className="tag" key={host.id}>{host.name}</span>) : <span className="muted small">暂无关联主机</span>}</div>
@@ -25,8 +29,43 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
       </article>
     </div> : <Empty icon={<KeyRound size={30} />} title="暂无身份" />}
     <Presence>{adding && <IdentityForm onClose={() => setAdding(false)} onSave={w => { update(w); setSelected(w.identities.at(-1)?.id ?? ''); notify('身份已保存') }} />}</Presence>
+    <Presence>{identity && renaming === identity.id && <RenameIdentityForm key={identity.id} identity={identity}
+      onClose={() => setRenaming(null)}
+      onSave={w => { update(w); setRenaming(null); notify('身份已重命名') }} />}</Presence>
     <Presence>{deleting && identity && <Modal title="删除此身份？" subtitle={hosts.length ? `此身份仍被 ${hosts.length} 台主机使用。请先修改主机的身份设置。` : `“${identity.name}”的凭据将从本机删除。`} onClose={() => setDeleting(false)}><div className="modal-actions"><Button onClick={() => setDeleting(false)}>取消</Button><Button variant="danger" disabled={!!hosts.length} onClick={async () => { try { update(await api.deleteIdentity(identity.id)); setDeleting(false); notify('身份已删除') } catch (e) { notify(errorMessage(e), 'error') } }}>删除身份</Button></div></Modal>}</Presence>
   </div>
+}
+function RenameIdentityForm({ identity, onClose, onSave }: {
+  identity: Workspace['identities'][number]
+  onClose: () => void
+  onSave: (workspace: Workspace) => void
+}) {
+  const [name, setName] = useState(identity.name)
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const trimmed = name.trim()
+  const canSave = trimmed.length > 0 && trimmed !== identity.name
+
+  async function submit(event: FormEvent) {
+    event.preventDefault()
+    if (!canSave || busy) return
+    setBusy(true)
+    setError('')
+    try { onSave(await api.renameIdentity(identity.id, trimmed)) }
+    catch (e) { setError(errorMessage(e)) }
+    finally { setBusy(false) }
+  }
+
+  return <Modal title="重命名身份" onClose={() => { if (!busy) onClose() }}>
+    <form className="form-body" onSubmit={submit}>
+      <Field label="身份名称"><input autoFocus required maxLength={100} value={name} disabled={busy}
+        onFocus={event => event.currentTarget.select()} onChange={event => setName(event.target.value)} /></Field>
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions">
+        <Button type="button" disabled={busy} onClick={onClose}>取消</Button>
+        <Button type="submit" variant="primary" disabled={!canSave} busy={busy}>保存</Button>
+      </div>
+    </form>
+  </Modal>
 }
 function IdentityForm({ onSave, onClose }: { onSave: (w: Workspace) => void; onClose: () => void }) {
   const [kind, setKind] = useState<'generate' | 'import' | 'password' | 'agent'>('generate')

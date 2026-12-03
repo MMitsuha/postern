@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { uiFonts } from '../../shared/ui-fonts'
 import { resolveTerminalTheme, terminalPresets } from '../../shared/terminal-theme'
 import './appearance.css'
+import { SyncSettings } from './SyncSettings'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { Check, Download, FileKey, FolderCog, FolderOpen, Import, Keyboard, Monitor, RefreshCw, ScrollText, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react'
 import type { Workspace } from '../../shared/schema'
@@ -13,7 +14,13 @@ import { Button, Field, PageHeader, Presence, Modal, formatBytes } from '../comp
 
 export function SettingsPage({ workspace, update, notify, secureStorage, version, platform, active }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify; secureStorage: boolean; version: string; platform: string; active: boolean }) {
   const mac = platform === 'darwin'
-  const [settings, setSettings] = useState(workspace.settings), [busy, setBusy] = useState(false)
+  const [draft, setDraft] = useState<Partial<Workspace['settings']>>({})
+  const [busy, setBusy] = useState(false), [syncBusy, setSyncBusy] = useState(false)
+  const settings = { ...workspace.settings, ...draft }
+  function setSettings(next: Workspace['settings']) {
+    setDraft(Object.fromEntries(Object.entries(next).filter(([key, value]) =>
+      value !== workspace.settings[key as keyof typeof settings])))
+  }
   const [knownHosts, setKnownHosts] = useState<KnownHost[]>([]), [forgetting, setForgetting] = useState<KnownHost | null>(null)
   const knownHostsRevision = useRef(0)
   const [report, setReport] = useState<{ title: string; lines: string[] } | null>(null), [showAllHosts, setShowAllHosts] = useState(false)
@@ -38,10 +45,9 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
     window.addEventListener('postern:known-hosts-changed', refresh)
     return () => window.removeEventListener('postern:known-hosts-changed', refresh)
   }, [active])
-  useEffect(() => { setSettings(workspace.settings) }, [workspace.settings])
   async function save() {
     setBusy(true)
-    try { update(await api.saveSettings(settings)); notify('偏好设置已保存') } catch (e) { notify(errorMessage(e), 'error') } finally { setBusy(false) }
+    try { update(await api.saveSettings(settings)); setDraft({}); notify('偏好设置已保存') } catch (e) { notify(errorMessage(e), 'error') } finally { setBusy(false) }
   }
   async function importConfig() {
     try {
@@ -82,7 +88,7 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
     finally { setDownloading(false); setDownloadProgress(null) }
   }
   return <div className="page settings-page">
-    <PageHeader title="偏好设置" action={<Button variant="primary" disabled={!changed} busy={busy} onClick={() => void save()}><Check size={15} />保存设置</Button>} />
+    <PageHeader title="偏好设置" action={<Button variant="primary" disabled={!changed || syncBusy} busy={busy} onClick={() => void save()}><Check size={15} />保存设置</Button>} />
     <section className="settings-section"><div className="settings-label"><Monitor size={19} /><div><h3>界面外观</h3></div></div><div className="settings-content">
       <Field label="界面字体"><select style={{ fontFamily: uiFonts[settings.uiFontFamily].stack }} value={settings.uiFontFamily} onChange={e => setSettings({ ...settings, uiFontFamily: e.target.value as typeof settings.uiFontFamily })}>{Object.entries(uiFonts).map(([value, font]) => <option key={value} value={value}>{font.label}</option>)}</select></Field>
     </div></section>
@@ -133,6 +139,10 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       </div>
       <p className="field-hint">导入的 OpenSSH 主机不会携带私钥；请在“身份管理”中单独导入密钥。导入操作只读取你选择的文件。</p>
     </div></section>
+    {isDesktop && <SyncSettings unsaved={changed || busy} onSyncBusy={setSyncBusy} update={next => {
+      update(next)
+      window.dispatchEvent(new Event('postern:known-hosts-changed'))
+    }} />}
     <section className="settings-section"><div className="settings-label"><Download size={19} /><div><h3>软件更新</h3></div></div><div className="settings-content">
       <div className="settings-inline"><div><strong>Postern v{version}</strong><small>{updateStatus?.configured ? `更新通道已配置 · ${updateStatus.target}` : isDesktop ? '此构建未配置更新通道。发布版需在构建时提供更新地址与公钥。' : '浏览器预览不支持更新。'}</small></div>{updateStatus?.configured && <Button onClick={() => void checkUpdates()} busy={updateCheck === 'checking'}><RefreshCw size={15} />检查更新</Button>}</div>
       {updateError && <p className="form-error" role="alert">{updateError}</p>}
