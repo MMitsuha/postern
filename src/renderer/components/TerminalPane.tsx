@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Terminal } from '@xterm/xterm'
 import type { IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -9,14 +9,11 @@ import { api, errorMessage } from '../api'
 import type { Notify, Session } from '../types'
 import type { Settings } from '../../shared/schema'
 import { terminalFonts } from '../../shared/terminal-fonts'
+import { resolveTerminalTheme } from '../../shared/terminal-theme'
 import { Button, IconButton, Modal, Presence } from './ui'
 import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from './ContextMenu'
 import { MotionSurface } from '../motion'
 
-const themes = {
-  paper: { background: '#f3f2f2', foreground: '#444141', cursor: '#b68235', cursorAccent: '#f3f2f2', selectionBackground: '#b6823535', black: '#444141', red: '#a64d45', green: '#55704e', yellow: '#986d2e', blue: '#56788e', magenta: '#856881', cyan: '#50857d', white: '#d7d3d3', brightBlack: '#7d7979', brightRed: '#b45e55', brightGreen: '#68875b', brightYellow: '#b68235', brightBlue: '#6b8fa6', brightMagenta: '#a2829d', brightCyan: '#699d94', brightWhite: '#f8f4f4' },
-  ink: { background: '#242321', foreground: '#d7d3ce', cursor: '#c59b5d', selectionBackground: '#c59b5d44', black: '#242321', red: '#dc8980', green: '#a7b992', yellow: '#d8b575', blue: '#97b8c8', magenta: '#c6a6bd', cyan: '#8fbeb3', white: '#e0dcd5', brightBlack: '#8d8982' }
-}
 const urlPattern = /(?:https?:\/\/|www\.)[^\s"'<>]+/g
 
 function beep(): void {
@@ -43,6 +40,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   const [menu, setMenu] = useState<ContextMenuAnchor | null>(null), [pendingPaste, setPendingPaste] = useState<string | null>(null)
   const [logPath, setLogPath] = useState(''), [hasSelection, setHasSelection] = useState(false), [confirmLog, setConfirmLog] = useState(false)
   const initial = useRef({ session, settings })
+  const theme = useMemo(() => resolveTerminalTheme(settings), [settings.terminalTheme, settings.terminalColors])
 
   function paste(text: string) {
     const term = terminal.current
@@ -78,7 +76,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   useEffect(() => {
     const { session: s, settings: prefs } = initial.current
     const term = new Terminal({
-      theme: themes[prefs.terminalTheme], fontFamily: terminalFonts[prefs.fontFamily].stack, fontSize: prefs.fontSize,
+      theme: resolveTerminalTheme(prefs), minimumContrastRatio: prefs.terminalTheme === 'paper' ? 4.5 : 1, fontFamily: terminalFonts[prefs.fontFamily].stack, fontSize: prefs.fontSize,
       lineHeight: prefs.lineHeight, cursorStyle: prefs.cursorStyle, cursorBlink: true, scrollback: prefs.scrollback,
       allowProposedApi: false, macOptionIsMeta: true, rightClickSelectsWord: false
     })
@@ -168,14 +166,23 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   useEffect(() => {
     const term = terminal.current
     if (!term) return
-    term.options.theme = themes[settings.terminalTheme]
+    term.options.theme = theme
+    term.options.minimumContrastRatio = settings.terminalTheme === 'paper' ? 4.5 : 1
+  }, [theme, settings.terminalTheme])
+  useEffect(() => {
+    const term = terminal.current
+    if (!term) return
     term.options.fontSize = settings.fontSize
     term.options.fontFamily = terminalFonts[settings.fontFamily].stack
     term.options.lineHeight = settings.lineHeight
+    if (container.current?.offsetWidth) fit.current?.fit()
+  }, [settings.fontSize, settings.fontFamily, settings.lineHeight])
+  useEffect(() => {
+    const term = terminal.current
+    if (!term) return
     term.options.cursorStyle = settings.cursorStyle
     term.options.scrollback = settings.scrollback
-    fit.current?.fit()
-  }, [settings])
+  }, [settings.cursorStyle, settings.scrollback])
   useEffect(() => {
     if (!active || !searchOpen) return
     const frame = requestAnimationFrame(() => searchInput.current?.focus())
@@ -212,11 +219,13 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       </div>
     </div>
     <Presence>{searchOpen && <MotionSurface className="terminal-search"><Search size={15} /><input ref={searchInput} autoFocus aria-label="搜索终端内容" placeholder="查找终端内容…" value={query} onChange={e => { setQuery(e.target.value); searchAddon.current?.findNext(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') { if (e.shiftKey) searchAddon.current?.findPrevious(query); else searchAddon.current?.findNext(query) } if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }} /><IconButton label="上一个结果" onClick={() => searchAddon.current?.findPrevious(query)}><ChevronUp size={14} /></IconButton><IconButton label="下一个结果" onClick={() => searchAddon.current?.findNext(query)}><ChevronDown size={14} /></IconButton><IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton></MotionSurface>}</Presence>
-    <div ref={container} className="terminal-container" onContextMenu={event => {
-      event.preventDefault()
-      if (settings.rightClickAction === 'paste') { void pasteFromClipboard(); return }
-      setMenu({ x: event.clientX, y: event.clientY, trigger: container.current! })
-    }} />
+    <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, backgroundColor: theme.background }}>
+      <div ref={container} className="terminal-container" onContextMenu={event => {
+        event.preventDefault()
+        if (settings.rightClickAction === 'paste') { void pasteFromClipboard(); return }
+        setMenu({ x: event.clientX, y: event.clientY, trigger: container.current! })
+      }} />
+    </div>
     {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span><Button onClick={() => onReconnect(session)}><RotateCw size={14} />重新连接</Button></div>}
     <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={`${session.host.username}@${session.host.address}`} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
     <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>

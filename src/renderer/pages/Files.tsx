@@ -21,7 +21,7 @@ export function FilesPage({ session, notify, onConnect }: FilesPageProps) {
 
 function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
   const [path, setPath] = useState('/'), [draft, setDraft] = useState('/'), [files, setFiles] = useState<RemoteFile[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
-  const [selected, setSelected] = useState<string[]>([]), [transfers, setTransfers] = useState<TransferEvent[]>([])
+  const [selected, setSelected] = useState<string[]>([])
   const [creating, setCreating] = useState<{ path: string } | null>(null)
   const [renaming, setRenaming] = useState<RemoteFile | null>(null), [deleting, setDeleting] = useState<RemoteFile[] | null>(null)
   const listRef = useListMotion<HTMLTableSectionElement>(files.map(file => `${path}/${file.name}`).join('|'))
@@ -79,17 +79,6 @@ function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
       current.sequence++
     }
   }, [sessionId])
-  useEffect(() => api.onTransfer(event => {
-    if (event.sessionId !== sessionId) return
-    setTransfers(current => {
-      const next = current.some(item => item.id === event.id) ? current.map(item => item.id === event.id ? event : item) : [...current, event]
-      if (event.state === 'done' || event.state === 'cancelled') {
-        const finished = next.find(item => item.id === event.id)
-        if (finished) setTimeout(() => setTransfers(list => list.filter(item => item.id !== event.id)), event.state === 'done' ? 4000 : 1500)
-      }
-      return next.slice(-20)
-    })
-  }), [sessionId])
   function child(name: string): string { return `${path.replace(/\/$/, '')}/${name}` }
   function toggle(name: string) { setSelected(current => current.includes(name) ? current.filter(item => item !== name) : [...current, name]) }
   function toggleAll() { setSelected(selected.length === files.length ? [] : files.map(file => file.name)) }
@@ -179,15 +168,47 @@ function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
         </tr>)}</tbody>
       </table></div>
       {!files.length && !busy && !error && <Empty icon={<FolderOpen size={28} />} title="此目录为空" />}
-      {transfers.length > 0 && <div className="transfer-list" aria-label="传输队列">{transfers.map(event => <div className="transfer-row" key={event.id}>
-        <div className="transfer-name"><strong>{event.direction === 'upload' ? '上传' : '下载'} {event.name}</strong><span>{event.state === 'error' ? event.error : event.state === 'cancelled' ? '已取消' : event.state === 'done' ? '完成' : `${formatBytes(event.transferred)} / ${event.total ? formatBytes(event.total) : '—'}`}</span></div>
-        <div className="transfer-progress"><span style={{ width: `${event.state === 'done' ? 100 : percent(event)}%` }} className={event.state === 'error' ? 'error' : event.state === 'cancelled' ? 'cancelled' : ''} /></div>
-        {(event.state === 'start' || event.state === 'progress') ? <IconButton label={`取消 ${event.name}`} onClick={() => void api.cancelTransfer(event.id)}><X size={14} /></IconButton> : <IconButton label="从列表移除" onClick={() => setTransfers(current => current.filter(item => item.id !== event.id))}><X size={14} /></IconButton>}
-      </div>)}</div>}
+      <TransferQueue sessionId={session.id} />
       <div className="file-status"><span>{files.length} 个项目{selected.length ? ` · 已选 ${selected.length}` : ''}</span>{busy && <span role="status">正在读取目录…</span>}</div>
     </>}
     <Presence>{creating && <Modal title="新建文件夹" subtitle={`在 ${creating.path} 中创建。`} onClose={() => setCreating(null)}><form className="form-body" onSubmit={createFolder}><label className="field"><span className="field-label">文件夹名称</span><input autoFocus name="name" required maxLength={255} /></label><div className="modal-actions"><Button type="button" onClick={() => setCreating(null)}>取消</Button><Button type="submit" variant="primary">创建</Button></div></form></Modal>}</Presence>
     <Presence>{renaming && <Modal title="重命名" subtitle={renaming.name} onClose={() => setRenaming(null)}><form className="form-body" onSubmit={rename}><label className="field"><span className="field-label">新名称</span><input autoFocus name="name" required maxLength={255} defaultValue={renaming.name} /></label><div className="modal-actions"><Button type="button" onClick={() => setRenaming(null)}>取消</Button><Button type="submit" variant="primary">重命名</Button></div></form></Modal>}</Presence>
     <Presence>{deleting && <Modal title="删除所选项目？" subtitle={deleting.length === 1 ? `“${deleting[0].name}”${deleting[0].isDirectory ? '及其中的全部内容' : ''}将被永久删除。` : `${deleting.length} 个项目将被永久删除；文件夹会递归删除其中的内容。`} onClose={() => setDeleting(null)}><div className="modal-actions"><Button onClick={() => setDeleting(null)}>取消</Button><Button variant="danger" onClick={() => void remove()}>永久删除</Button></div></Modal>}</Presence>
   </div>
+}
+
+function TransferQueue({ sessionId }: { sessionId: string }) {
+  const [transfers, setTransfers] = useState<TransferEvent[]>([])
+
+  useEffect(() => {
+    const timers = new Set<number>()
+    const unsubscribe = api.onTransfer(event => {
+      if (event.sessionId !== sessionId) return
+      setTransfers(current => {
+        const index = current.findIndex(item => item.id === event.id)
+        if (index === -1) return [...current.slice(-19), event]
+        const next = [...current]
+        next[index] = event
+        return next
+      })
+      if (event.state === 'done' || event.state === 'cancelled') {
+        const timer = window.setTimeout(() => {
+          timers.delete(timer)
+          setTransfers(current => current.filter(item => item.id !== event.id))
+        }, event.state === 'done' ? 4000 : 1500)
+        timers.add(timer)
+      }
+    })
+    return () => {
+      unsubscribe()
+      for (const timer of timers) window.clearTimeout(timer)
+    }
+  }, [sessionId])
+
+  if (!transfers.length) return null
+  return <div className="transfer-list" aria-label="传输队列">{transfers.map(event => <div className="transfer-row" key={event.id}>
+    <div className="transfer-name"><strong>{event.direction === 'upload' ? '上传' : '下载'} {event.name}</strong><span>{event.state === 'error' ? event.error : event.state === 'cancelled' ? '已取消' : event.state === 'done' ? '完成' : `${formatBytes(event.transferred)} / ${event.total ? formatBytes(event.total) : '—'}`}</span></div>
+    <div className="transfer-progress"><span style={{ width: `${event.state === 'done' ? 100 : percent(event)}%` }} className={event.state === 'error' ? 'error' : event.state === 'cancelled' ? 'cancelled' : ''} /></div>
+    {(event.state === 'start' || event.state === 'progress') ? <IconButton label={`取消 ${event.name}`} onClick={() => void api.cancelTransfer(event.id)}><X size={14} /></IconButton> : <IconButton label="从列表移除" onClick={() => setTransfers(current => current.filter(item => item.id !== event.id))}><X size={14} /></IconButton>}
+  </div>)}</div>
 }

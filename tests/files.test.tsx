@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { FilesPage } from '../src/renderer/pages/Files'
 import { api } from '../src/renderer/api'
-import type { RemoteFile, UploadResult } from '../src/shared/api'
+import type { RemoteFile, TransferEvent, UploadResult } from '../src/shared/api'
 import type { Session } from '../src/renderer/types'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
@@ -18,6 +18,26 @@ function remoteFile(name: string): RemoteFile {
 }
 
 describe('SFTP transfer context', () => {
+  it('updates transfer progress without reformatting the directory rows', async () => {
+    const files = Array.from({ length: 32 }, (_, i) => remoteFile(`file-${i}`))
+    vi.spyOn(api, 'listFiles').mockResolvedValue(files)
+    const subscription = vi.spyOn(api, 'onTransfer')
+    render(<FilesPage session={session('sftp', 'A')} notify={vi.fn()} onConnect={vi.fn()} />)
+    await screen.findByText('file-31')
+
+    const formatDate = vi.spyOn(Date.prototype, 'toLocaleString')
+    const [emit] = subscription.mock.calls[0]
+    const event: TransferEvent = {
+      sessionId: 'sftp', id: 'transfer', direction: 'upload', name: 'photo', transferred: 0, total: 10, state: 'start'
+    }
+    act(() => emit(event))
+    act(() => emit({ ...event, transferred: 5, state: 'progress' }))
+    expect(screen.getByText('5 B / 10 B')).toBeTruthy()
+    act(() => emit({ ...event, transferred: 10, state: 'done' }))
+    expect(screen.getByText('完成')).toBeTruthy()
+    expect(formatDate).not.toHaveBeenCalled()
+  })
+
   it('does not let session A upload completion replace session B listing', async () => {
     const sessionA = session('session-a', 'A'), sessionB = session('session-b', 'B')
     vi.spyOn(api, 'listFiles').mockImplementation(async id => [remoteFile(`${id}-file`)])

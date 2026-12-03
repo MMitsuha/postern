@@ -1,4 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
+import { uiFonts } from '../../shared/ui-fonts'
+import { resolveTerminalTheme, terminalPresets } from '../../shared/terminal-theme'
+import './appearance.css'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { Check, Download, FileKey, FolderCog, FolderOpen, Import, Keyboard, Monitor, RefreshCw, ScrollText, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react'
 import type { Workspace } from '../../shared/schema'
@@ -17,6 +20,8 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
   const [updateStatus, setUpdateStatus] = useState<UpdateStatus | null>(null), [availableUpdate, setAvailableUpdate] = useState<UpdateInfo | null>(null)
   const [updateCheck, setUpdateCheck] = useState<'idle' | 'checking' | 'none'>('idle'), [updateError, setUpdateError] = useState('')
   const [downloading, setDownloading] = useState(false), [downloadProgress, setDownloadProgress] = useState<{ transferred: number; total: number } | null>(null), [downloaded, setDownloaded] = useState('')
+  const { foreground, background, cursor } = resolveTerminalTheme(settings)
+  const customColors = settings.terminalColors ?? { foreground, background, cursor }
   const changed = JSON.stringify(settings) !== JSON.stringify(workspace.settings)
   useEffect(() => {
     if (!isDesktop) return
@@ -78,10 +83,28 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
   }
   return <div className="page settings-page">
     <PageHeader title="偏好设置" action={<Button variant="primary" disabled={!changed} busy={busy} onClick={() => void save()}><Check size={15} />保存设置</Button>} />
+    <section className="settings-section"><div className="settings-label"><Monitor size={19} /><div><h3>界面外观</h3></div></div><div className="settings-content">
+      <Field label="界面字体"><select style={{ fontFamily: uiFonts[settings.uiFontFamily].stack }} value={settings.uiFontFamily} onChange={e => setSettings({ ...settings, uiFontFamily: e.target.value as typeof settings.uiFontFamily })}>{Object.entries(uiFonts).map(([value, font]) => <option key={value} value={value}>{font.label}</option>)}</select></Field>
+    </div></section>
     <section className="settings-section"><div className="settings-label"><Monitor size={19} /><div><h3>终端外观</h3></div></div><div className="settings-content">
-      <div className="theme-options">{(['paper', 'ink'] as const).map(theme => <button key={theme} aria-label={theme === 'paper' ? '纸面' : '墨色'} aria-pressed={settings.terminalTheme === theme} className={`theme-option ${theme} ${settings.terminalTheme === theme ? 'selected' : ''}`} onClick={() => setSettings({ ...settings, terminalTheme: theme })}><div className="theme-mini"><code>$ <span className="mini-cursor">▏</span></code></div><div className="theme-option-label"><span>{theme === 'paper' ? '纸面' : '墨色'}</span>{settings.terminalTheme === theme && <Check size={14} />}</div></button>)}</div>
+      <div className="theme-options">{(['paper', 'ink', 'custom'] as const).map(theme => {
+        const label = { paper: '纸面', ink: '墨色', custom: '自定义' }[theme]
+        const colors = theme === 'custom' ? customColors : terminalPresets[theme]
+        const selected = settings.terminalTheme === theme
+        return <button key={theme} aria-label={label} aria-pressed={selected} className={`theme-option ${theme} ${selected ? 'selected' : ''}`} onClick={() => setSettings({ ...settings, terminalTheme: theme, terminalColors: theme === 'custom' ? customColors : settings.terminalColors })}>
+          <div className="theme-mini" aria-label={selected ? '终端预览' : undefined} style={{ backgroundColor: colors.background, color: colors.foreground, fontFamily: terminalFonts[settings.fontFamily].stack, fontSize: settings.fontSize, lineHeight: settings.lineHeight }}>
+            <span>$ pwd</span><br /><span>/home <span className={`terminal-preview-cursor ${settings.cursorStyle}`} style={{ backgroundColor: colors.cursor }} /></span>
+          </div>
+          <div className="theme-option-label"><span>{label}</span>{selected && <Check size={14} />}</div>
+        </button>
+      })}</div>
+      {settings.terminalTheme === 'custom' && <div className="terminal-color-fields">
+        {(['foreground', 'background', 'cursor'] as const).map(key => <Field key={key} label={{ foreground: '前景色', background: '背景色', cursor: '光标颜色' }[key]}>
+          <input type="color" value={customColors[key]} onChange={e => setSettings({ ...settings, terminalColors: { ...customColors, [key]: e.target.value } })} />
+        </Field>)}
+      </div>}
       <div className="form-grid">
-        <Field label="字体"><select value={settings.fontFamily} onChange={e => setSettings({ ...settings, fontFamily: e.target.value as typeof settings.fontFamily })}>{Object.entries(terminalFonts).map(([value, font]) => <option key={value} value={value}>{font.label}</option>)}</select></Field>
+        <Field label="终端字体"><select value={settings.fontFamily} onChange={e => setSettings({ ...settings, fontFamily: e.target.value as typeof settings.fontFamily })}>{Object.entries(terminalFonts).map(([value, font]) => <option key={value} value={value}>{font.label}</option>)}</select></Field>
         <Field label={`字号 · ${settings.fontSize}px`}><input type="range" min={11} max={22} value={settings.fontSize} onChange={e => setSettings({ ...settings, fontSize: Number(e.target.value) })} /></Field>
         <Field label={`行高 · ${settings.lineHeight.toFixed(2)}`}><input type="range" min={1} max={2} step={0.05} value={settings.lineHeight} onChange={e => setSettings({ ...settings, lineHeight: Number(e.target.value) })} /></Field>
         <Field label="光标样式"><select value={settings.cursorStyle} onChange={e => setSettings({ ...settings, cursorStyle: e.target.value as typeof settings.cursorStyle })}><option value="bar">竖线</option><option value="block">方块</option><option value="underline">下划线</option></select></Field>
@@ -135,7 +158,7 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       <div><span>切换会话</span><kbd>Ctrl + Tab</kbd></div>
     </div></section>
     {!secureStorage && isDesktop && <p className="form-error" role="status">系统密钥库不可用，无法保存凭据。</p>}
-    <div className="settings-about"><span className="brand">Postern</span><span>v{version}</span><span className="muted">本地加密 · 无账号 · 无遥测</span></div>
+    <div className="settings-about"><span className="brand">Postern</span><span>v{version}</span></div>
     <Presence>{forgetting && <Modal title="移除信任的服务器？" subtitle={`${forgetting.host} 的指纹将被删除；下次连接会重新核对。`} onClose={() => setForgetting(null)}><div className="modal-actions"><Button onClick={() => setForgetting(null)}>取消</Button><Button variant="danger" onClick={() => void forget()}>移除指纹</Button></div></Modal>}</Presence>
     <Presence>{report && <Modal title={report.title} subtitle="以下几项没有自动导入。" onClose={() => setReport(null)} wide><div className="form-body"><ul className="report-list">{report.lines.map((line, index) => <li key={index}>{line}</li>)}</ul><div className="modal-actions"><Button variant="primary" onClick={() => setReport(null)}>知道了</Button></div></div></Modal>}</Presence>
   </div>

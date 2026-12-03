@@ -1,0 +1,26 @@
+.theme-option .theme-mini {
+  height: auto;
+  min-height: 64px;
+  padding: 8px 12px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+.terminal-preview-cursor {
+  display: inline-block;
+  width: 2px;
+  height: 1em;
+  vertical-align: -0.12em;
+}
+.terminal-preview-cursor.block { width: 1ch; }
+.terminal-preview-cursor.underline { width: 1ch; height: 2px; }
+.terminal-color-fields {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 16px;
+}
+.terminal-color-fields input[type="color"] {
+  width: 100%;
+  height: 34px;
+  padding: 3px 5px;
+  cursor: pointer;
+}

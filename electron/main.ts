@@ -1,4 +1,4 @@
-import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { join, basename, posix } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir, userInfo } from 'node:os'
@@ -204,7 +204,7 @@ function buildMenu(): Menu {
 async function showAbout(): Promise<void> {
   const options: Electron.MessageBoxOptions = {
     type: 'info', title: '关于 Postern', message: `Postern ${app.getVersion()}`,
-    detail: `跨平台 SSH 工作区\n\nElectron ${process.versions.electron}\nChromium ${process.versions.chrome}\nNode.js ${process.versions.node}\n\n本地存储，无账号、无遥测。`,
+    detail: `跨平台 SSH 工作区\n\nElectron ${process.versions.electron}\nChromium ${process.versions.chrome}\nNode.js ${process.versions.node}`,
     buttons: ['好'], defaultId: 0
   }
   await (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options))
@@ -438,13 +438,17 @@ function registerIpc(): void {
   })
 }
 
+function windowBackground() {
+  return nativeTheme.shouldUseDarkColors ? '#20211f' : '#f3f2f2'
+}
+
 function createWindow(state: WindowState): void {
   const isMac = process.platform === 'darwin'
   win = new BrowserWindow({
     ...(state.x !== undefined && state.y !== undefined ? { x: state.x, y: state.y } : {}),
     width: state.width, height: state.height, minWidth: 900, minHeight: 640,
     title: 'Postern', icon: appIcon,
-    backgroundColor: '#f3f2f2', show: false,
+    backgroundColor: windowBackground(), show: false,
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 15, y: 16 } } : { frame: false }),
     webPreferences: { preload: join(__dirname, '../preload/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   })
@@ -486,6 +490,9 @@ function createWindow(state: WindowState): void {
 }
 
 if (ownsInstance) app.whenReady().then(async () => {
+  nativeTheme.on('updated', () => {
+    if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground())
+  })
   await initLogging()
   if (!app.isPackaged) app.dock?.setIcon(appIcon)
   Menu.setApplicationMenu(buildMenu())

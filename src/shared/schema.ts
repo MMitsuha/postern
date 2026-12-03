@@ -22,8 +22,11 @@ export const identitySchema = z.object({
   createdAt: z.string().max(50)
 })
 export const snippetSchema = z.object({ id, name: z.string().trim().min(1).max(100), command: z.string().min(1).max(100000), group: z.string().max(60) })
+const hexColor = z.string().regex(/^#[a-f0-9]{6}$/i)
 export const settingsSchema = z.object({
-  terminalTheme: z.enum(['paper', 'ink']).default('paper'),
+  uiFontFamily: z.enum(['system', 'serif', 'mono']).default('system'),
+  terminalTheme: z.enum(['paper', 'ink', 'custom']).default('paper'),
+  terminalColors: z.object({ foreground: hexColor, background: hexColor, cursor: hexColor }).nullable().default(null),
   fontSize: z.number().int().min(11).max(22).default(14),
   cursorStyle: z.enum(['block', 'bar', 'underline']).default('bar'),
   keepaliveInterval: z.number().int().min(5).max(120).default(30),

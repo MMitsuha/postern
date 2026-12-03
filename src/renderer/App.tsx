@@ -1,17 +1,18 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowUpRight, BookOpen, ChevronRight, Columns2, Command, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
+  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, ArrowUpRight, BookOpen, Columns2, Command, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
   Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
 } from 'lucide-react'
 import type { Workspace, Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
+import { uiFonts } from '../shared/ui-fonts'
 import { api, errorMessage, isDesktop } from './api'
 import type { Session, View } from './types'
 import { Button, Field, IconButton, Modal, Presence, Toast } from './components/ui'
+import { HostSidebar, type HostMenuAnchor } from './components/HostSidebar'
 import { HostForm } from './components/HostForm'
 import { Collection } from './components/Collection'
 import { TerminalPane } from './components/TerminalPane'
-import { Navigation } from './components/Navigation'
 import { PagePanel } from './components/PagePanel'
 import { useListMotion } from './motion'
 import { useNavigation } from './navigation'
@@ -29,20 +30,42 @@ import { ForwardsPage } from './pages/Forwards'
 type PromptRequest = Extract<SessionEvent, { type: 'prompt' }>
 type Notice = { title: string; lines: string[] }
 
+const compactSidebar = window.matchMedia('(max-width: 760px)')
+
 export function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(0)
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const uiFont = workspace?.settings.uiFontFamily ?? 'system'
+  useLayoutEffect(() => {
+    const style = document.documentElement.style
+    style.setProperty('--ui-font', uiFonts[uiFont].stack)
+    return () => { style.removeProperty('--ui-font') }
+  }, [uiFont])
   const [platform, setPlatform] = useState(''), [secureStorage, setSecureStorage] = useState(false), [version, setVersion] = useState(''), [loadError, setLoadError] = useState('')
   const { route, navigate, back, forward, canBack, canForward } = useNavigation()
   const view = route.view, active = route.sessionId ?? 'home'
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
   const [splitIds, setSplitIds] = useState<[string, string] | null>(null)
-  const [sidebarOpen, setSidebarOpen] = useState(true), [search, setSearch] = useState(''), [collapsed, setCollapsed] = useState<string[]>([])
+  const [compact, setCompact] = useState(compactSidebar.matches)
+  const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
+  const [drawerOpen, setDrawerOpen] = useState(false)
+  const sidebarOpen = compact ? drawerOpen : desktopSidebarOpen
+  const setSidebarOpen = compact ? setDrawerOpen : setDesktopSidebarOpen
+  const sidebarToggleRef = useRef<HTMLButtonElement>(null)
+  useEffect(() => {
+    const resize = () => { setCompact(compactSidebar.matches); setDrawerOpen(false) }
+    compactSidebar.addEventListener('change', resize)
+    return () => compactSidebar.removeEventListener('change', resize)
+  }, [])
+  const closeDrawer = useCallback(() => {
+    setDrawerOpen(false)
+    sidebarToggleRef.current?.focus({ preventScroll: true })
+  }, [])
   const [hostForm, setHostForm] = useState<Host | 'new' | null>(null), [deleteHost, setDeleteHost] = useState<Host | null>(null), [passwordHost, setPasswordHost] = useState<Host | null>(null), [closeSession, setCloseSession] = useState<Session | null>(null)
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const [multilineSnippet, setMultilineSnippet] = useState<string | null>(null)
-  const [hostMenu, setHostMenu] = useState<(ContextMenuAnchor & { hostId: string | null }) | null>(null)
+  const [hostMenu, setHostMenu] = useState<HostMenuAnchor | null>(null)
   const [tabMenu, setTabMenu] = useState<(ContextMenuAnchor & { session: Session }) | null>(null)
   const [bulkClose, setBulkClose] = useState<Session[] | null>(null)
   const [prompts, setPrompts] = useState<PromptRequest[]>([])
@@ -62,6 +85,7 @@ export function App() {
   useEffect(() => {
     function keys(event: KeyboardEvent) {
       if (document.querySelector('dialog[open], [role="menu"]:not([data-state="closed"])')) return
+      if (drawerOpen && event.key === 'Escape') { event.preventDefault(); closeDrawer(); return }
       const mac = platform === 'darwin'
       if ((mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); setHostForm('new') }
       if ((mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchRef.current?.focus()) }
@@ -70,7 +94,7 @@ export function App() {
       if (event.key === '/' && target instanceof HTMLElement && !target.matches('input,textarea,select,[contenteditable]')) { const field = document.getElementById('collection-search'); if (field && !field.closest('[hidden]')) { event.preventDefault(); field.focus() } }
     }
     window.addEventListener('keydown', keys); return () => window.removeEventListener('keydown', keys)
-  }, [platform])
+  }, [platform, drawerOpen, closeDrawer, setSidebarOpen])
   const onStatus = useCallback((id: string, status: Session['status'], error?: string) => {
     setSessions(list => list.map(session => session.id === id ? { ...session, status: session.status === 'error' && status === 'closed' ? 'error' : status, error: error ?? session.error, password: undefined } : session))
     if (status === 'closed' || status === 'error') setForwards(list => list.filter(tunnel => tunnel.sessionId !== id))
@@ -80,7 +104,10 @@ export function App() {
   const currentSession = sessions.find(session => session.id === (route.sessionId ?? toolSessionId))
   const focusedSession = view === 'workspace' ? sessions.find(session => session.id === active) : undefined
   const splitActive = view === 'workspace' && !!splitIds && splitIds.includes(active) && splitIds.every(id => sessions.some(session => session.id === id))
-  const show = (next: View) => navigate(next)
+  const show = (next: View) => {
+    navigate(next)
+    if (drawerOpen) closeDrawer()
+  }
   useEffect(() => {
     if (route.sessionId && sessions.some(session => session.id === route.sessionId)) setToolSessionId(route.sessionId)
     else if (route.sessionId && workspace) navigate('workspace', undefined, true)
@@ -219,11 +246,14 @@ export function App() {
   }
   useEffect(() => window.posternCommands?.onCommand(command => commandRef.current(command)), [])
   const tabsRef = useListMotion<HTMLDivElement>(sessions.map(session => session.id).join('|'))
-  const hostGroups = workspace ? [...new Set(workspace.hosts.map(host => host.group || '未分组'))] : []
-  const visibleHosts = workspace?.hosts.filter(host => `${host.name} ${host.address} ${host.username}`.toLowerCase().includes(search.toLowerCase())) ?? []
-  const hostsRef = useListMotion<HTMLDivElement>(visibleHosts.map(host => `${host.group}/${host.id}`).join('|'))
+  const connectedSessions = useMemo(() => sessions.filter(session => session.status === 'connected'), [sessions])
+  const connectedHostIds = useMemo(() => new Set(connectedSessions.map(session => session.host.id)), [connectedSessions])
   if (!workspace) return <div className="boot-screen"><span className="brand">Postern</span><p>{loadError || '正在打开你的工作区…'}</p>{loadError && <Button onClick={() => window.location.reload()}>重新加载</Button>}</div>
-  const menuHost = workspace.hosts.find(host => host.id === hostMenu?.hostId)
+  function openHostMenu(menu: HostMenuAnchor) {
+    if (menu.hostId) setSelected(menu.hostId)
+    setHostMenu(menu)
+  }
+  const menuHost = hostMenu?.hostId ? workspace.hosts.find(host => host.id === hostMenu.hostId) : undefined
   const hostMenuItems: ContextMenuItem[] = menuHost ? [
     { id: 'connect', label: '连接主机', icon: <SquareTerminal size={15} />, onSelect: () => connect(menuHost) },
     { id: 'edit', label: '编辑主机', icon: <Pencil size={14} />, onSelect: () => setHostForm(menuHost) },
@@ -262,7 +292,21 @@ export function App() {
   ] : []
   return <div className={`app-shell platform-${platform}`}>
     <header className="titlebar">
-      <button className="brand titlebar-brand" onClick={() => { show('workspace') }} aria-label="返回工作区">Postern<span className="brand-dot">.</span></button>
+      <div className="titlebar-start">
+        <button className="brand titlebar-brand" onClick={() => show('workspace')} aria-label="返回工作区">Postern<span className="brand-dot">.</span></button>
+        <button type="button" className="icon-btn sidebar-toggle" ref={sidebarToggleRef} aria-controls="host-sidebar" aria-expanded={sidebarOpen}
+          aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'} title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
+          onClick={() => {
+            setSidebarOpen(!sidebarOpen)
+            if (compact && !sidebarOpen) requestAnimationFrame(() => document.querySelector<HTMLElement>('.sidebar-navigation [aria-current]')?.focus())
+          }}>
+          {sidebarOpen ? <PanelLeftClose size={16} /> : <PanelLeftOpen size={16} />}
+        </button>
+        <div className="navigation-history">
+          <IconButton label="后退" disabled={!canBack} onClick={() => { back(); if (drawerOpen) closeDrawer() }}><ArrowLeft size={14} /></IconButton>
+          <IconButton label="前进" disabled={!canForward} onClick={() => { forward(); if (drawerOpen) closeDrawer() }}><ArrowRight size={14} /></IconButton>
+        </div>
+      </div>
       <div className="session-tabs" ref={tabsRef} role="tablist" aria-label="工作区与会话">
         <button role="tab" aria-selected={view === 'workspace' && active === 'home'} className={`workspace-tab ${view === 'workspace' && active === 'home' ? 'active' : ''}`} onClick={() => { show('workspace') }}><BookOpen size={14} /><span>主机</span></button>
         {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab" aria-selected={view === 'workspace' && active === session.id} tabIndex={0} className={`session-tab ${view === 'workspace' && active === session.id ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''}`} draggable
@@ -287,36 +331,24 @@ export function App() {
       {isDesktop && platform !== 'darwin' && <div className="window-controls"><button aria-label="最小化" onClick={() => api.window('minimize')}><Minus size={13} /></button><button aria-label="最大化或还原" onClick={() => api.window('maximize')}><Maximize2 size={11} /></button><button className="window-close" aria-label="关闭应用" onClick={() => api.window('close')}><X size={14} /></button></div>}
     </header>
     <div className="app-body">
-      <Navigation view={view} navigate={show} back={back} forward={forward} canBack={canBack} canForward={canForward} sidebarOpen={sidebarOpen} toggleSidebar={() => setSidebarOpen(!sidebarOpen)} />
-      <div id="host-sidebar" className={`sidebar-slot ${sidebarOpen ? 'expanded' : 'collapsed'}`} inert={!sidebarOpen} aria-hidden={!sidebarOpen || undefined}>
-        <aside className="sidebar" aria-label="主机侧栏" onContextMenu={event => {
-          if ((event.target as HTMLElement).closest('button, input, textarea, select, [contenteditable]')) return
-          event.preventDefault()
-          const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.sidebar-add')!
-          setHostMenu({ hostId: null, x: event.clientX, y: event.clientY, trigger })
-        }}>
-          <div className="sidebar-heading"><h2>主机<span className="sidebar-count">{workspace.hosts.length}</span></h2></div>
-          <div className="sidebar-search"><Search size={14} /><input ref={searchRef} aria-label="查找主机" placeholder="查找主机…" value={search} onChange={event => setSearch(event.target.value)} /><kbd>{platform === 'darwin' ? '⌘ K' : '⌃ K'}</kbd></div>
-          <div className="host-tree" ref={hostsRef}>{hostGroups.map(group => {
-            const members = visibleHosts.filter(host => (host.group || '未分组') === group)
-            if (!members.length) return null
-            return <section className="host-group" key={group}>
-              <button className="host-group-label" aria-expanded={!collapsed.includes(group)} onClick={() => setCollapsed(old => old.includes(group) ? old.filter(item => item !== group) : [...old, group])}><ChevronRight size={12} className="group-chevron" /><span>{group}</span><span>{members.length}</span></button>
-              <div className={`host-group-content ${collapsed.includes(group) ? 'collapsed' : 'expanded'}`} inert={collapsed.includes(group)} aria-hidden={collapsed.includes(group) || undefined}>
-                <div className="host-group-items">{members.map(host => <div key={host.id} data-motion-key={host.id} className={`tree-host ${selected === host.id ? 'selected' : ''}`}
-                  onContextMenu={event => { event.preventDefault(); event.stopPropagation(); openHostMenu(host, event.currentTarget, event.clientX || undefined, event.clientY || undefined) }}
-                  onKeyDown={event => { if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); event.stopPropagation(); openHostMenu(host, event.currentTarget) } }}>
-                  <button className="tree-host-main" aria-haspopup="menu" aria-expanded={hostMenu?.hostId === host.id} title="双击连接 · 右键查看操作" onClick={() => { setSelected(host.id); show('workspace') }} onDoubleClick={() => connect(host)}><span className={`status-dot ${sessions.some(session => session.host.id === host.id && session.status === 'connected') ? 'online' : ''}`} /><span><strong>{host.name}</strong><small>{host.username}@{host.address}</small></span>{host.favorite && <Star className="star-filled" size={10} />}{host.proxyJumpId && <span className="jump-mark" title="通过跳板机连接">↳</span>}</button>
-                  <IconButton label={`连接 ${host.name}`} onClick={() => connect(host)}><ArrowUpRight size={13} /></IconButton>
-                </div>)}</div>
-              </div>
-            </section>
-          })}{!visibleHosts.length && <div className="sidebar-empty">{workspace.hosts.length ? '没有找到主机' : '暂无主机'}</div>}</div>
-          <div className="sidebar-bottom"><button className="sidebar-add" onClick={() => setHostForm('new')}><Plus size={13} /><span>添加主机</span><kbd>{platform === 'darwin' ? '⌘ N' : '⇧ Ctrl N'}</kbd></button></div>
-        </aside>
-      </div>
-      <main className="main-content">
-        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} sessions={sessions} notify={notify} /></PagePanel>
+      {drawerOpen && <button className="sidebar-backdrop" aria-label="关闭侧栏" tabIndex={-1} onClick={closeDrawer} />}
+      <HostSidebar
+        open={sidebarOpen}
+        view={view}
+        navigate={show}
+        hosts={workspace.hosts}
+        platform={platform}
+        searchRef={searchRef}
+        selected={selected}
+        connectedHostIds={connectedHostIds}
+        menuHostId={hostMenu?.hostId}
+        onSelect={id => { setSelected(id); show('workspace') }}
+        onConnect={host => { if (drawerOpen) closeDrawer(); connect(host) }}
+        onAdd={() => setHostForm('new')}
+        onMenu={openHostMenu}
+      />
+      <main className="main-content" inert={drawerOpen}>
+        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
         <div className={`terminals ${splitActive ? 'split' : ''} theme-${workspace.settings.terminalTheme}`} hidden={view !== 'workspace' || active === 'home'}>{sessions.map(session => <TerminalPane key={session.id} session={session} platform={platform} active={view === 'workspace' && active === session.id} visible={splitActive ? !!splitIds?.includes(session.id) : view === 'workspace' && active === session.id} splitOrder={splitActive && splitIds ? splitIds.indexOf(session.id) + 1 : undefined} settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste} onFocus={() => focusSession(session.id)} onToggleSplit={toggleSplit} onReconnect={session => reconnect(session)} onFiles={() => show('files')} />)}</div>
         <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
         <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitIds(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
@@ -328,7 +360,7 @@ export function App() {
         </PagePanel>)}
       </main>
     </div>
-    <footer className="statusbar"><span><span className={`status-dot ${sessions.some(session => session.status === 'connected') ? 'online' : ''}`} />{sessions.filter(session => session.status === 'connected').length} 个活动连接</span>{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitIds(null)}>退出</button></span>}<button className="statusbar-hint" onClick={() => setPaletteOpen(true)}>命令面板 · {platform === 'darwin' ? '⌘⇧P' : 'Ctrl+Shift+P'}</button>{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
+    <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitIds(null)}>退出</button></span>}<button className="statusbar-hint" onClick={() => setPaletteOpen(true)}>命令面板 · {platform === 'darwin' ? '⌘⇧P' : 'Ctrl+Shift+P'}</button>{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={`${tabMenu.session.host.username}@${tabMenu.session.host.address}:${tabMenu.session.host.port}`} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
@@ -342,12 +374,6 @@ export function App() {
     <Presence>{paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}</Presence>
     <Presence>{notice && <Modal title={notice.title} subtitle="以下几项没有自动导入。" onClose={() => setNotice(null)} wide><div className="form-body"><ul className="report-list">{notice.lines.map((line, index) => <li key={index}>{line}</li>)}</ul><div className="modal-actions"><Button variant="primary" onClick={() => setNotice(null)}>知道了</Button></div></div></Modal>}</Presence>
   </div>
-  function openHostMenu(host: Host, row: HTMLElement, x?: number, y?: number) {
-    const trigger = row.querySelector<HTMLButtonElement>('.tree-host-main')!
-    const bounds = trigger.getBoundingClientRect()
-    setSelected(host.id)
-    setHostMenu({ hostId: host.id, x: x ?? bounds.left + 16, y: y ?? bounds.bottom - 4, trigger })
-  }
 }
 
 function PasswordDialog({ host, onClose, onConnect }: { host: Host; onClose: () => void; onConnect: (password: string) => void }) {

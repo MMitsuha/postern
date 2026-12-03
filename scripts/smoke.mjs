@@ -23,7 +23,12 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
     const session = accept()
     session.on('pty', accept => accept?.())
     session.on('window-change', accept => accept?.())
-    session.on('shell', accept => { const stream = accept(); stream.write('POSTERN_SMOKE_SSH_READY\r\n'); stream.on('data', data => { terminalInput += data.toString(); stream.write(`echo:${data.toString()}`) }) })
+    session.on('shell', accept => {
+      const stream = accept()
+      // Debian's logo uses bold ANSI white. Place the prompt on the last row.
+      stream.write('POSTERN_SMOKE_SSH_READY\r\n\x1b[1;37m$\x1b[0m\x1b[999;1H> ')
+      stream.on('data', data => { terminalInput += data.toString(); stream.write(`echo:${data.toString()}`) })
+    })
     session.on('sftp', accept => {
       const sftp = accept(), handles = new Map(); let sequence = 0
       const attrs = data => ({ mode: 0o100600, uid: 1000, gid: 1000, size: data.length, atime: 1700000000, mtime: 1700000000 })
@@ -74,6 +79,20 @@ try {
   const page = await app.firstWindow()
   page.on('pageerror', error => errors.push(error.message))
   await page.getByRole('heading', { name: '主机', exact: true }).waitFor()
+  // Let Chromium read Electron's native theme instead of Playwright's emulated light mode.
+  await page.emulateMedia({ colorScheme: null })
+  const originalTheme = await app.evaluate(({ nativeTheme }) => nativeTheme.themeSource)
+  const backgrounds = []
+  try {
+    for (const mode of ['light', 'dark']) {
+      await app.evaluate(({ nativeTheme }, theme) => { nativeTheme.themeSource = theme }, mode)
+      await page.waitForFunction(dark => matchMedia('(prefers-color-scheme: dark)').matches === dark, mode === 'dark')
+      backgrounds.push(await page.locator('body').evaluate(body => getComputedStyle(body).backgroundColor))
+    }
+    assert.notEqual(backgrounds[0], backgrounds[1], 'Open workspace responds to native appearance changes')
+  } finally {
+    await app.evaluate(({ nativeTheme }, theme) => { nativeTheme.themeSource = theme }, originalTheme)
+  }
   const fresh = await page.evaluate(() => window.postern.initialize())
   assert.deepEqual(fresh.workspace.hosts, [])
   assert.deepEqual(fresh.workspace.snippets, [])
@@ -94,8 +113,10 @@ try {
   console.log('PASS: packaged renderer and isolated preload load')
 
   const nav = page.getByRole('navigation', { name: '页面导航' })
+  assert.equal(await page.locator('#host-sidebar').getByRole('navigation', { name: '页面导航' }).count(), 1)
+  const titlebar = page.getByRole('banner')
   assert.equal(await nav.getByRole('link').count(), 7)
-  assert.equal(await nav.getByRole('button', { name: '后退', exact: true }).isDisabled(), true)
+  assert.equal(await titlebar.getByRole('button', { name: '后退', exact: true }).isDisabled(), true)
   const routes = [['身份管理', 'identities'], ['命令片段', 'snippets'], ['SFTP 文件', 'files'], ['端口转发', 'forwards'], ['加密备份', 'backup'], ['偏好设置', 'settings'], ['主机', 'hosts']]
   for (const [label, path] of routes) {
     await nav.getByRole('link', { name: label, exact: true }).click()
@@ -105,9 +126,9 @@ try {
     assert.equal(await page.getByRole('heading', { level: 1 }).count(), 1)
     assert.equal(await page.getByText(/THE INDEX|PERSONAL KEYRING|PRIVATE BY DESIGN|SSH protocol 2|SAVED COMMANDS|AES-256-GCM|xterm-256color|系统加密已启用/).count(), 0)
   }
-  await nav.getByRole('button', { name: '后退', exact: true }).click()
+  await titlebar.getByRole('button', { name: '后退', exact: true }).click()
   await page.getByRole('heading', { name: '偏好设置', exact: true, level: 1 }).waitFor()
-  await nav.getByRole('button', { name: '前进', exact: true }).click()
+  await titlebar.getByRole('button', { name: '前进', exact: true }).click()
   await page.getByRole('heading', { name: '主机', exact: true, level: 1 }).waitFor()
   await page.keyboard.press('Alt+ArrowLeft')
   await page.getByRole('heading', { name: '偏好设置', exact: true, level: 1 }).waitFor()
@@ -258,6 +279,25 @@ try {
   await hostRow.click({ button: 'right' })
   await hostMenu.getByRole('menuitem', { name: '连接主机', exact: true }).click()
   await page.locator('.connection-crumb').getByText('已连接', { exact: true }).waitFor()
+  const logoCell = page.locator('.xterm-rows').getByText('$', { exact: true })
+  const contrast = await logoCell.evaluate(cell => {
+    function luminance(rgb) {
+      const [r, g, b] = rgb.match(/\d+/g).map(value => Number(value) / 255)
+        .map(value => value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4)
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    const fg = luminance(getComputedStyle(cell).color)
+    const bg = luminance(getComputedStyle(cell.closest('.xterm-scrollable-element')).backgroundColor)
+    return (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+  })
+  const overflow = await page.locator('.xterm').evaluate(element => {
+    const viewport = element.getBoundingClientRect()
+    const grid = element.querySelector('.xterm-screen').getBoundingClientRect()
+    return { bottom: grid.bottom - viewport.bottom, right: grid.right - viewport.right }
+  })
+  console.log('Terminal grid overflow (px) and bold white contrast:', overflow, contrast)
+  assert.ok(overflow.bottom <= 1 && overflow.right <= 1, 'All terminal rows and columns must fit in the visible viewport')
+  assert.ok(contrast >= 4.5, 'Bold white logo characters must be legible on the paper background')
   await page.locator('.xterm-helper-textarea').fill('')
   await page.locator('.xterm-helper-textarea').pressSequentially('hello-postern')
   await page.locator('.xterm-helper-textarea').press('Enter')
@@ -283,9 +323,9 @@ try {
   assert.equal(clients.size, 1)
   assert.equal([...clients][0], connectedClient, 'Navigation must keep the original SSH transport alive')
   assert.equal(await page.locator('.xterm').getAttribute('data-navigation-marker'), 'persistent-terminal')
-  await nav.getByRole('button', { name: '后退', exact: true }).click()
+  await titlebar.getByRole('button', { name: '后退', exact: true }).click()
   await page.getByRole('heading', { name: 'SFTP 文件', exact: true, level: 1 }).waitFor()
-  await nav.getByRole('button', { name: '前进', exact: true }).click()
+  await titlebar.getByRole('button', { name: '前进', exact: true }).click()
   await page.locator('.connection-crumb').getByText('已连接', { exact: true }).waitFor()
   console.log('PASS: native hash links and page history preserve the same SSH connection and terminal instance')
   await page.getByRole('button', { name: '收起侧栏', exact: true }).click()
@@ -354,6 +394,33 @@ try {
   await page.getByRole('link', { name: '偏好设置', exact: true }).click()
   assert.equal(terminalInput, terminalInputBeforeSnippet, 'Cancelling a multiline snippet must not send any terminal input')
   assert.notEqual(await page.locator('.theme-option.ink .theme-mini').evaluate(element => getComputedStyle(element).backgroundColor), await page.locator('.theme-option.paper .theme-mini').evaluate(element => getComputedStyle(element).backgroundColor))
+  await page.getByRole('button', { name: '自定义', exact: true }).click()
+  await page.getByLabel('前景色', { exact: true }).fill('#ccddee')
+  await page.getByLabel('背景色', { exact: true }).fill('#123456')
+  await page.getByLabel('光标颜色', { exact: true }).fill('#ffccee')
+  await page.getByLabel('界面字体', { exact: true }).selectOption('serif')
+  await page.getByLabel('终端字体', { exact: true }).selectOption('menlo')
+  await page.getByRole('button', { name: '保存设置', exact: true }).click()
+  await page.getByRole('tab').filter({ hasText: 'Smoke host' }).click()
+  assert.match(await nav.evaluate(element => getComputedStyle(element).fontFamily), /Lora/)
+  assert.match(await page.locator('.xterm-rows').evaluate(element => getComputedStyle(element).fontFamily), /Menlo/)
+  const terminalColors = await page.locator('.xterm').evaluate(element => {
+    const rect = element.getBoundingClientRect()
+    const gutter = document.elementFromPoint(rect.left - 3, rect.top + 10)
+    return {
+      foreground: getComputedStyle(element.querySelector('.xterm-rows')).color,
+      background: getComputedStyle(element.querySelector('.xterm-scrollable-element')).backgroundColor,
+      gutter: getComputedStyle(gutter).backgroundColor
+    }
+  })
+  assert.deepEqual(terminalColors, { foreground: 'rgb(204, 221, 238)', background: 'rgb(18, 52, 86)', gutter: 'rgb(18, 52, 86)' })
+  await page.waitForFunction(() => {
+    const cursor = document.querySelector('.xterm-cursor-bar')
+    return cursor && getComputedStyle(cursor).boxShadow.includes('rgb(255, 204, 238)')
+  })
+  assert.equal(await page.locator('.xterm').getAttribute('data-navigation-marker'), 'persistent-terminal')
+  assert.deepEqual([...clients], [connectedClient], 'Changing the terminal palette preserves the SSH connection')
+  await nav.getByRole('link', { name: '偏好设置', exact: true }).click()
   await page.getByRole('button', { name: '墨色', exact: true }).click()
   await nav.getByRole('link', { name: '命令片段', exact: true }).click()
   await nav.getByRole('link', { name: '偏好设置', exact: true }).click()
