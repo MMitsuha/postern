@@ -14,6 +14,10 @@ export default defineConfig({
   renderer: {
     root: 'src/renderer',
     plugins: [react()],
-    build: { rollupOptions: { input: resolve('src/renderer/index.html') } }
+    build: {
+      // Small font subsets must also satisfy the renderer's font-src 'self' policy.
+      assetsInlineLimit: path => /\.woff2?$/.test(path) ? false : undefined,
+      rollupOptions: { input: resolve('src/renderer/index.html') }
+    }
   }
 })

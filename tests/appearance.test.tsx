@@ -22,8 +22,10 @@ it('previews a custom palette, keeps it when switching presets, and saves both f
   const workspace = createWorkspace()
   const update = vi.fn()
   render(<SettingsPage workspace={workspace} update={update} notify={vi.fn()} secureStorage version="1" platform="browser" active />)
-  fireEvent.change(screen.getByLabelText('界面字体'), { target: { value: 'serif' } })
-  fireEvent.change(screen.getByLabelText('终端字体'), { target: { value: 'menlo' } })
+  fireEvent.change(screen.getByLabelText('界面字体'), { target: { value: 'noto-sans-sc' } })
+  fireEvent.change(screen.getByLabelText('终端字体'), { target: { value: 'fira-code' } })
+  expect(screen.getByLabelText('界面字体').style.fontFamily).toContain('Noto Sans SC Variable')
+  expect(screen.getByLabelText('终端预览').style.fontFamily).toContain('Fira Code Variable')
   fireEvent.click(screen.getByRole('button', { name: '墨色' }))
   fireEvent.click(screen.getByRole('button', { name: '自定义' }))
   const background = screen.getByLabelText<HTMLInputElement>('背景色')
@@ -39,7 +41,7 @@ it('previews a custom palette, keeps it when switching presets, and saves both f
   fireEvent.click(screen.getByRole('button', { name: '保存设置' }))
   await waitFor(() => expect(update).toHaveBeenCalled())
   expect((await api.initialize()).workspace.settings).toMatchObject({
-    uiFontFamily: 'serif', fontFamily: 'menlo', terminalTheme: 'custom',
+    uiFontFamily: 'noto-sans-sc', fontFamily: 'fira-code', terminalTheme: 'custom',
     terminalColors: { background: '#112233', foreground: '#f0f0f0', cursor: '#ff8800' }
   })
 })

@@ -24,14 +24,14 @@ export const identitySchema = z.object({
 export const snippetSchema = z.object({ id, name: z.string().trim().min(1).max(100), command: z.string().min(1).max(100000), group: z.string().max(60) })
 const hexColor = z.string().regex(/^#[a-f0-9]{6}$/i)
 export const settingsSchema = z.object({
-  uiFontFamily: z.enum(['system', 'serif', 'mono']).default('system'),
+  uiFontFamily: z.enum(['system', 'serif', 'mono', 'inter', 'noto-sans-sc']).default('system'),
   terminalTheme: z.enum(['paper', 'ink', 'custom']).default('paper'),
   terminalColors: z.object({ foreground: hexColor, background: hexColor, cursor: hexColor }).nullable().default(null),
   fontSize: z.number().int().min(11).max(22).default(14),
   cursorStyle: z.enum(['block', 'bar', 'underline']).default('bar'),
   keepaliveInterval: z.number().int().min(5).max(120).default(30),
   confirmClose: z.boolean().default(true),
-  fontFamily: z.enum(['plex', 'menlo', 'consolas', 'jetbrains', 'system']).default('plex'),
+  fontFamily: z.enum(['plex', 'menlo', 'consolas', 'jetbrains', 'fira-code', 'source-code-pro', 'system']).default('plex'),
   lineHeight: z.number().min(1).max(2).default(1.65),
   scrollback: z.number().int().min(1000).max(100000).default(10000),
   copyOnSelect: z.boolean().default(false),

@@ -398,12 +398,20 @@ try {
   await page.getByLabel('前景色', { exact: true }).fill('#ccddee')
   await page.getByLabel('背景色', { exact: true }).fill('#123456')
   await page.getByLabel('光标颜色', { exact: true }).fill('#ffccee')
-  await page.getByLabel('界面字体', { exact: true }).selectOption('serif')
-  await page.getByLabel('终端字体', { exact: true }).selectOption('menlo')
+  await page.getByLabel('界面字体', { exact: true }).selectOption('noto-sans-sc')
+  await page.getByLabel('终端字体', { exact: true }).selectOption('fira-code')
   await page.getByRole('button', { name: '保存设置', exact: true }).click()
   await page.getByRole('tab').filter({ hasText: 'Smoke host' }).click()
-  assert.match(await nav.evaluate(element => getComputedStyle(element).fontFamily), /Lora/)
-  assert.match(await page.locator('.xterm-rows').evaluate(element => getComputedStyle(element).fontFamily), /Menlo/)
+  assert.match(await nav.evaluate(element => getComputedStyle(element).fontFamily), /Noto Sans SC Variable/)
+  await page.waitForFunction(() => getComputedStyle(document.querySelector('.xterm-rows')).fontFamily.includes('Fira Code Variable'))
+  const fontsLoaded = await page.evaluate(async () => {
+    const families = ['Noto Sans SC', 'Inter', 'Fira Code', 'JetBrains Mono', 'Source Code Pro']
+    return Promise.all(families.map(async family => {
+      const faces = await document.fonts.load(`16px "${family} Variable"`, family === 'Noto Sans SC' ? '偏好设置' : 'W')
+      return faces.length > 0 && faces.every(face => face.status === 'loaded')
+    }))
+  })
+  assert.ok(fontsLoaded.every(Boolean), 'Bundled Chinese and Latin font faces load from the desktop renderer')
   const terminalColors = await page.locator('.xterm').evaluate(element => {
     const rect = element.getBoundingClientRect()
     const gutter = document.elementFromPoint(rect.left - 3, rect.top + 10)
@@ -475,6 +483,8 @@ try {
   assert.equal(persisted.workspace.hosts.length, 1)
   assert.equal(persisted.workspace.identities.length, 2)
   assert.equal(persisted.workspace.settings.terminalTheme, 'ink')
+  assert.equal(persisted.workspace.settings.uiFontFamily, 'noto-sans-sc')
+  assert.equal(persisted.workspace.settings.fontFamily, 'fira-code')
   console.log('PASS: workspace and credentials survive a full application restart')
   assert.deepEqual(errors, [], 'No renderer exceptions')
   console.log('PASS: no renderer errors; all desktop smoke checks complete')

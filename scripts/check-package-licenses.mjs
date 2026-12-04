@@ -11,8 +11,11 @@ const archive = resolve(argument)
 const noticesPath = join(dirname(archive), 'licenses', 'THIRD_PARTY_NOTICES.txt')
 const notices = readFileSync(noticesPath, 'utf8')
 const shipped = new Map()
+const fontAssets = []
 for (const entry of listPackage(archive, {})) {
   const normalized = entry.replaceAll('\\', '/')
+  const font = normalized.match(/^\/out\/renderer\/assets\/([^/]+\.woff2?)$/)
+  if (font) fontAssets.push(font[1])
   const match = normalized.match(/\/node_modules\/((?:@[^/]+\/)?[^/]+)\/package\.json$/)
   if (!match) continue
   const metadata = JSON.parse(extractFile(archive, entry.replace(/^[\\/]+/, '')).toString('utf8'))
@@ -24,4 +27,9 @@ if (missing.length) {
   process.exit(1)
 }
 if (!shipped.size) throw new Error('app.asar 中未找到生产依赖。')
-console.log(`PASS: ${shipped.size} production packages have combined redistribution notices.`)
+
+// Fontsource is a build dependency. Only its font files survive in app.asar.
+const fontFamilies = [...notices.matchAll(/^@fontsource(?:-variable)?\/([\w-]+)@[^\s]+$/gm)].map(match => match[1])
+const missingFontNotices = fontAssets.filter(file => !fontFamilies.some(family => file.startsWith(family + '-')))
+if (missingFontNotices.length) throw new Error(`发布包缺少字体许可：\n${missingFontNotices.join('\n')}`)
+console.log(`PASS: ${shipped.size} production packages and ${fontAssets.length} renderer font files have redistribution notices.`)

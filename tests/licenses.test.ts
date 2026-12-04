@@ -10,7 +10,7 @@ afterEach(async () => {
 })
 
 describe('redistribution notices', () => {
-  it('includes every production package shipped with the SSH runtime', async () => {
+  it('includes the SSH runtime notices and full licenses for the bundled fonts', async () => {
     const generated = spawnSync(process.execPath, ['scripts/sync-licenses.mjs'], { encoding: 'utf8' })
     expect(generated.status).toBe(0)
     const notices = await readFile('.cache/postern-licenses/THIRD_PARTY_NOTICES.txt', 'utf8')
@@ -18,6 +18,13 @@ describe('redistribution notices', () => {
     for (const name of productionPackages) {
       const metadata = JSON.parse(await readFile(join('node_modules', ...name.split('/'), 'package.json'), 'utf8'))
       expect(notices, `missing ${name}@${metadata.version}`).toContain(`${name}@${metadata.version}`)
+    }
+    for (const family of ['fira-code', 'inter', 'jetbrains-mono', 'noto-sans-sc', 'source-code-pro']) {
+      const name = `@fontsource-variable/${family}`
+      const directory = join('node_modules', name)
+      const { version } = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+      const license = (await readFile(join(directory, 'LICENSE'), 'utf8')).trim()
+      expect(notices).toContain(`${name}@${version}\nLicense: OFL-1.1\n\n${license}`)
     }
   })
 

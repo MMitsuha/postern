@@ -78,8 +78,10 @@ export function TerminalPane({ session, platform, active, visible, settings, not
 
   useEffect(() => {
     const { session: s, settings: prefs } = initial.current
+    const family = terminalFonts[prefs.fontFamily].stack
     const term = new Terminal({
-      theme: resolveTerminalTheme(prefs), minimumContrastRatio: prefs.terminalTheme === 'paper' ? 4.5 : 1, fontFamily: terminalFonts[prefs.fontFamily].stack, fontSize: prefs.fontSize,
+      theme: resolveTerminalTheme(prefs), minimumContrastRatio: prefs.terminalTheme === 'paper' ? 4.5 : 1,
+      fontFamily: document.fonts.check(`${prefs.fontSize}px ${family}`, 'W') ? family : 'monospace', fontSize: prefs.fontSize,
       lineHeight: prefs.lineHeight, cursorStyle: prefs.cursorStyle, cursorBlink: true, scrollback: prefs.scrollback,
       allowProposedApi: false, macOptionIsMeta: true, rightClickSelectsWord: false
     })
@@ -88,7 +90,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     term.loadAddon(addon); term.loadAddon(search)
     term.open(container.current!); addon.fit()
     registerPaste(s.id, text => { term.paste(text); term.focus() })
-    const resize = new ResizeObserver(() => { if (container.current?.offsetWidth) { addon.fit(); api.resize(s.id, term.cols, term.rows) } })
+    const resize = new ResizeObserver(() => { if (container.current?.offsetWidth) addon.fit() })
     resize.observe(container.current!)
     let alive = true, copiedTimer: ReturnType<typeof setTimeout> | null = null
     const disposables: IDisposable[] = []
@@ -100,6 +102,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       else if (event.type === 'closed') { term.writeln('\r\n\x1b[90m连接已关闭。\x1b[0m'); onStatus(s.id, 'closed'); setLogPath('') }
     })
     disposables.push(term.onData(data => api.write(s.id, data)))
+    disposables.push(term.onResize(({ cols, rows }) => api.resize(s.id, cols, rows)))
     disposables.push(term.onBell(() => { if (settingsRef.current.terminalBell) beep() }))
     disposables.push(term.onSelectionChange(() => {
       setHasSelection(term.hasSelection())
@@ -178,10 +181,26 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   useEffect(() => {
     const term = terminal.current
     if (!term) return
-    term.options.fontSize = settings.fontSize
-    term.options.fontFamily = terminalFonts[settings.fontFamily].stack
-    term.options.lineHeight = settings.lineHeight
-    if (container.current?.offsetWidth) fit.current?.fit()
+    const family = terminalFonts[settings.fontFamily].stack
+    let cancelled = false
+    // xterm pauses its renderer while hidden. Resize after it resumes so its
+    // viewport and scrollback both use the new row height.
+    const observer = new IntersectionObserver(([entry]) => {
+      if (!entry.isIntersecting || cancelled || term !== terminal.current) return
+      observer.disconnect()
+      term.options.fontSize = settings.fontSize
+      term.options.fontFamily = family
+      term.options.lineHeight = settings.lineHeight
+      fit.current?.fit()
+    })
+    const observe = () => {
+      if (!cancelled && term.element) observer.observe(term.element)
+    }
+    // xterm measures W synchronously when the family changes and caches those dimensions.
+    const font = `${settings.fontSize}px ${family}`
+    if (document.fonts.check(font, 'W')) observe()
+    else void document.fonts.load(font, 'W').then(observe, observe)
+    return () => { cancelled = true; observer.disconnect() }
   }, [settings.fontSize, settings.fontFamily, settings.lineHeight])
   useEffect(() => {
     const term = terminal.current
