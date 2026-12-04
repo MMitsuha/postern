@@ -16,7 +16,7 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
   return <div className="page identities-page">
     <PageHeader title="身份管理" action={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />新建身份</Button>} />
     {identity ? <div className="identity-layout">
-      <div className="identity-index" ref={listRef}>{workspace.identities.map(item => <button key={item.id} data-motion-key={item.id} className={`identity-index-item ${identity.id === item.id ? 'selected' : ''}`} onClick={() => setSelected(item.id)}><KeyRound size={16} /><span><strong>{item.name}</strong><small>{identityKinds[item.kind]}</small></span></button>)}</div>
+      <div className="identity-index" ref={listRef}>{workspace.identities.map(item => <button key={item.id} data-motion-key={item.id} aria-pressed={identity.id === item.id} className={`identity-index-item ${identity.id === item.id ? 'selected' : ''}`} onClick={() => setSelected(item.id)}><KeyRound size={16} /><span><strong>{item.name}</strong><small>{identityKinds[item.kind]}</small></span></button>)}</div>
       <article className="identity-folio" key={identity.id}>
         <header className="identity-title">
           <h2>{identity.name}</h2>
@@ -27,7 +27,7 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
         <div className="section-caption"><span>关联主机</span></div><div className="tags">{hosts.length ? hosts.map(host => <span className="tag" key={host.id}>{host.name}</span>) : <span className="muted small">暂无关联主机</span>}</div>
         <div className="folio-footer"><Button variant="ghost" onClick={() => setDeleting(true)}><Trash2 size={14} />删除身份</Button></div>
       </article>
-    </div> : <Empty icon={<KeyRound size={30} />} title="暂无身份" />}
+    </div> : <Empty icon={<KeyRound size={30} />} title="暂无身份" description="新建身份后，多台主机可以共用同一把密钥或登录凭据。" />}
     <Presence>{adding && <IdentityForm onClose={() => setAdding(false)} onSave={w => { update(w); setSelected(w.identities.at(-1)?.id ?? ''); notify('身份已保存') }} />}</Presence>
     <Presence>{identity && renaming === identity.id && <RenameIdentityForm key={identity.id} identity={identity}
       onClose={() => setRenaming(null)}

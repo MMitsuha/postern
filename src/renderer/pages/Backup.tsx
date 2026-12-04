@@ -25,13 +25,15 @@ export function BackupPage({ workspace, update, notify, onRestored }: { workspac
   }
   return <div className="page backup-page">
     <PageHeader title="加密备份" />
-    <dl className="backup-inventory">{[
+    <dl className="backup-inventory" aria-label="工作区备份内容">{[
       { label: '主机', value: workspace.hosts.length },
       { label: '身份', value: workspace.identities.length },
       { label: '命令片段', value: workspace.snippets.length }
     ].map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
-    <div className="backup-operation"><div><h2>导出备份</h2><p>将主机、身份凭据、命令和设置保存为加密文件。</p></div><Button variant="primary" onClick={() => setMode('export')}><ArrowUpFromLine size={16} />导出加密备份</Button></div>
-    <div className="backup-operation"><div><h2>恢复备份</h2><p>从 .postern 文件恢复工作区。</p></div><Button onClick={() => setMode('restore')}><ArrowDownToLine size={16} />从备份恢复</Button></div>
+    <section className="backup-local" aria-label="本地备份">
+      <div className="backup-operation"><div><h2>导出备份</h2><p>将主机、身份凭据、命令和设置保存为加密文件。</p></div><Button variant="primary" onClick={() => setMode('export')}><ArrowUpFromLine size={16} />导出加密备份</Button></div>
+      <div className="backup-operation"><div><h2>恢复备份</h2><p>从 .postern 文件恢复工作区。</p></div><Button onClick={() => setMode('restore')}><ArrowDownToLine size={16} />从备份恢复</Button></div>
+    </section>
     <div className="backup-operation cloud-operation">
       <div>
         <h2><Cloud size={16} />云端备份 · WebDAV</h2>

@@ -24,7 +24,7 @@ function kindLabel(forward: Forward): string {
 export function ForwardsPage({ session, sessions, forwards, setForwards, notify }: { session?: Session; sessions: Session[]; forwards: Forward[]; setForwards: Dispatch<SetStateAction<Forward[]>>; notify: Notify }) {
   const [adding, setAdding] = useState(false)
   const listRef = useListMotion<HTMLDivElement>(forwards.map(forward => forward.id).join('|'))
-  return <div className="page">
+  return <div className="page forwards-page">
     <PageHeader title="端口转发" action={<Button variant="primary" onClick={() => setAdding(true)} disabled={session?.status !== 'connected'}><Plus size={15} />新建隧道</Button>} />
     {forwards.length ? <div className="forward-list" ref={listRef}>{forwards.map(forward => {
       const owner = sessions.find(item => item.id === forward.sessionId)
@@ -59,7 +59,7 @@ function ForwardForm({ session, onClose, onSave }: { session: Session; onClose: 
   const active = kinds.find(item => item.id === kind)!
   return <Modal title="新建隧道" subtitle={`使用 ${session.host.name}。${active.hint}关闭会话后隧道自动停止。`} onClose={onClose}>
     <form className="form-body" onSubmit={submit}>
-      <div className="segmented forward-kinds">{kinds.map(item => <button type="button" key={item.id} className={kind === item.id ? 'active' : ''} onClick={() => setKind(item.id)}>{item.label}</button>)}</div>
+      <div className="segmented forward-kinds">{kinds.map(item => <button type="button" key={item.id} aria-pressed={kind === item.id} className={kind === item.id ? 'active' : ''} onClick={() => setKind(item.id)}>{item.label}</button>)}</div>
       {kind === 'local' && <>
         <Field label="本机监听端口" hint="1024–65535，仅监听 127.0.0.1。"><input autoFocus type="number" required min={1024} max={65535} value={localPort} onChange={e => setLocalPort(e.target.value)} /></Field>
         <div className="form-grid">

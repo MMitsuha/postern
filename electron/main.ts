@@ -449,7 +449,7 @@ function registerIpc(): void {
 }
 
 function windowBackground() {
-  return nativeTheme.shouldUseDarkColors ? '#20211f' : '#f3f2f2'
+  return nativeTheme.shouldUseDarkColors ? '#161b29' : '#f5f6fa'
 }
 
 function createWindow(state: WindowState): void {

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, ArrowUpRight, BookOpen, Columns2, Command, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
+  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, ArrowUpRight, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
   Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
 } from 'lucide-react'
 import { sameConnectionTarget, type Workspace, type Host } from '../shared/schema'
@@ -302,7 +302,9 @@ export function App() {
   return <div className={`app-shell platform-${platform}`}>
     <header className="titlebar">
       <div className="titlebar-start">
-        <button className="brand titlebar-brand" onClick={() => show('workspace')} aria-label="返回工作区">Postern<span className="brand-dot">.</span></button>
+        <button className="brand titlebar-brand" onClick={() => show('workspace')} aria-label="返回工作区">
+          <span className="brand-mark"><SquareTerminal size={21} strokeWidth={2} /></span><span className="brand-word">Postern</span>
+        </button>
         <button type="button" className="icon-btn sidebar-toggle" ref={sidebarToggleRef} aria-controls="host-sidebar" aria-expanded={sidebarOpen}
           aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'} title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
           onClick={() => {
@@ -317,7 +319,7 @@ export function App() {
         </div>
       </div>
       <div className="session-tabs" ref={tabsRef} role="tablist" aria-label="工作区与会话">
-        <button role="tab" aria-selected={view === 'workspace' && active === 'home'} className={`workspace-tab ${view === 'workspace' && active === 'home' ? 'active' : ''}`} onClick={() => { show('workspace') }}><BookOpen size={14} /><span>主机</span></button>
+        <button role="tab" aria-selected={view === 'workspace' && active === 'home'} className={`workspace-tab ${view === 'workspace' && active === 'home' ? 'active' : ''}`} onClick={() => { show('workspace') }}><PanelsTopLeft size={15} /><span>工作区</span></button>
         {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab" aria-selected={view === 'workspace' && active === session.id} tabIndex={0} className={`session-tab ${view === 'workspace' && active === session.id ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''}`} draggable
           onContextMenu={event => { event.preventDefault(); setTabMenu({ session, x: event.clientX, y: event.clientY, trigger: event.currentTarget }) }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); requestClose(session) } }}
@@ -334,9 +336,11 @@ export function App() {
           <IconButton label={`关闭 ${session.host.name} 会话`} onClick={event => { event.stopPropagation(); requestClose(session) }}><X size={12} /></IconButton>
         </div>)}
         <IconButton label="添加主机 / 新会话" className="new-tab-button" onClick={() => setHostForm('new')}><Plus size={15} /></IconButton>
-        <IconButton label="命令面板 (Ctrl+Shift+P)" className="new-tab-button" onClick={() => setPaletteOpen(true)}><Command size={15} /></IconButton>
         <div className="titlebar-drag" />
       </div>
+      <button type="button" className="palette-trigger" aria-label={`命令面板 (${platform === 'darwin' ? '⌘⇧P' : 'Ctrl+Shift+P'})`} onClick={() => setPaletteOpen(true)}>
+        <Search size={15} /><span>命令面板</span><kbd>{platform === 'darwin' ? '⌘ ⇧ P' : 'Ctrl ⇧ P'}</kbd>
+      </button>
       {isDesktop && platform !== 'darwin' && <div className="window-controls"><button aria-label="最小化" onClick={() => api.window('minimize')}><Minus size={13} /></button><button aria-label="最大化或还原" onClick={() => api.window('maximize')}><Maximize2 size={11} /></button><button className="window-close" aria-label="关闭应用" onClick={() => api.window('close')}><X size={14} /></button></div>}
     </header>
     <div className="app-body">
@@ -357,7 +361,7 @@ export function App() {
         onMenu={openHostMenu}
       />
       <main className="main-content" inert={drawerOpen}>
-        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
+        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
         <div className={`terminals ${splitActive ? 'split' : ''} theme-${workspace.settings.terminalTheme}`} hidden={view !== 'workspace' || active === 'home'}>{sessions.map(session => <TerminalPane key={session.id} session={session} platform={platform} active={view === 'workspace' && active === session.id} visible={splitActive ? !!splitIds?.includes(session.id) : view === 'workspace' && active === session.id} splitOrder={splitActive && splitIds ? splitIds.indexOf(session.id) + 1 : undefined} settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste} onFocus={() => focusSession(session.id)} onToggleSplit={toggleSplit} onReconnect={session => reconnect(session)} onFiles={() => show('files')} />)}</div>
         <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
         <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitIds(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
@@ -369,7 +373,7 @@ export function App() {
         </PagePanel>)}
       </main>
     </div>
-    <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitIds(null)}>退出</button></span>}<button className="statusbar-hint" onClick={() => setPaletteOpen(true)}>命令面板 · {platform === 'darwin' ? '⌘⇧P' : 'Ctrl+Shift+P'}</button>{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
+    <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitIds(null)}>退出</button></span>}{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={`${tabMenu.session.host.username}@${tabMenu.session.host.address}:${tabMenu.session.host.port}`} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>

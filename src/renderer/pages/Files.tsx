@@ -148,7 +148,7 @@ function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
   }
   return <div className="page files-page">
     <PageHeader title="SFTP 文件" action={<div className="header-actions">{selected.length > 0 ? <><span className="selection-count">已选择 {selected.length} 项</span><Button disabled={!canDownload} title={canDownload ? undefined : '文件夹暂不支持批量下载'} onClick={() => void download(selectedFiles)}><Download size={14} />下载</Button>{selected.length === 1 && <Button onClick={() => setRenaming(selectedFiles[0])}><Pencil size={14} />重命名</Button>}<Button variant="danger" onClick={() => setDeleting(selectedFiles)}><Trash2 size={14} />删除</Button></> : <><Button onClick={() => setCreating({ path })} disabled={!connected}><FolderPlus size={15} />新建文件夹</Button><Button variant="primary" disabled={!connected} onClick={() => void upload()}><ArrowUpFromLine size={15} />上传文件</Button></>}</div>} />
-    {!connected ? <Empty icon={<FolderOpen size={33} strokeWidth={1} />} title="尚未连接主机" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} /> : <>
+    {!connected ? <Empty icon={<FolderOpen size={33} strokeWidth={1} />} title="尚未连接主机" description="连接后即可浏览远程目录、上传和下载文件。" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} /> : <>
       <div className="file-toolbar">
         <IconButton label="上级目录" disabled={path === '/'} onClick={() => void load(path.split('/').slice(0, -1).join('/') || '/')}><ArrowUp size={16} /></IconButton>
         <form onSubmit={event => { event.preventDefault(); void load(draft.startsWith('/') ? draft : '/' + draft) }}><Folder size={15} /><input aria-label="远程目录路径" value={draft} onChange={event => setDraft(event.target.value)} /></form>
@@ -157,15 +157,25 @@ function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="file-table-wrap"><table className="file-table">
-        <thead><tr><th className="file-check"><input type="checkbox" aria-label="全选文件" checked={files.length > 0 && selected.length === files.length} onChange={toggleAll} /></th><th>文件名</th><th>权限</th><th>大小</th><th>修改时间</th><th /></tr></thead>
-        <tbody ref={listRef}>{files.map(file => <tr key={`${path}/${file.name}`} data-motion-key={`${path}/${file.name}`} className={selected.includes(file.name) ? 'selected' : ''}>
-          <td className="file-check"><input type="checkbox" aria-label={`选择 ${file.name}`} checked={selected.includes(file.name)} onChange={() => toggle(file.name)} /></td>
-          <td><button className="file-name" title={file.isDirectory ? '打开文件夹' : '选择文件'} onClick={() => { if (file.isDirectory) void load(child(file.name)); else toggle(file.name) }}>{file.isSymlink ? <File size={17} className="accent" /> : file.isDirectory ? <Folder size={17} className="accent" /> : <File size={17} />}<span>{file.name}{file.isSymlink && <small className="symlink-mark">链接</small>}</span></button></td>
-          <td className="mono">{permissions(file)}</td>
-          <td>{file.isDirectory ? '—' : formatBytes(file.size)}</td>
-          <td>{new Date(file.modified * 1000).toLocaleString('zh-CN')}</td>
-          <td>{!file.isDirectory && <IconButton label={`下载 ${file.name}`} onClick={() => void download([file])}><Download size={15} /></IconButton>}</td>
-        </tr>)}</tbody>
+        <thead><tr><th className="file-check"><input type="checkbox" aria-label="全选文件" checked={files.length > 0 && selected.length === files.length} onChange={toggleAll} /></th><th>文件名</th><th>权限</th><th>大小</th><th>修改时间</th><th aria-label="操作" /></tr></thead>
+        <tbody ref={listRef}>{files.map(file => {
+          const mode = permissions(file)
+          const modified = new Date(file.modified * 1000).toLocaleString('zh-CN')
+          return <tr key={`${path}/${file.name}`} data-motion-key={`${path}/${file.name}`} className={selected.includes(file.name) ? 'selected' : ''}>
+            <td className="file-check"><input type="checkbox" aria-label={`选择 ${file.name}`} checked={selected.includes(file.name)} onChange={() => toggle(file.name)} /></td>
+            <td>
+              <button className="file-name" title={file.isDirectory ? '打开文件夹' : '选择文件'} onClick={() => { if (file.isDirectory) void load(child(file.name)); else toggle(file.name) }}>
+                {file.isSymlink ? <File size={17} className="accent" /> : file.isDirectory ? <Folder size={17} className="accent" /> : <File size={17} />}
+                <span>{file.name}{file.isSymlink && <small className="symlink-mark">链接</small>}</span>
+              </button>
+              <small className="file-compact-meta"><span className="mono">{mode}</span><span>{modified}</span></small>
+            </td>
+            <td className="mono">{mode}</td>
+            <td>{file.isDirectory ? '—' : formatBytes(file.size)}</td>
+            <td>{modified}</td>
+            <td>{!file.isDirectory && <IconButton label={`下载 ${file.name}`} onClick={() => void download([file])}><Download size={15} /></IconButton>}</td>
+          </tr>
+        })}</tbody>
       </table></div>
       {!files.length && !busy && !error && <Empty icon={<FolderOpen size={28} />} title="此目录为空" />}
       <TransferQueue sessionId={session.id} />

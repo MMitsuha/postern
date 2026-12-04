@@ -1,11 +1,12 @@
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react'
-import { ArrowDown, ArrowUpRight, ChevronDown, ChevronRight, Copy, Pencil, Plus, Search, Server, Star, TerminalSquare, Trash2 } from 'lucide-react'
+import { ArrowDown, ArrowDownUp, ArrowUpRight, Cable, ChevronDown, Copy, FileInput, Folder, Pencil, Plus, Search, Server, Star, Terminal, TerminalSquare, Trash2 } from 'lucide-react'
 import type { Host, Workspace } from '../../shared/schema'
 import { formatSshCommand, type CommandShell } from '../../shared/ssh-command'
 import { useListMotion } from '../motion'
 import type { Notify } from '../types'
 import type { HostMenuAnchor } from './HostSidebar'
-import { Button, Empty, IconButton, PageHeader } from './ui'
+import { Button, Empty, IconButton } from './ui'
+import './collection.css'
 
 interface CollectionProps {
   workspace: Workspace
@@ -14,6 +15,7 @@ interface CollectionProps {
   select: (id: string) => void
   connect: (host: Host) => void
   add: () => void
+  importConfig?: () => void
   edit: (host: Host) => void
   remove: (host: Host) => void
   favorite: (host: Host) => void
@@ -26,29 +28,38 @@ function groupName(host: Host) {
   return host.group || '未分组'
 }
 
-function visibleHosts(hosts: Host[], filter: string, query: string, sortByName: boolean) {
-  const search = query.toLowerCase()
-  if (filter === 'all' && !search && !sortByName) return hosts
+function visibleHosts(hosts: Host[], favoritesOnly: boolean, group: string, query: string, sortByName: boolean) {
+  const search = query.trim().toLowerCase()
+  if (!favoritesOnly && !group && !search && !sortByName) return hosts
 
   const matches = hosts.filter(host => {
-    const matchesFilter = filter === 'all' || (filter === 'favorites' && host.favorite) || groupName(host) === filter
+    const matchesFilter = (!favoritesOnly || host.favorite) && (!group || groupName(host) === group)
     if (!matchesFilter || !search) return matchesFilter
     return `${host.name} ${host.address} ${host.username} ${host.group}`.toLowerCase().includes(search)
   })
   return sortByName ? matches.sort((a, b) => a.name.localeCompare(b.name)) : matches
 }
 
-export function Collection({ workspace, shell, selected, select, connect, add, edit, remove, favorite, connectedHostIds, notify, onMenu }: CollectionProps) {
-  const [filter, setFilter] = useState('all')
+export function Collection({ workspace, shell, selected, select, connect, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu }: CollectionProps) {
+  const [favoritesOnly, setFavoritesOnly] = useState(false)
+  const [group, setGroup] = useState('')
   const [query, setQuery] = useState('')
   const [sortByName, setSortByName] = useState(false)
   const groups = useMemo(() => new Set(workspace.hosts.map(groupName)), [workspace.hosts])
-  const hosts = useMemo(() => visibleHosts(workspace.hosts, filter, query, sortByName), [workspace.hosts, filter, query, sortByName])
+  const activeGroup = groups.has(group) ? group : ''
+  const hosts = useMemo(() => visibleHosts(workspace.hosts, favoritesOnly, activeGroup, query, sortByName), [workspace.hosts, favoritesOnly, activeGroup, query, sortByName])
   const rowKeys = useMemo(() => hosts.map(host => host.id).join('|'), [hosts])
   const listRef = useListMotion<HTMLTableSectionElement>(rowKeys)
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const detailId = useId()
-  const filtering = Boolean(query) || filter !== 'all'
+  const filtering = Boolean(query.trim()) || favoritesOnly || Boolean(activeGroup)
+  const connectedCount = workspace.hosts.filter(host => connectedHostIds.has(host.id)).length
+  const groupCount = new Set(workspace.hosts.map(host => host.group).filter(Boolean)).size
+
+  function showAllHosts() {
+    setFavoritesOnly(false)
+    setGroup('')
+  }
 
   function openMenu(event: MouseEvent<HTMLDivElement> | KeyboardEvent<HTMLDivElement>) {
     if ('key' in event && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
@@ -70,75 +81,110 @@ export function Collection({ workspace, shell, selected, select, connect, add, e
 
   return <div className="collection-page" tabIndex={-1} onContextMenu={openMenu} onKeyDown={openMenu}>
     <div className="collection-main">
-      <PageHeader title="主机" action={<Button variant="primary" onClick={add}><Plus size={15} />添加主机</Button>} />
-      <div className="collection-tools">
-        <div className="filter-tabs">
-          <button className={filter === 'all' ? 'active' : ''} onClick={() => setFilter('all')}>全部主机<span>{workspace.hosts.length}</span></button>
-          <button className={filter === 'favorites' ? 'active' : ''} onClick={() => setFilter('favorites')}><Star size={12} />收藏</button>
-          <select aria-label="按分组筛选" value={groups.has(filter) ? filter : ''} onChange={e => setFilter(e.target.value || 'all')}>
-            <option value="">所有分组</option>
-            {Array.from(groups, group => <option key={group} value={group}>{group}</option>)}
-          </select>
+      <header className="collection-heading">
+        <div>
+          <h1>主机</h1>
+          <div className="collection-summary">
+            <span><Server size={14} />{workspace.hosts.length} 台主机</span>
+            <span><Folder size={14} />{groupCount} 个分组</span>
+            <span><Cable size={14} />{connectedCount} 台已连接</span>
+          </div>
         </div>
-        <div className="collection-search">
-          <Search size={14} />
-          <input id="collection-search" aria-label="搜索工作区主机" placeholder="搜索主机…" value={query} onChange={e => setQuery(e.target.value)} />
-          <kbd>/</kbd>
+        {(workspace.hosts.length > 0 || filtering) && <Button variant="primary" onClick={add}><Plus size={16} />添加主机</Button>}
+      </header>
+      <div className="host-inventory">
+        <div className="collection-tools">
+          <div className="host-filters">
+            <button aria-pressed={!favoritesOnly} onClick={showAllHosts}>全部主机</button>
+            <button aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}><Star size={14} />收藏</button>
+          </div>
+          <div className="collection-query">
+            <select aria-label="按分组筛选" value={activeGroup} onChange={e => setGroup(e.target.value)}>
+              <option value="">所有分组</option>
+              {Array.from(groups, group => <option key={group} value={group}>{group}</option>)}
+            </select>
+            <div className="collection-search">
+              <Search size={14} />
+              <input type="search" id="collection-search" aria-label="搜索工作区主机" placeholder="搜索名称或地址" value={query} onChange={e => setQuery(e.target.value)} />
+              <kbd>/</kbd>
+            </div>
+          </div>
         </div>
-      </div>
-      <div className="host-table-wrapper">
-        <table className="host-table">
-          <thead><tr>
-            <th className="host-index-heading">#</th>
-            <th><button onClick={() => setSortByName(previous => !previous)}>主机名称{sortByName && <ArrowDown size={11} />}</button></th>
-            <th>地址 / 用户名</th><th>分组</th><th />
-          </tr></thead>
-          <tbody ref={listRef}>
-            {hosts.map((host, index) => {
-              const expanded = host.id === expandedId
-              return <Fragment key={host.id}>
-                <tr data-motion-key={host.id} data-menu-host={host.id} title="双击连接 · 右键查看操作" className={selected === host.id ? 'selected' : ''}
-                  onClick={() => select(host.id)} onDoubleClick={() => connect(host)}>
-                  <td className="host-index">{String(index + 1).padStart(2, '0')}</td>
-                  <td>
-                    <button className="host-name" aria-haspopup="menu" onClick={() => select(host.id)}>
-                      <span className={`status-dot ${connectedHostIds.has(host.id) ? 'online' : ''}`} />
-                      <strong>{host.name}</strong>
-                      {host.favorite && <Star size={10} className="star-filled" />}
-                    </button>
-                    {host.note && <span className="host-table-note">{host.note}</span>}
-                  </td>
-                  <td>
-                    <span className="mono address">{host.address}</span>
-                    <span className="host-user">{host.username} <span>·</span> :{host.port}</span>
-                  </td>
-                  <td><span className={`group-tag ${host.group.toLowerCase()}`}>{groupName(host)}</span></td>
-                  <td><div className="host-row-actions">
-                    <IconButton label={`${expanded ? '收起' : '展开'} ${host.name} 的详情`} aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
-                      onDoubleClick={event => event.stopPropagation()}
-                      onClick={event => {
-                        event.stopPropagation()
-                        select(host.id)
-                        setExpandedId(expanded ? null : host.id)
-                      }}>
-                      {expanded ? <ChevronDown size={15} /> : <ChevronRight size={15} />}
-                    </IconButton>
-                    <IconButton label={`连接 ${host.name}`} onClick={event => { event.stopPropagation(); connect(host) }}>
-                      <ArrowUpRight size={17} />
-                    </IconButton>
-                  </div></td>
-                </tr>
-                {expanded && <tr className="host-detail-row" data-menu-host={host.id}>
-                  <td colSpan={5}>
-                    <HostDetails host={host} id={detailId} workspace={workspace} shell={shell} connect={connect} edit={edit}
-                      favorite={favorite} remove={remove} notify={notify} />
-                  </td>
-                </tr>}
-              </Fragment>
-            })}
-          </tbody>
-        </table>
-        {!hosts.length && <Empty icon={<Server size={28} />} title={filtering ? '没有找到主机' : '暂无主机'} description={filtering ? '试试其他关键词或分组。' : undefined} />}
+        <div className="host-table-wrapper">
+          {hosts.length > 0 && <table className="host-table" aria-label="主机列表">
+            <thead><tr>
+              <th scope="col" aria-sort={sortByName ? 'ascending' : 'none'}><button onClick={() => setSortByName(previous => !previous)}>主机名称{sortByName ? <ArrowDown size={12} /> : <ArrowDownUp size={12} />}</button></th>
+              <th scope="col" className="endpoint-cell">连接地址</th><th scope="col" className="group-cell">分组</th><th scope="col" className="state-cell">会话状态</th><th scope="col">操作</th>
+            </tr></thead>
+            <tbody ref={listRef}>
+              {hosts.map(host => {
+                const expanded = host.id === expandedId
+                const online = connectedHostIds.has(host.id)
+                return <Fragment key={host.id}>
+                  <tr data-motion-key={host.id} data-menu-host={host.id} title="双击连接 · 右键查看操作" className={selected === host.id ? 'selected' : ''}
+                    onClick={() => select(host.id)} onDoubleClick={() => connect(host)}>
+                    <td>
+                      <div className="host-identity">
+                        <button className="host-name" aria-haspopup="menu" aria-description={online ? '已连接' : '未连接'} onClick={() => select(host.id)}>
+                          <span className="host-symbol" aria-hidden="true"><Server size={17} /><i className={`status-dot ${online ? 'online' : ''}`} /></span>
+                          <strong>{host.name}</strong>
+                          {host.favorite && <Star size={10} className="star-filled" />}
+                        </button>
+                        {host.note && <span className="host-table-note">{host.note}</span>}
+                        <span className="host-mobile-address">{host.username}@{host.address}:{host.port}</span>
+                      </div>
+                    </td>
+                    <td className="endpoint-cell">
+                      <span className="mono address">{host.address}</span>
+                      <span className="host-user">{host.username} · {host.port}</span>
+                    </td>
+                    <td className="group-cell"><span className="group-tag">{groupName(host)}</span></td>
+                    <td className="state-cell"><span className={`host-state ${online ? 'connected' : ''}`}>{online ? '已连接' : '未连接'}</span></td>
+                    <td><div className="host-row-actions">
+                      <button className="host-connect" aria-label={`连接 ${host.name}`} onDoubleClick={event => event.stopPropagation()} onClick={event => { event.stopPropagation(); connect(host) }}>
+                        连接<ArrowUpRight size={14} />
+                      </button>
+                      <IconButton label={`${expanded ? '收起' : '展开'} ${host.name} 的详情`} aria-expanded={expanded} aria-controls={expanded ? detailId : undefined}
+                        onDoubleClick={event => event.stopPropagation()}
+                        onClick={event => {
+                          event.stopPropagation()
+                          select(host.id)
+                          setExpandedId(expanded ? null : host.id)
+                        }}>
+                        <ChevronDown size={15} />
+                      </IconButton>
+                    </div></td>
+                  </tr>
+                  {expanded && <tr className="host-detail-row" data-menu-host={host.id}>
+                    <td colSpan={5}>
+                      <HostDetails host={host} id={detailId} online={online} workspace={workspace} shell={shell} connect={connect} edit={edit}
+                        favorite={favorite} remove={remove} notify={notify} />
+                    </td>
+                  </tr>}
+                </Fragment>
+              })}
+            </tbody>
+          </table>}
+          {!hosts.length && (filtering ? <Empty icon={<Search size={24} />} title="没有找到主机" description="试试其他名称、地址或分组。"
+            action={<Button onClick={() => { showAllHosts(); setQuery('') }}>清除筛选</Button>} /> :
+            <div className="host-welcome">
+              <div className="host-blueprint" aria-hidden="true">
+                <div className="network-sketch">
+                  <div className="network-terminal"><span /><Terminal size={32} strokeWidth={1.75} /></div>
+                  <i className="network-line" />
+                  <div className="network-server"><i /><i /><i /></div>
+                </div>
+              </div>
+              <div className="host-welcome-copy">
+                <h2>暂无主机</h2>
+                <p>保存服务器地址和登录信息，即可从这里发起 SSH 连接。</p>
+                <div className="welcome-actions">
+                  <Button variant="primary" onClick={add}><Plus size={15} />添加第一台主机</Button>
+                  {importConfig && <Button onClick={importConfig}><FileInput size={15} />导入 SSH 配置</Button>}
+                </div>
+              </div>
+            </div>)}
+        </div>
       </div>
     </div>
   </div>
@@ -147,9 +193,10 @@ export function Collection({ workspace, shell, selected, select, connect, add, e
 type HostDetailsProps = Pick<CollectionProps, 'workspace' | 'shell' | 'connect' | 'edit' | 'remove' | 'favorite' | 'notify'> & {
   host: Host
   id: string
+  online: boolean
 }
 
-function HostDetails({ host, id, workspace, shell, connect, edit, remove, favorite, notify }: HostDetailsProps) {
+function HostDetails({ host, id, online, workspace, shell, connect, edit, remove, favorite, notify }: HostDetailsProps) {
   function copyCommand() {
     void navigator.clipboard.writeText(formatSshCommand(host, shell))
       .then(() => notify('SSH 命令已复制'))
@@ -159,6 +206,7 @@ function HostDetails({ host, id, workspace, shell, connect, edit, remove, favori
   return <section className="host-detail" id={id} aria-label={`${host.name} 的详情`}>
     {host.note && <p className="detail-description">{host.note}</p>}
     <dl className="host-facts">
+      <div><dt>会话状态</dt><dd><span className={`host-state ${online ? 'connected' : ''}`}>{online ? '已连接' : '未连接'}</span></dd></div>
       <div><dt>主机地址</dt><dd className="mono">{host.address}</dd></div>
       <div><dt>端口</dt><dd className="mono">{host.port}</dd></div>
       <div><dt>用户名</dt><dd>{host.username}</dd></div>

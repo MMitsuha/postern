@@ -1,15 +1,13 @@
 import ReactDOM from 'react-dom/client'
-import '@fontsource/cormorant-garamond/latin-400.css'
-import '@fontsource/cormorant-garamond/latin-400-italic.css'
-import '@fontsource/cormorant-garamond/latin-600.css'
 import '@fontsource/lora/latin-400.css'
 import '@fontsource/lora/latin-500.css'
 import '@fontsource/ibm-plex-mono/latin-400.css'
 import '@fontsource/ibm-plex-mono/latin-500.css'
-import { App } from './App'
 import { ErrorBoundary } from './ErrorBoundary'
 import './styles.css'
+import './pages/tools.css'
 import './motion.css'
+import { App } from './App'
 
 window.addEventListener('error', event => {
   window.postern?.logError(`window error: ${event.message}\n${event.error?.stack ?? ''}`)

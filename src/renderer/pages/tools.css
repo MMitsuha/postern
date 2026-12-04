@@ -1,0 +1,247 @@
+/* Shared content surfaces for management pages. */
+.page > .empty,
+.identity-layout,
+.backup-inventory,
+.backup-local,
+.cloud-operation,
+.forward-list,
+.file-table-wrap,
+.snippet-list:not(:empty),
+.settings-section {
+  background: var(--white);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+
+.page > .empty {
+  min-height: 276px;
+  justify-content: center;
+  padding: 38px 22px;
+}
+.page > .empty .empty-icon {
+  width: 56px;
+  height: 56px;
+  display: grid;
+  place-items: center;
+  margin-bottom: 16px;
+  background: var(--brass-light);
+  border: 1px solid var(--brass-soft);
+  border-radius: 15px;
+  color: var(--brass-dark);
+}
+.page > .empty h3 { font: 650 19px/1.45 var(--heading); }
+.page > .empty p { margin-top: 7px; font-size: 13px; line-height: 1.65; }
+.page > .empty .btn { margin-top: 20px; }
+.page .section-caption { font-size: 12px; letter-spacing: 0; font-weight: 600; }
+.page :is(.header-actions, .settings-inline) { flex-wrap: wrap; }
+.page .header-actions { row-gap: 6px; }
+
+/* The settings title keeps Save within reach on longer forms. */
+.settings-page > .page-heading {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding-block: 10px 12px;
+  margin-top: -10px;
+  background: var(--paper);
+}
+.settings-section {
+  grid-template-columns: minmax(140px, 21%) minmax(0, 1fr);
+  gap: clamp(20px, 3vw, 48px);
+  margin-bottom: 14px;
+  padding: 22px clamp(18px, 2.5vw, 32px);
+}
+.settings-label { align-items: flex-start; gap: 10px; padding-top: 2px; }
+.settings-label > svg { margin-top: 2px; }
+.settings-label h3 { font: 650 17px/1.4 var(--heading); }
+.settings-content { width: 100%; max-width: 720px; gap: 18px; }
+.settings-content > .field { max-width: 420px; }
+.settings-content .theme-options { flex-direction: row; gap: 10px; }
+.theme-option { background: var(--paper); }
+.theme-option.selected { box-shadow: 0 0 0 1px var(--brass); }
+.theme-option-label { font: 550 12px/1.5 var(--utility); padding: 7px 6px 3px; }
+.theme-option .theme-mini { min-height: 70px; border-radius: var(--small-radius); }
+.settings-content .setting-toggle,
+.settings-inline strong { font-size: 14px; line-height: 1.55; }
+.setting-toggle strong, .settings-inline strong { font-weight: 550; }
+.setting-toggle > span, .settings-inline > div { gap: 3px; }
+.setting-toggle > input { flex: none; }
+.settings-content .setting-toggle + .setting-toggle {
+  padding-top: 14px;
+  border-top: 1px solid var(--line-soft);
+}
+.settings-content :is(.setting-toggle small, .settings-inline small, .field-hint, .update-card small) {
+  font-size: 12px;
+  line-height: 1.65;
+}
+.settings-actions .btn, .sync-actions .btn { font-size: 12px; }
+.shortcut-list { gap: 0; }
+.shortcut-list > div {
+  align-items: center;
+  gap: 12px;
+  min-height: 37px;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 13px;
+}
+.shortcut-list > div:last-child { border: 0; }
+.shortcut-list kbd { font-size: 11px; background: var(--paper); }
+.known-host-list code, .known-host-list span { font-size: 11px; overflow-wrap: anywhere; }
+.settings-about { margin-top: 22px; font-size: 12px; }
+
+/* Use the same field, section and action hierarchy in every editor. */
+.modal { background: var(--white); border-radius: 12px; scroll-padding-bottom: 80px; }
+.modal::backdrop { background: rgb(17 24 43 / 48%); backdrop-filter: blur(3px); }
+.modal-head { align-items: center; padding: 21px 25px; }
+.modal-head h2 { font: 650 22px/1.4 var(--heading); }
+.modal-head p { margin-top: 6px; font-size: 13px; line-height: 1.6; }
+.modal-head .icon-btn { margin: 0; }
+.modal-wide { width: 640px; }
+.form-body { gap: 16px; padding: 20px 25px 0; }
+.form-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.address-grid { grid-template-columns: minmax(0, 1fr) 94px; }
+.field-label { font-size: 13px; font-weight: 550; }
+.field-hint, .inline-note { font-size: 12px; line-height: 1.65; }
+.field :is(input:not([type="range"]):not([type="color"]), select, textarea) {
+  background: var(--white);
+  font-size: 13px;
+}
+.form-error { font-size: 13px; }
+.check-label { font-size: 13px; }
+.check-label input { margin: 0; }
+.segmented { background: var(--paper); }
+.segmented button { font-size: 12px; }
+.segmented button.active { background: var(--brass-soft); font-weight: 600; }
+.modal-actions { padding: 14px 25px; background: var(--white); flex-wrap: wrap; }
+.form-body > .modal-actions {
+  position: sticky;
+  z-index: 1;
+  bottom: 0;
+  margin: 4px -25px 0;
+}
+.host-editor-section {
+  display: grid;
+  gap: 14px;
+  border-top: 1px solid var(--line);
+  padding-top: 16px;
+}
+.host-editor-section h3 { display: flex; align-items: center; gap: 8px; font-size: 15px; }
+.host-editor-section h3 svg { color: var(--brass); }
+.host-group-fields .check-label { align-self: end; min-height: 38px; }
+.host-editor-section .agent-hint { margin-top: -9px; }
+
+/* Identity and command collections. */
+.identity-layout { overflow: hidden; }
+.identity-index { background: var(--surface); padding-block: 6px; }
+.identity-index-item { min-height: 58px; }
+.identity-index-item.selected { background: var(--white); box-shadow: inset 3px 0 var(--brass); }
+.identity-index-item strong { font-size: 15px; }
+.identity-index-item small { font-size: 12px; }
+.identity-folio { min-width: 0; padding: clamp(18px, 2.5vw, 32px); }
+.identity-folio h2 { font-size: 24px; font-weight: 650; }
+.identity-meta { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.identity-meta strong { font-size: 13px; overflow-wrap: anywhere; }
+.identity-meta span, .folio-footer .btn { font-size: 12px; }
+.identity-folio .code-block { font-size: 12px; background: var(--paper); }
+.identity-folio .fingerprint { font-size: 11px; }
+
+.snippet-tools {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-bottom: 14px;
+}
+.snippet-tools .search-input {
+  padding-left: 10px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--white);
+}
+.snippet-tools .search-input:focus-within { outline: 2px solid var(--brass); }
+.snippet-tools input { font-size: 13px; min-height: 35px; outline: 0; }
+.result-count { font-size: 13px; }
+.snippet-row { padding: 16px 18px; gap: 16px; }
+.snippet-row:last-child { border: 0; }
+.snippet-content h3 { font-family: var(--utility); font-size: 16px; font-weight: 600; overflow-wrap: anywhere; }
+.snippet-content code { font-size: 12px; color: var(--body-ink); }
+.snippet-content .tag { display: inline-flex; font-size: 11px; }
+.snippet-actions { flex-wrap: wrap; }
+.snippet-actions .btn { font-size: 12px; }
+
+/* Backup inventory, transfer tables and active tunnels. */
+.backup-inventory { padding: 18px 20px; margin-bottom: 16px; }
+.backup-inventory dt { font-size: 12px; }
+.backup-inventory dd { font-size: 25px; margin-top: 4px; }
+.backup-local { padding-inline: 20px; }
+.backup-local .backup-operation:last-child { border-bottom: 0; }
+.backup-operation { padding-block: 21px; gap: 16px; }
+.backup-operation h2 { font-weight: 650; font-size: 16px; }
+.backup-operation p, .cloud-meta { font-size: 13px; line-height: 1.65; }
+.cloud-operation { padding: 20px; margin-block: 16px 8px; flex-wrap: wrap; }
+.cloud-operation > div:first-child { flex: 1 1 300px; }
+.cloud-actions { max-width: 100%; justify-content: flex-start; }
+.cloud-actions .btn { font-size: 12px; }
+
+.context-session { font-size: 12px; }
+.context-session select { min-width: 0; font-size: 12px; }
+.file-toolbar { padding: 0 0 14px; border: 0; }
+.file-toolbar form { min-width: 0; }
+.file-toolbar input, .file-name { font-size: 13px; }
+.file-toolbar .tag { max-width: 36%; overflow: hidden; text-overflow: ellipsis; display: block; }
+.file-table thead { background: var(--surface); }
+.file-table th { font-size: 12px; padding-block: 11px; }
+.file-table td { font-size: 12px; }
+.file-name { color: var(--ink); }
+.file-compact-meta { display: none; }
+.file-status, .selection-count, .transfer-name span { font-size: 11px; }
+.transfer-name strong { font-size: 13px; }
+.transfer-row { grid-template-columns: minmax(0,1fr) minmax(42px,22%) 30px; }
+
+.forward-row { gap: 16px; padding: 18px 20px; }
+.forward-row:first-child { border-top: 0; }
+.forward-symbol {
+  display: grid;
+  place-items: center;
+  width: 40px;
+  height: 40px;
+  border-radius: var(--radius);
+  background: var(--brass-light);
+}
+.forward-row > div:nth-child(2) { min-width: 0; }
+.forward-route { font-size: 14px; margin: 6px 0 2px; overflow-wrap: anywhere; }
+.live-indicator { font-size: 11px; }
+
+@media (max-width: 1050px) {
+  .settings-section { grid-template-columns: 1fr; gap: 15px; }
+}
+@media (max-width: 800px) {
+  .identity-folio { padding: 20px; }
+  .file-compact-meta { display: flex; flex-wrap: wrap; gap: 3px 9px; margin: 4px 0 0 28px; color: var(--muted); font-size: 11px; }
+  .file-table th:nth-child(5), .file-table td:nth-child(5) { display: none; }
+  .backup-operation { align-items: flex-start; }
+  .cloud-operation > div:first-child { flex: auto; }
+}
+@media (max-width: 600px) {
+  .page .page-heading .btn { font-size: 12px; }
+  .settings-section { padding: 16px; }
+  .settings-content .theme-options { gap: 6px; }
+  .theme-option .theme-mini { padding-inline: 5px; }
+  .terminal-color-fields { gap: 8px; }
+  .settings-actions .btn { white-space: normal; text-align: left; }
+  .settings-page > .page-heading { gap: 8px; }
+  .modal-head { padding: 17px; }
+  .form-body { padding: 16px 17px 0; }
+  .form-body > .modal-actions { margin-inline: -17px; padding-inline: 17px; }
+  .modal-actions { padding: 12px 17px; }
+  .form-grid:not(.address-grid), .settings-content .form-grid { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .host-group-fields .check-label { min-height: 25px; }
+  .identity-meta { grid-template-columns: 1fr; gap: 9px; padding-block: 12px; }
+  .identity-meta > div { border: 0; padding: 0; flex-direction: row; justify-content: space-between; }
+  .snippet-row { flex-direction: column; align-items: stretch; gap: 10px; }
+  .snippet-actions { margin-left: 0; }
+  .backup-operation { padding-block: 17px; }
+  .backup-inventory > div { padding-inline: 12px; }
+  .forward-symbol { display: none; }
+  .context-session { padding-inline: 17px; }
+}
