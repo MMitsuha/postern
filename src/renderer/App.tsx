@@ -13,6 +13,8 @@ import { HostSidebar, type HostMenuAnchor } from './components/HostSidebar'
 import { HostForm } from './components/HostForm'
 import { Collection } from './components/Collection'
 import { TerminalPane } from './components/TerminalPane'
+import { SplitSessionDialog, type SplitPair } from './components/SplitSessionDialog'
+import { SESSION_DRAG_TYPE, type SplitEdge } from './split-drop'
 import { PagePanel } from './components/PagePanel'
 import { useListMotion } from './motion'
 import { useNavigation } from './navigation'
@@ -29,6 +31,8 @@ import { ForwardsPage } from './pages/Forwards'
 
 type PromptRequest = Extract<SessionEvent, { type: 'prompt' }>
 type Notice = { title: string; lines: string[] }
+type SplitAnchor = { sessionId: string; edge: SplitEdge }
+type SplitLayout = { ids: SplitPair; direction?: 'rows' | 'columns' }
 
 const compactSidebar = window.matchMedia('(max-width: 760px)')
 
@@ -46,7 +50,10 @@ export function App() {
   const view = route.view, active = route.sessionId ?? 'home'
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
-  const [splitIds, setSplitIds] = useState<[string, string] | null>(null)
+  const [splitLayout, setSplitLayout] = useState<SplitLayout | null>(null)
+  const splitIds = splitLayout?.ids
+  const [draggedSessionId, setDraggedSessionId] = useState<string | null>(null)
+  const [splitDraft, setSplitDraft] = useState<SplitPair | null>(null)
   const [compact, setCompact] = useState(compactSidebar.matches)
   const [desktopSidebarOpen, setDesktopSidebarOpen] = useState(true)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -62,7 +69,9 @@ export function App() {
     setDrawerOpen(false)
     sidebarToggleRef.current?.focus({ preventScroll: true })
   }, [])
-  const [hostForm, setHostForm] = useState<Host | 'new' | null>(null), [deleteHost, setDeleteHost] = useState<Host | null>(null), [passwordHost, setPasswordHost] = useState<Host | null>(null), [closeSession, setCloseSession] = useState<Session | null>(null)
+  const [hostForm, setHostForm] = useState<Host | 'new' | null>(null), [deleteHost, setDeleteHost] = useState<Host | null>(null), [closeSession, setCloseSession] = useState<Session | null>(null)
+  const [passwordRequest, setPasswordRequest] = useState<{ host: Host; split?: SplitAnchor } | null>(null)
+  const passwordHost = passwordRequest?.host
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const [multilineSnippet, setMultilineSnippet] = useState<string | null>(null)
   const [hostMenu, setHostMenu] = useState<HostMenuAnchor | null>(null)
@@ -70,7 +79,7 @@ export function App() {
   const [bulkClose, setBulkClose] = useState<Session[] | null>(null)
   const [prompts, setPrompts] = useState<PromptRequest[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false), [notice, setNotice] = useState<Notice | null>(null)
-  const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, (text: string) => void>()), drag = useRef('')
+  const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, (text: string) => void>())
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { setToast({ message, type }); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), type === 'error' ? 9000 : 4000) }, [])
   useEffect(() => {
     void api.initialize().then(result => {
@@ -82,7 +91,7 @@ export function App() {
     if (!passwordHost) return
     const host = workspace?.hosts.find(item => item.id === passwordHost.id)
     if (host && sameConnectionTarget(host, passwordHost)) return
-    setPasswordHost(null)
+    setPasswordRequest(null)
     notify('主机连接配置已更改，请重新选择主机。', 'error')
   }, [workspace, passwordHost, notify])
   useEffect(() => api.onSession(event => {
@@ -137,7 +146,7 @@ export function App() {
     document.title = view === 'workspace' && session ? `${session.host.name} — Postern` : 'Postern'
   }, [active, sessions, view])
   useEffect(() => {
-    if (splitIds && splitIds.some(id => !sessions.some(session => session.id === id))) setSplitIds(null)
+    if (splitIds && splitIds.some(id => !sessions.some(session => session.id === id))) setSplitLayout(null)
   }, [sessions, splitIds])
   function pasteSnippet(command: string) {
     if (!currentSession) return
@@ -147,38 +156,67 @@ export function App() {
     notify('命令已插入终端')
     setMultilineSnippet(null)
   }
-  function createSession(host: Host, password?: string) {
-    if (sessions.length >= 20) { notify('最多打开 20 个会话，请先关闭一个会话。', 'error'); return }
-    const id = crypto.randomUUID()
-    setSessions(list => [...list, { id, host, password, status: 'connecting' }]); setToolSessionId(id); navigate('workspace', id); setSelected(host.id)
+  function showSplit(layout: SplitLayout, focusId: string) {
+    if (window.innerWidth < 1200) setSidebarOpen(false)
+    setSplitLayout(layout)
+    navigate('workspace', focusId)
   }
-  function connect(host: Host) {
+  function placeBeside(anchor: SplitAnchor, incomingId: string) {
+    const { sessionId, edge } = anchor
+    const first = edge === 'left' || edge === 'top'
+    showSplit({
+      ids: first ? [incomingId, sessionId] : [sessionId, incomingId],
+      direction: edge === 'left' || edge === 'right' ? 'columns' : 'rows'
+    }, incomingId)
+  }
+  function createSession(host: Host, password?: string, split?: SplitAnchor) {
+    if (sessions.length >= 20) { notify('最多打开 20 个会话，请先关闭一个会话。', 'error'); return }
+    if (split && !sessions.some(session => session.id === split.sessionId)) { notify('分屏的原会话已关闭。', 'error'); return }
+    const id = crypto.randomUUID()
+    setSessions(list => [...list, { id, host, password, status: 'connecting' }])
+    setToolSessionId(id)
+    setSelected(host.id)
+    if (split) placeBeside(split, id)
+    else navigate('workspace', id)
+  }
+  function connect(host: Host, split?: SplitAnchor) {
     if (!isDesktop) { notify('请在桌面应用中连接 SSH 主机。', 'error'); return }
-    if (!host.identityId) setPasswordHost(host); else createSession(host)
+    if (!host.identityId) setPasswordRequest({ host, split })
+    else createSession(host, undefined, split)
+  }
+  function dropOnTerminal(target: Session, edge: SplitEdge) {
+    setDraggedSessionId(null)
+    if (!draggedSessionId || !sessions.some(session => session.id === draggedSessionId)) return
+    const anchor = { sessionId: target.id, edge }
+    if (draggedSessionId !== target.id) {
+      placeBeside(anchor, draggedSessionId)
+      return
+    }
+    const host = workspace?.hosts.find(host => host.id === target.host.id)
+    if (!host || !sameConnectionTarget(host, target.host)) {
+      notify('原会话的连接配置已更改或移除，请从主机列表重新连接。', 'error')
+      return
+    }
+    connect(host, anchor)
   }
   function focusSession(id: string) {
-    if (splitIds && !splitIds.includes(id)) setSplitIds(null)
+    if (splitIds && !splitIds.includes(id)) setSplitLayout(null)
     if (view !== 'workspace' || active !== id) navigate('workspace', id)
   }
   function toggleSplit() {
-    if (splitIds) { setSplitIds(null); notify('已退出分屏'); return }
-    const primary = focusedSession
-    if (!primary) { notify('请先打开一个 SSH 会话。', 'error'); return }
-    const partner = sessions.find(session => session.id !== primary.id && session.status === 'connected') ?? sessions.find(session => session.id !== primary.id)
-    if (!partner) { notify('请先打开另一个会话，再进行分屏。', 'error'); return }
-    if (window.innerWidth < 1200) setSidebarOpen(false)
-    setSplitIds([primary.id, partner.id]); notify(`已与 ${partner.host.name} 分屏`)
+    if (splitActive) { setSplitLayout(null); notify('已退出分屏'); return }
+    if (!focusedSession) { notify('请先打开一个 SSH 会话。', 'error'); return }
+    setSplitDraft([focusedSession.id, ''])
   }
-  function openSplit(id: string) {
-    const primary = focusedSession
-    if (!primary || primary.id === id) return
-    if (window.innerWidth < 1200) setSidebarOpen(false)
-    setSplitIds([primary.id, id])
+  function confirmSplit() {
+    if (!splitDraft || splitDraft[0] === splitDraft[1] || !splitDraft.every(id => sessions.some(session => session.id === id))) return
+    setSplitDraft(null)
+    showSplit({ ids: splitDraft }, splitDraft[0])
   }
   function removeSession(session: Session, navigateAway = true) {
     const partner = splitIds?.find(id => id !== session.id)
     const wasSplit = !!splitIds?.includes(session.id)
-    if (wasSplit) setSplitIds(null)
+    if (wasSplit) setSplitLayout(null)
     void api.disconnect(session.id).catch(e => notify(errorMessage(e), 'error'))
     setSessions(list => list.filter(item => item.id !== session.id)); setForwards(list => list.filter(tunnel => tunnel.sessionId !== session.id))
     if (navigateAway && active === session.id) {
@@ -275,8 +313,8 @@ export function App() {
   const tabMenuItems: ContextMenuItem[] = tabMenu ? [
     ...(tabMenu.session.status === 'error' || tabMenu.session.status === 'closed' ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, onSelect: () => reconnect(tabMenu.session) }] : []),
     { id: 'duplicate', label: '在此主机上新开会话', icon: <Plus size={14} />, onSelect: () => connect(tabMenu.session.host) },
-    ...(focusedSession && focusedSession.id !== tabMenu.session.id ? [{ id: 'split-with', label: '在分屏中打开', icon: <Columns2 size={14} />, onSelect: () => openSplit(tabMenu.session.id) }] : []),
-    ...(splitIds ? [{ id: 'exit-split', label: '退出分屏', icon: <Columns2 size={14} />, onSelect: () => setSplitIds(null) }] : []),
+    ...(focusedSession && focusedSession.id !== tabMenu.session.id ? [{ id: 'split-with', label: '在分屏中打开', icon: <Columns2 size={14} />, onSelect: () => setSplitDraft([focusedSession.id, tabMenu.session.id]) }] : []),
+    ...(splitIds ? [{ id: 'exit-split', label: '退出分屏', icon: <Columns2 size={14} />, onSelect: () => setSplitLayout(null) }] : []),
     { id: 'close', label: '关闭会话', icon: <X size={14} />, separatorBefore: true, onSelect: () => requestClose(tabMenu.session) },
     ...(sessions.length > 1 ? [{ id: 'close-others', label: '关闭其他会话', icon: <X size={14} />, onSelect: () => setBulkClose(sessions.filter(session => session.id !== tabMenu.session.id)) }] : []),
     { id: 'close-all', label: '关闭全部会话', icon: <X size={14} />, danger: true, onSelect: () => setBulkClose([...sessions]) }
@@ -293,7 +331,7 @@ export function App() {
     { id: 'action-new-host', label: '添加主机', group: '操作', icon: <Plus size={15} />, run: () => setHostForm('new') },
     { id: 'action-import-config', label: '导入 OpenSSH 配置', group: '操作', icon: <Download size={15} />, run: () => void importConfig() },
     { id: 'action-import-hosts', label: '导入 known_hosts', group: '操作', icon: <FileKey size={15} />, run: () => void importKnownHosts() },
-    ...(focusedSession ? [{ id: 'action-split', label: splitIds ? '退出分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: toggleSplit }] : []),
+    ...(focusedSession ? [{ id: 'action-split', label: splitActive ? '退出分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: toggleSplit }] : []),
     ...(currentSession ? [
       { id: 'action-search', label: '搜索当前终端', group: '当前会话', icon: <Search size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:terminal-search')), 80) } },
       { id: 'action-log', label: '记录会话日志', group: '当前会话', icon: <ScrollText size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:toggle-session-log')), 80) } }
@@ -320,13 +358,29 @@ export function App() {
       </div>
       <div className="session-tabs" ref={tabsRef} role="tablist" aria-label="工作区与会话">
         <button role="tab" aria-selected={view === 'workspace' && active === 'home'} className={`workspace-tab ${view === 'workspace' && active === 'home' ? 'active' : ''}`} onClick={() => { show('workspace') }}><PanelsTopLeft size={15} /><span>工作区</span></button>
-        {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab" aria-selected={view === 'workspace' && active === session.id} tabIndex={0} className={`session-tab ${view === 'workspace' && active === session.id ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''}`} draggable
+        {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab" title="拖到终端边缘分屏，拖到其他标签调整顺序" aria-selected={view === 'workspace' && active === session.id} tabIndex={0} className={`session-tab ${view === 'workspace' && active === session.id ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''} ${draggedSessionId === session.id ? 'dragging' : ''}`} draggable
           onContextMenu={event => { event.preventDefault(); setTabMenu({ session, x: event.clientX, y: event.clientY, trigger: event.currentTarget }) }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); requestClose(session) } }}
-          onDragStart={event => { drag.current = session.id; event.dataTransfer.setData('text/plain', session.id); event.dataTransfer.effectAllowed = 'move'; event.currentTarget.classList.add('dragging') }}
-          onDragEnd={event => event.currentTarget.classList.remove('dragging')}
-          onDragOver={event => event.preventDefault()}
-          onDrop={event => { event.preventDefault(); const from = sessions.findIndex(item => item.id === drag.current); if (from >= 0 && from !== index) { const next = [...sessions]; const [moved] = next.splice(from, 1); next.splice(index, 0, moved); setSessions(next) } }}
+          onDragStart={event => {
+            event.dataTransfer.setData(SESSION_DRAG_TYPE, session.id)
+            event.dataTransfer.effectAllowed = 'move'
+            setDraggedSessionId(session.id)
+          }}
+          onDragEnd={() => setDraggedSessionId(null)}
+          onDragOver={event => {
+            if (draggedSessionId && event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) event.preventDefault()
+          }}
+          onDrop={event => {
+            if (!draggedSessionId || event.dataTransfer.getData(SESSION_DRAG_TYPE) !== draggedSessionId) return
+            event.preventDefault()
+            setDraggedSessionId(null)
+            const from = sessions.findIndex(item => item.id === draggedSessionId)
+            if (from < 0 || from === index) return
+            const next = [...sessions]
+            const [moved] = next.splice(from, 1)
+            next.splice(index, 0, moved)
+            setSessions(next)
+          }}
           onClick={() => { focusSession(session.id) }}
           onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') focusSession(session.id); if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); setTabMenu({ session, x: bounds.left + 20, y: bounds.bottom, trigger: event.currentTarget }) } }}>
           <span className="tab-number">{String(index + 1).padStart(2, '0')}</span>
@@ -362,9 +416,19 @@ export function App() {
       />
       <main className="main-content" inert={drawerOpen}>
         <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
-        <div className={`terminals ${splitActive ? 'split' : ''} theme-${workspace.settings.terminalTheme}`} hidden={view !== 'workspace' || active === 'home'}>{sessions.map(session => <TerminalPane key={session.id} session={session} platform={platform} active={view === 'workspace' && active === session.id} visible={splitActive ? !!splitIds?.includes(session.id) : view === 'workspace' && active === session.id} splitOrder={splitActive && splitIds ? splitIds.indexOf(session.id) + 1 : undefined} settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste} onFocus={() => focusSession(session.id)} onToggleSplit={toggleSplit} onReconnect={session => reconnect(session)} onFiles={() => show('files')} />)}</div>
+        <div className={`terminals ${splitActive ? 'split' : ''} theme-${workspace.settings.terminalTheme}`}
+          data-direction={splitActive ? splitLayout?.direction : undefined} hidden={view !== 'workspace' || active === 'home'}>
+          {sessions.map(session => <TerminalPane key={session.id} session={session} platform={platform}
+            active={view === 'workspace' && active === session.id}
+            visible={splitActive ? !!splitIds?.includes(session.id) : view === 'workspace' && active === session.id}
+            splitOrder={splitActive && splitIds ? splitIds.indexOf(session.id) + 1 : undefined}
+            draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
+            settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste}
+            onFocus={() => focusSession(session.id)} onToggleSplit={toggleSplit}
+            onReconnect={session => reconnect(session)} onFiles={() => show('files')} />)}
+        </div>
         <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
-        <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitIds(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
+        <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
         <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && currentSession.status === 'connected'} onInsert={command => { if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command)); else pasteSnippet(command) }} /></PagePanel>
         <PagePanel key={`settings-${workspaceRevision}`} active={view === 'settings'}><SettingsPage workspace={workspace} update={setWorkspace} notify={notify} secureStorage={secureStorage} version={version} platform={platform} active={view === 'settings'} /></PagePanel>
         {(['files', 'forwards'] as const).map(tool => <PagePanel key={`${tool}-${workspaceRevision}`} active={view === tool}>
@@ -373,18 +437,19 @@ export function App() {
         </PagePanel>)}
       </main>
     </div>
-    <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitIds(null)}>退出</button></span>}{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
+    <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitLayout(null)}>退出</button></span>}{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={`${tabMenu.session.host.username}@${tabMenu.session.host.address}:${tabMenu.session.host.port}`} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
     <Presence>{hostForm && <HostForm host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={next => { setWorkspace(next); if (hostForm === 'new') setSelected(next.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除，服务器上的内容不会受到影响。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
-    <Presence>{passwordHost && <PasswordDialog host={passwordHost} onClose={() => setPasswordHost(null)} onConnect={password => { createSession(passwordHost, password); setPasswordHost(null) }} />}</Presence>
+    <Presence>{passwordRequest && <PasswordDialog host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={password => { createSession(passwordRequest.host, password, passwordRequest.split); setPasswordRequest(null) }} />}</Presence>
+    {splitDraft && <SplitSessionDialog sessions={sessions} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
     <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={`${closeSession.host.name} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
     <Presence>{bulkClose && bulkClose.length > 0 && <Modal title="关闭这些会话？" subtitle={`${bulkClose.length} 个会话及关联隧道将断开。`} onClose={() => setBulkClose(null)}><div className="modal-actions"><Button onClick={() => setBulkClose(null)}>继续工作</Button><Button variant="danger" onClick={() => closeMany(bulkClose)}>关闭 {bulkClose.length} 个会话</Button></div></Modal>}</Presence>
     <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="多行命令在粘贴时可能立即执行，请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="form-body command-preview"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
     <Presence>{prompt && <KeyboardPromptDialog key={prompt.requestId} request={prompt} onClose={() => setPrompts(current => current.filter(item => item.requestId !== prompt.requestId))} />}</Presence>
-    <Presence>{paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}</Presence>
+    {paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
     <Presence>{notice && <Modal title={notice.title} subtitle="以下几项没有自动导入。" onClose={() => setNotice(null)} wide><div className="form-body"><ul className="report-list">{notice.lines.map((line, index) => <li key={index}>{line}</li>)}</ul><div className="modal-actions"><Button variant="primary" onClick={() => setNotice(null)}>知道了</Button></div></div></Modal>}</Presence>
   </div>
 }

@@ -13,6 +13,8 @@ import { resolveTerminalTheme } from '../../shared/terminal-theme'
 import { Button, IconButton, Modal, Presence } from './ui'
 import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from './ContextMenu'
 import { MotionSurface } from '../motion'
+import { SplitDropTarget } from './SplitDropTarget'
+import type { SplitEdge } from '../split-drop'
 
 const urlPattern = /(?:https?:\/\/|www\.)[^\s"'<>]+/g
 
@@ -26,11 +28,12 @@ function beep(): void {
   } catch { /* audio is optional */ }
 }
 
-export function TerminalPane({ session, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder }: {
+export function TerminalPane({ session, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
   session: Session; platform: string; active: boolean; visible: boolean; settings: Settings; notify: Notify
   onStatus: (id: string, status: Session['status'], error?: string) => void
   onReconnect: (session: Session) => void; onFiles: () => void; registerPaste: (id: string, fn: ((text: string) => void) | null) => void
   onFocus: () => void; onToggleSplit: () => void; splitOrder?: number
+  draggedSessionId: string | null; onSplitDrop: (edge: SplitEdge) => void
 }) {
   const container = useRef<HTMLDivElement>(null), terminal = useRef<Terminal | null>(null), fit = useRef<FitAddon | null>(null), searchAddon = useRef<SearchAddon | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
@@ -163,8 +166,9 @@ export function TerminalPane({ session, platform, active, visible, settings, not
 
   useEffect(() => {
     if (!visible || !terminal.current) return
-    requestAnimationFrame(() => { fit.current?.fit(); if (active) terminal.current?.focus() })
-  }, [active, visible])
+    const frame = requestAnimationFrame(() => { fit.current?.fit(); if (active) terminal.current?.focus() })
+    return () => cancelAnimationFrame(frame)
+  }, [active, visible, splitOrder])
   useEffect(() => {
     const term = terminal.current
     if (!term) return
@@ -229,6 +233,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       }} />
     </div>
     {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span><Button onClick={() => onReconnect(session)}><RotateCw size={14} />重新连接</Button></div>}
+    {visible && draggedSessionId && <SplitDropTarget key={draggedSessionId} draggedSessionId={draggedSessionId} sameSession={draggedSessionId === session.id} onDrop={onSplitDrop} />}
     <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={`${session.host.username}@${session.host.address}`} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
     <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>
     <Presence>{pendingPaste !== null && <Modal title="粘贴多行内容？" subtitle="终端可能立即执行粘贴内容中的命令，请先检查。" onClose={() => { setPendingPaste(null); terminal.current?.focus() }} wide><div className="form-body"><pre className="code-block paste-preview">{pendingPaste.length > 4000 ? `${pendingPaste.slice(0, 4000)}\n…` : pendingPaste}</pre><div className="modal-actions"><Button onClick={() => { setPendingPaste(null); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => { terminal.current?.paste(pendingPaste); setPendingPaste(null); terminal.current?.focus() }}>粘贴</Button></div></div></Modal>}</Presence>

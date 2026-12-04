@@ -468,12 +468,49 @@ kbd { font-family: var(--utility); font-size: 10px; font-weight: 400; color: var
 .crash-actions { display: flex; gap: 10px; }
 
 .terminals.split { display: flex; gap: 1px; background: var(--line); }
-.terminals.split .terminal-pane { flex: 1 1 0; min-width: 0; height: 100%; }
+.terminals.split[data-direction="columns"] { flex-direction: row; }
+.terminals.split[data-direction="rows"] { flex-direction: column; }
+.terminals.split .terminal-pane { container-type: inline-size; flex: 1 1 0; min-width: 0; min-height: 0; }
 .terminals.split .terminal-pane.split-pane { border: 0; }
 .terminals.split .terminal-toolbar { padding-inline: 14px; gap: 8px; }
 .terminals.split .connection-crumb > span:not(.status-dot):not(.tag):not(.crumb-divider) { display: none; }
 .terminals.split .connection-crumb { gap: 7px; }
 .terminals.split .tab-name { font-size: 15px; }
+.split-drop-target {
+  position: absolute;
+  inset: 0;
+  z-index: 8;
+}
+.split-drop-preview {
+  position: absolute;
+  inset: 4px;
+  display: grid;
+  place-items: center;
+  pointer-events: none;
+  border: 2px solid var(--brass);
+  border-radius: var(--radius);
+  background: color-mix(in srgb, var(--brass) 22%, transparent);
+}
+.split-drop-preview[data-edge="left"] { right: 50%; }
+.split-drop-preview[data-edge="right"] { left: 50%; }
+.split-drop-preview[data-edge="top"] { bottom: 50%; }
+.split-drop-preview[data-edge="bottom"] { top: 50%; }
+.split-drop-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 7px 10px;
+  color: white;
+  background: var(--primary-fill);
+  border-radius: var(--small-radius);
+  font: 550 12px/1.5 var(--utility);
+}
+@container (max-width: 310px) {
+  .terminals.split .terminal-toolbar { height: auto; flex-direction: column; align-items: stretch; gap: 2px; padding: 5px 6px; }
+  .terminals.split .toolbar-actions { flex-wrap: wrap; gap: 0; }
+  .terminal-search { top: 5px; right: 4px; max-width: calc(100% - 8px); }
+  .terminal-search input { min-width: 0; }
+}
 .split-mark { color: var(--brass); }
 .session-tab.split-tab .tab-number { color: var(--brass-dark); }
 .statusbar-split { display: inline-flex; align-items: center; gap: 5px; color: var(--brass-dark); }
