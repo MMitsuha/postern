@@ -47,7 +47,9 @@
   background: var(--white);
   color: var(--body-ink);
 }
-.collection-query select { width: auto; max-width: 125px; font: 12px var(--utility); padding: 0 8px; }
+.collection-group-filter { position: relative; display: flex; align-items: center; min-width: 0; max-width: 125px; }
+.collection-group-filter select { appearance: none; font: 12px var(--utility); padding: 0 28px 0 10px; text-overflow: ellipsis; }
+.collection-group-filter svg { position: absolute; inset-inline-end: 8px; pointer-events: none; color: var(--muted); }
 .collection-search { width: clamp(145px, 19cqw, 250px); gap: 7px; padding: 0 9px; }
 .collection-search svg { color: var(--muted); }
 .collection-search:focus-within { border-color: var(--brass); box-shadow: 0 0 0 2px var(--brass-soft); }

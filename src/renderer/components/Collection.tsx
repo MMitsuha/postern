@@ -99,10 +99,13 @@ export function Collection({ workspace, shell, selected, select, connect, add, i
             <button aria-pressed={favoritesOnly} onClick={() => setFavoritesOnly(true)}><Star size={14} />收藏</button>
           </div>
           <div className="collection-query">
-            <select aria-label="按分组筛选" value={activeGroup} onChange={e => setGroup(e.target.value)}>
-              <option value="">所有分组</option>
-              {Array.from(groups, group => <option key={group} value={group}>{group}</option>)}
-            </select>
+            <div className="collection-group-filter">
+              <select aria-label="按分组筛选" value={activeGroup} onChange={e => setGroup(e.target.value)}>
+                <option value="">所有分组</option>
+                {Array.from(groups, group => <option key={group} value={group}>{group}</option>)}
+              </select>
+              <ChevronDown size={14} aria-hidden="true" />
+            </div>
             <div className="collection-search">
               <Search size={14} />
               <input type="search" id="collection-search" aria-label="搜索工作区主机" placeholder="搜索名称或地址" value={query} onChange={e => setQuery(e.target.value)} />
