@@ -6,6 +6,7 @@ import {
 import { sameConnectionTarget, type Workspace, type Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
 import { uiFonts } from '../shared/ui-fonts'
+import posternIcon from './postern.svg'
 import { api, errorMessage, isDesktop } from './api'
 import type { Session, View } from './types'
 import { Button, Field, IconButton, Modal, Presence, Toast } from './components/ui'
@@ -341,7 +342,7 @@ export function App() {
     <header className="titlebar">
       <div className="titlebar-start">
         <button className="brand titlebar-brand" onClick={() => show('workspace')} aria-label="返回工作区">
-          <span className="brand-mark"><SquareTerminal size={21} strokeWidth={2} /></span><span className="brand-word">Postern</span>
+          <img className="brand-mark" src={posternIcon} alt="" /><span className="brand-word">Postern</span>
         </button>
         <button type="button" className="icon-btn sidebar-toggle" ref={sidebarToggleRef} aria-controls="host-sidebar" aria-expanded={sidebarOpen}
           aria-label={sidebarOpen ? '收起侧栏' : '展开侧栏'} title={sidebarOpen ? '收起侧栏' : '展开侧栏'}
