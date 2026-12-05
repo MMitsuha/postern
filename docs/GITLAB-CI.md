@@ -6,7 +6,8 @@
 
 | 阶段 | 任务 | 触发条件 | 说明 |
 | --- | --- | --- | --- |
-| verify | `verify` | MR、分支、Tag | `npm ci`、类型检查、测试、全依赖与生产依赖审计 |
+| verify | `verify` | MR、分支、Tag | `npm ci`、类型检查、测试、同步服务构建、全依赖与生产依赖审计 |
+| verify | `sync:audit` | MR 或分支中同步服务相关文件有变更 | 审计服务的运行、构建和测试依赖 |
 | verify | `macos:test` | 默认分支或版本 Tag，启用原生 CI | macOS 原生 `npm test` 与生产构建 |
 | verify | `windows:test` | 默认分支或版本 Tag，启用原生 CI | Windows 原生 `npm test`、PowerShell 参数测试与生产构建 |
 | verify | `version:check` | `vX.Y.Z` Tag | 要求 Tag 与 `package.json` 版本严格一致 |
@@ -16,8 +17,10 @@
 | package | `linux:package` | 版本 Tag | AppImage / DEB，生成归一化资产与校验和 |
 | package | `macos:package` | 版本 Tag，启用原生 CI | DMG / ZIP，存在凭据时签名并公证 |
 | package | `windows:package` | 版本 Tag，启用原生 CI | NSIS Setup / Portable，存在证书时 Authenticode 签名 |
+| package | `sync:image` | 推送到受保护的默认分支且同步服务相关文件有变更 | 构建 ARM64 镜像，验证容器重建后账号可登录，再推送到项目 Registry |
 | release | `update:manifest` | 版本 Tag，启用原生 CI 且提供私钥后手动运行 | 从三平台资产生成并签名 `latest.json`，供更新服务器发布 |
 | release | `release` | 版本 Tag，启用原生 CI | 三平台验证、Linux e2e、版本检查和三平台打包通过后创建 GitLab Release |
+| deploy | `sync:deploy` | `sync:image` 成功 | 在 `production/sync` 环境更新 Compose 服务并等待健康检查通过 |
 
 `release` 通过 `needs` 强制依赖 Linux 验证、macOS/Windows 原生测试、`linux:e2e`、版本检查和三个 package 任务，因此单元测试或 Linux 桌面回归失败不会发布。三平台安装包只在版本 Tag 上构建，避免默认分支每次提交永久占用大体积 artifacts。
 
@@ -28,6 +31,8 @@
 | 标签 | 执行器 | 要求 |
 | --- | --- | --- |
 | `docker` | Docker | 可拉取 `node:24.23.0-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试。建议 4 CPU / 8 GB |
+| `docker`, `arm64` | Docker | 镜像作业需要能访问 Docker daemon，使用 BuildKit 和支持 `--wait` 的 Compose 插件 |
+| `deploy`, `arm64` | Shell | 在固定的生产宿主机运行 Docker 与 Compose，能拉取项目 Registry 镜像 |
 | `macos` | Shell | macOS 13+、Xcode Command Line Tools，能访问 `nodejs.org`。签名和公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
 | `windows` | Shell | Windows 10/11、PowerShell 7，能访问 `nodejs.org`。electron-builder 会下载 NSIS，签名可选 |
 
@@ -84,6 +89,14 @@
 | `POSTERN_WINDOWS_TARGET` | 可选 | 默认 `win32-x64` |
 
 配置 URL 与公钥后，`linux:package`、`macos:package`、`windows:package` 构建出的应用会在设置页显示已配置的更新通道。发布 Tag 上可手动运行 `update:manifest`，从三平台归一化资产生成 `latest.json` 与 `.sig`。将该文件和对应安装包上传到 `POSTERN_UPDATE_URL` 指向的目录后，用户即可手动检查、验签和下载更新。更新不会静默安装。
+
+## 同步服务自动部署
+
+启用项目的 Container Registry 并保护默认分支。流水线使用 GitLab 自带的 `CI_REGISTRY_USER` 和 `CI_REGISTRY_PASSWORD` 登录。推送同步服务、共享代码、相关测试或部署配置的变更后，`sync:audit` 检查 `server/package-lock.json`。`sync:image` 安装同一锁文件中的依赖，运行同步服务与合并测试，构建并验证 `$CI_REGISTRY_IMAGE/sync:$CI_COMMIT_SHA`。服务部署由这两个作业把关，桌面流水线单独报告其测试和审计结果。
+
+`sync:deploy` 串行拉取该提交的镜像，使用固定的 Compose 项目 `postern-sync` 更新服务。新容器健康检查失败时，部署任务尝试恢复先前运行的镜像，并以失败状态结束。
+
+服务默认发布在生产宿主机的 `127.0.0.1:8787`。可在 GitLab 项目 CI/CD 变量中设置 `MYSSH_SYNC_HOST_PORT` 更换宿主机端口，并将 HTTPS 反向代理指向相应端口。首次部署后，在该宿主机的项目检出目录执行 `docker compose exec sync node /app/sync.mjs create-user alice`，按提示输入密码。账号、SQLite 和加密密钥保存在 `postern-sync_sync-data` 卷中，升级和镜像回滚都复用该卷。
 
 ## 发布流程
 

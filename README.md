@@ -51,7 +51,16 @@ npm run sync:user -- alice
 npm run sync:serve
 ```
 
-服务默认监听 `127.0.0.1:8787`。在本机测试时，桌面端可填写 `http://127.0.0.1:8787`。跨设备使用时，在服务器上配置带有效证书的 HTTPS 反向代理，将请求转发至该端口，各设备填写同一个 HTTPS 地址。环境变量 `MYSSH_SYNC_PORT` 设置监听端口，`MYSSH_SYNC_DIR` 指定数据目录，默认是服务账号主目录下的 `.myssh-sync`。建账号与启动服务应使用同一个目录。也可将构建产物 `.cache/sync-server/sync.mjs` 复制到装有 Node.js 24 的服务器，直接运行 `node sync.mjs create-user alice` 和 `node sync.mjs serve`。
+服务默认监听 `127.0.0.1:8787`。在本机测试时，桌面端可填写 `http://127.0.0.1:8787`。跨设备使用时，在服务器上配置带有效证书的 HTTPS 反向代理，将请求转发至该端口，各设备填写同一个 HTTPS 地址。环境变量 `MYSSH_SYNC_HOST` 和 `MYSSH_SYNC_PORT` 设置监听地址和端口，`MYSSH_SYNC_DIR` 指定数据目录，默认是服务账号主目录下的 `.myssh-sync`。建账号与启动服务应使用同一个目录。也可将构建产物 `.cache/sync-server/sync.mjs` 复制到装有 Node.js 24 的服务器，直接运行 `node sync.mjs create-user alice` 和 `node sync.mjs serve`。
+
+**使用 Docker Compose**　在项目根目录启动服务，再按提示创建账号。
+
+```sh
+docker compose up --build --detach --wait sync
+docker compose exec sync node /app/sync.mjs create-user alice
+```
+
+Compose 默认将端口发布到宿主机的 `127.0.0.1:8787`。端口已占用时，可在 `.env` 设置 `MYSSH_SYNC_HOST_PORT=18787` 后启动。SQLite 数据库和 `server.key` 共用命名卷 `postern-sync_sync-data`，重建容器会复用该卷。备份时先执行 `docker compose stop sync`，备份整个卷后用 `docker compose start sync` 恢复服务。`docker compose down -v` 会删除数据卷。自动部署配置见 [GitLab CI/CD](docs/GITLAB-CI.md#同步服务自动部署)。
 
 **客户端操作**　在“偏好设置 → 配置同步”填写服务器地址、用户名和密码并登录。点击“立即同步”后，本机和服务器都会保存合并结果。在另一台设备登录同一账号并同步，即可取得主机、身份及关联、私钥和私钥口令、保存的密码、主机信任指纹、命令片段、终端与会话偏好，以及已保存的 WebDAV 账号配置。SSH agent 身份会同步其配置，签名仍由设备上的 agent 完成。每次同步由用户触发。
 

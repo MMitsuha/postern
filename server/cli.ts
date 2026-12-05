@@ -25,14 +25,16 @@ async function main() {
     finally { store.close() }
     console.log('同步账号已创建。')
   } else if (command === 'serve' && !username) {
+    const host = process.env.MYSSH_SYNC_HOST || '127.0.0.1'
     const port = Number(process.env.MYSSH_SYNC_PORT ?? 8787)
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('MYSSH_SYNC_PORT 无效。')
     const { server, store } = createSyncServer(directory)
     server.once('close', () => store.close())
-    await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(port, '127.0.0.1', ok) })
+    await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(port, host, ok) })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('同步服务监听失败。')
-    console.log(`MySSH 同步服务已启动 http://127.0.0.1:${address.port}`)
+    const hostname = address.family === 'IPv6' ? `[${address.address}]` : address.address
+    console.log(`MySSH 同步服务已启动 http://${hostname}:${address.port}`)
     process.once('SIGTERM', () => server.close())
     process.once('SIGINT', () => server.close())
   } else { throw new Error('用法：sync.mjs serve 或 sync.mjs create-user <用户名>') }

@@ -57,6 +57,13 @@ describe('authenticated sync service', () => {
   })
   afterEach(async () => { await stop(); rmSync(directory, { recursive: true, force: true }) })
 
+  it('answers unauthenticated health probes without returning sync data', async () => {
+    const response = await fetch(url + '/healthz')
+    expect(response.status).toBe(204)
+    expect(await response.text()).toBe('')
+    expect((await fetch(url + '/v1/sync')).status).toBe(405)
+  })
+
   it('rejects invalid credentials, isolates accounts and revokes logout tokens', async () => {
     expect((await post('login', { username: 'alice', password: 'incorrect' })).status).toBe(401)
     expect((await post('sync', { baseRevision: null, document: document() })).status).toBe(401)

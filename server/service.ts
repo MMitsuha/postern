@@ -43,6 +43,7 @@ export function createSyncServer(directory: string) {
   }
 
   async function handle(request: IncomingMessage, response: ServerResponse) {
+    if (request.method === 'GET' && request.url === '/healthz') return send(response, 204)
     if (request.method !== 'POST') throw new RequestError(405, '请使用 POST。')
     switch (request.url) {
       case '/v1/login': {

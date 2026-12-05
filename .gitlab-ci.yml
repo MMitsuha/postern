@@ -4,6 +4,7 @@ stages:
   - test
   - package
   - release
+  - deploy
 
 variables:
   POSTERN_NODE_VERSION: "24.23.0"
@@ -88,6 +89,7 @@ verify:
     - npm run ci:install
     - npm run typecheck
     - npm test
+    - npm run sync:build
     - npm audit --audit-level=moderate
     - npm audit --omit=dev --audit-level=moderate
 
@@ -167,6 +169,73 @@ linux:package:
     expire_in: never
     paths:
       - assets/
+
+.sync-production:
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH && $CI_COMMIT_REF_PROTECTED == "true"'
+      changes: &sync_paths
+        - server/**/*
+        - src/shared/**/*
+        - tests/setup.ts
+        - tests/sync-server.test.ts
+        - tests/sync-merge.test.ts
+        - tsconfig.json
+        - vite.sync.config.mts
+        - vitest.config.mts
+        - LICENSE
+        - compose.yaml
+        - scripts/ci/*sync*.sh
+        - .gitlab-ci.yml
+  before_script:
+    - export POSTERN_SYNC_IMAGE="$CI_REGISTRY_IMAGE/sync:$CI_COMMIT_SHA"
+    - sync_docker_config=$(mktemp -d)
+    - export DOCKER_CONFIG="$sync_docker_config"
+    - trap 'docker logout "$CI_REGISTRY" >/dev/null 2>&1 || true; rm -rf "$sync_docker_config"' EXIT
+    - printf '%s\n' "$CI_REGISTRY_PASSWORD" | docker login --username "$CI_REGISTRY_USER" --password-stdin "$CI_REGISTRY"
+
+sync:audit:
+  stage: verify
+  image: $NODE_IMAGE
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+      changes: *sync_paths
+  script:
+    - npm audit --prefix server --package-lock-only --audit-level=moderate
+
+sync:image:
+  extends: .sync-production
+  stage: package
+  image: docker:27
+  tags: [docker, arm64]
+  variables:
+    DOCKER_BUILDKIT: "1"
+  timeout: 30m
+  needs:
+    - job: sync:audit
+      artifacts: false
+  script:
+    - docker build --pull --provenance=false --build-arg NODE_VERSION="$POSTERN_NODE_VERSION" --file server/Dockerfile --tag "$POSTERN_SYNC_IMAGE" .
+    - sh scripts/ci/test-sync-image.sh
+    - docker push "$POSTERN_SYNC_IMAGE"
+
+sync:deploy:
+  extends: .sync-production
+  stage: deploy
+  tags: [deploy, arm64]
+  needs:
+    - job: sync:image
+      artifacts: false
+  interruptible: false
+  timeout: 10m
+  resource_group: postern-sync-production
+  environment:
+    name: production/sync
+    deployment_tier: production
+  variables:
+    COMPOSE_PROJECT_NAME: postern-sync
+    COMPOSE_DISABLE_ENV_FILE: "1"
+  script:
+    - sh scripts/ci/deploy-sync.sh
 
 macos:package:
   stage: package
