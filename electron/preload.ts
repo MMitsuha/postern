@@ -14,6 +14,7 @@ const api: PosternAPI = {
   saveSettings: settings => ipcRenderer.invoke('settings:save', settings),
   syncStatus: () => ipcRenderer.invoke('sync:status'),
   syncLogin: input => ipcRenderer.invoke('sync:login', input),
+  syncRegister: input => ipcRenderer.invoke('sync:register', input),
   syncRun: () => ipcRenderer.invoke('sync:run'),
   syncLogout: () => ipcRenderer.invoke('sync:logout'),
   saveCloud: config => ipcRenderer.invoke('cloud:save', config),

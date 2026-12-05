@@ -35,6 +35,7 @@ async function main() {
     if (!address || typeof address === 'string') throw new Error('同步服务监听失败。')
     const hostname = address.family === 'IPv6' ? `[${address.address}]` : address.address
     console.log(`MySSH 同步服务已启动 http://${hostname}:${address.port}`)
+    console.warn('直接通过 HTTP 连接时，账号密码和同步数据将以明文传输。跨设备连接建议使用 HTTPS 反向代理。')
     process.once('SIGTERM', () => server.close())
     process.once('SIGINT', () => server.close())
   } else { throw new Error('用法：sync.mjs serve 或 sync.mjs create-user <用户名>') }

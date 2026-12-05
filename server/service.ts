@@ -1,6 +1,7 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { z } from 'zod'
-import { SyncStore, RequestError, documentLimit, loginSchema, syncRequestSchema } from './store'
+import { syncCredentialsSchema } from '../src/shared/sync-auth'
+import { SyncStore, RequestError, documentLimit, syncRequestSchema } from './store'
 
 async function readJson(request: IncomingMessage, limit: number): Promise<unknown> {
   if (!/^application\/json(?:\s*;|$)/i.test(request.headers['content-type'] ?? '')) throw new RequestError(415, '请求应使用 JSON。')
@@ -31,12 +32,12 @@ export function createSyncServer(directory: string) {
     const now = Date.now()
     const entry = attempts.get(address)
     if (entry && entry.until > now) {
-      if (entry.count >= 30) throw new RequestError(429, '登录尝试过于频繁，请稍后再试。')
+      if (entry.count >= 30) throw new RequestError(429, '账号请求过于频繁，请稍后再试。')
       entry.count++
     } else {
       if (attempts.size >= 4096) {
         for (const [key, window] of attempts) if (window.until <= now) attempts.delete(key)
-        if (attempts.size >= 4096) throw new RequestError(429, '登录繁忙，请稍后再试。')
+        if (attempts.size >= 4096) throw new RequestError(429, '账号服务繁忙，请稍后再试。')
       }
       attempts.set(address, { count: 1, until: now + 60_000 })
     }
@@ -46,13 +47,19 @@ export function createSyncServer(directory: string) {
     if (request.method === 'GET' && request.url === '/healthz') return send(response, 204)
     if (request.method !== 'POST') throw new RequestError(405, '请使用 POST。')
     switch (request.url) {
-      case '/v1/login': {
+      case '/v1/login':
+      case '/v1/register': {
         takeAttempt(request.socket.remoteAddress ?? '')
-        const credentials = loginSchema.parse(await readJson(request, 8192))
-        if (hashing >= 4) throw new RequestError(429, '登录繁忙，请稍后再试。')
+        const { username, password } = syncCredentialsSchema.parse(await readJson(request, 8192))
+        if (hashing >= 4) throw new RequestError(429, '账号服务繁忙，请稍后再试。')
         hashing++
-        try { send(response, 200, await store.login(credentials.username, credentials.password)) }
-        finally { hashing-- }
+        try {
+          if (request.url === '/v1/register') {
+            send(response, 201, await store.createUser(username, password, { issueSession: true }))
+          } else {
+            send(response, 200, await store.login(username, password))
+          }
+        } finally { hashing-- }
         break
       }
       case '/v1/sync': {

@@ -11,7 +11,7 @@ import { backupSchema, workspaceSchema, secretSchema, type Backup, type Identity
 import { cloudUrl, type CloudCredentials } from './cloud'
 import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument } from '../src/shared/sync'
 import type { SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
-import { exchange, loginSync, logoutSync, syncEndpoint, SyncRejected, SyncUnauthorized } from './sync'
+import { authenticateSync, exchange, logoutSync, syncEndpoint, SyncRejected, SyncUnauthorized, type SyncAuthAction } from './sync'
 import { atomicWriteFile } from './file-transfer'
 import { mergeDocuments } from '../src/shared/sync-merge'
 
@@ -105,11 +105,14 @@ export class Store {
   }
   syncStatus(): SyncStatus { return { ...this.syncAccount, loggedIn: !!this.syncToken } }
 
-  async syncLogin(input: SyncLogin): Promise<SyncStatus> {
+  syncLogin(input: SyncLogin) { return this.syncAuthenticate('login', input) }
+  syncRegister(input: SyncLogin) { return this.syncAuthenticate('register', input) }
+
+  private async syncAuthenticate(action: SyncAuthAction, input: SyncLogin): Promise<SyncStatus> {
     const endpoint = syncEndpoint(input.endpoint)
     await this.transaction(async () => {
-      const token = await loginSync(endpoint, input.username, input.password)
-      if (endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
+      const token = await authenticateSync(action, endpoint, input.username, input.password)
+      if (action === 'register' || endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
         this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
         this.pendingSync = undefined
         this.unverifiedPins = {}

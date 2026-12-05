@@ -1,12 +1,12 @@
 import assert from 'node:assert/strict'
-import { spawn, execFile } from 'node:child_process'
+import { spawn } from 'node:child_process'
 import { randomBytes, createHash } from 'node:crypto'
 import { once } from 'node:events'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import { promisify } from 'node:util'
+import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
 import ssh2 from 'ssh2'
 
@@ -52,7 +52,8 @@ async function desktop(profile, allowTrust) {
   const env = { ...process.env, POSTERN_USER_DATA: profile }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
-  const app = await electron.launch({ args: ['.'], env })
+  const testArgs = process.env.POSTERN_TEST_ARGS?.split(/\s+/).filter(Boolean) ?? []
+  const app = await electron.launch({ executablePath: process.platform === 'linux' ? electronPath : undefined, args: [...testArgs, '.'], env })
   apps.add(app)
   const page = await app.firstWindow()
   page.setDefaultTimeout(12_000)
@@ -70,12 +71,14 @@ async function desktop(profile, allowTrust) {
   return { app, page }
 }
 
-async function login(page, endpoint) {
+async function authenticate(page, endpoint, action) {
   await page.getByRole('link', { name: '偏好设置', exact: true }).click()
+  if (action === 'register') await page.getByRole('button', { name: '注册新账号' }).click()
   await page.getByLabel('同步服务器地址', { exact: true }).fill(endpoint)
+  await page.getByText('HTTP 明文传输。', { exact: true }).waitFor()
   await page.getByLabel('用户名', { exact: true }).fill('sync-test')
   await page.getByLabel('账号密码', { exact: true }).fill(accountPassword)
-  await page.getByRole('button', { name: '登录同步服务器' }).click()
+  await page.getByRole('button', { name: action === 'register' ? '注册并登录' : '登录同步服务器' }).click()
   await page.getByRole('button', { name: '立即同步' }).waitFor()
 }
 
@@ -97,7 +100,6 @@ async function connectUsingSavedIdentities(page) {
 }
 
 try {
-  await promisify(execFile)(process.execPath, [cli, 'create-user', 'sync-test'], { env: { ...serviceEnv, MYSSH_SYNC_PASSWORD: accountPassword }, windowsHide: true })
   syncProcess = spawn(process.execPath, [cli, 'serve'], { env: serviceEnv, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
   syncClosed = once(syncProcess, 'close')
   const endpoint = await new Promise((resolve, reject) => {
@@ -132,12 +134,12 @@ try {
   publicKey = ssh2.utils.parseKey(publicText)
   await connectUsingSavedIdentities(a.page)
   assert.equal(await a.app.evaluate(() => globalThis.syncSmokeTrustPrompts), 1)
-  await login(a.page, endpoint)
+  await authenticate(a.page, endpoint, 'register')
   await sync(a.page)
 
   const b = await desktop(profileB, false)
   assert.equal(await b.page.evaluate(async () => (await window.postern.initialize()).workspace.hosts.length), 0)
-  await login(b.page, endpoint)
+  await authenticate(b.page, endpoint, 'login')
   await sync(b.page)
   const linkedIdentityId = await b.page.evaluate(async () => {
     const { workspace } = await window.postern.initialize()

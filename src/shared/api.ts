@@ -46,6 +46,7 @@ export interface PosternAPI {
   saveSettings(settings: Settings): Promise<Workspace>
   syncStatus(): Promise<SyncStatus>
   syncLogin(input: SyncLogin): Promise<SyncStatus>
+  syncRegister(input: SyncLogin): Promise<SyncStatus>
   syncRun(): Promise<SyncOutcome>
   syncLogout(): Promise<SyncStatus>
   saveCloud(config: { endpoint: string; username: string; password?: string }): Promise<Workspace>

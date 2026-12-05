@@ -7,7 +7,7 @@ import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { atomicWriteFile, downloadFile, uploadFile, TransferCancelled } from './file-transfer'
 import { Store } from './store'
-import { syncLoginSchema } from './sync'
+import { syncLoginSchema, syncRegisterSchema } from './sync'
 import { SSHService } from './ssh'
 import { decryptBackup, encryptBackup } from './crypto'
 import { downloadBackup, testCloud, uploadBackup } from './cloud'
@@ -286,6 +286,7 @@ function registerIpc(): void {
   handle('settings:save', settingsSchema, settings => store.transaction(() => { store.workspace.settings = settings }))
   handle('sync:status', z.undefined(), () => store.syncStatus())
   handle('sync:login', syncLoginSchema, input => store.syncLogin(input))
+  handle('sync:register', syncRegisterSchema, input => store.syncRegister(input))
   handle('sync:run', z.undefined(), () => store.syncRun())
   handle('sync:logout', z.undefined(), () => store.syncLogout())
   handle('cloud:save', z.object({ endpoint: z.string().max(2000), username: z.string().max(300), password: z.string().max(10000).optional() }), input => store.saveCloud(input))

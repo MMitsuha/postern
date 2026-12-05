@@ -42,27 +42,27 @@ npm run dev
 
 ## 自托管配置同步
 
-同步服务使用 Node.js 24 和 SQLite。从项目根目录运行以下命令，创建账号时按提示输入至少 12 个字符的密码。
+同步服务使用 Node.js 24 和 SQLite。从项目根目录运行以下命令启动服务。
 
 ```sh
 npm ci
 npm run sync:build
-npm run sync:user -- alice
 npm run sync:serve
 ```
 
-服务默认监听 `127.0.0.1:8787`。在本机测试时，桌面端可填写 `http://127.0.0.1:8787`。跨设备使用时，在服务器上配置带有效证书的 HTTPS 反向代理，将请求转发至该端口，各设备填写同一个 HTTPS 地址。环境变量 `MYSSH_SYNC_HOST` 和 `MYSSH_SYNC_PORT` 设置监听地址和端口，`MYSSH_SYNC_DIR` 指定数据目录，默认是服务账号主目录下的 `.myssh-sync`。建账号与启动服务应使用同一个目录。也可将构建产物 `.cache/sync-server/sync.mjs` 复制到装有 Node.js 24 的服务器，直接运行 `node sync.mjs create-user alice` 和 `node sync.mjs serve`。
+服务默认监听 `127.0.0.1:8787`。本机可填写 `http://127.0.0.1:8787`。跨设备使用建议配置带有效证书的 HTTPS 反向代理。若要在局域网直接使用 HTTP，将 `MYSSH_SYNC_HOST` 设为服务器的局域网 IP，客户端填写 `http://服务器IP:8787`。**HTTP 会明文传输账号密码、登录令牌及同步的 SSH 私钥等数据，传输内容也可能被篡改。**
 
-**使用 Docker Compose**　在项目根目录启动服务，再按提示创建账号。
+`MYSSH_SYNC_PORT` 设置监听端口，`MYSSH_SYNC_DIR` 指定数据目录，默认是服务账号主目录下的 `.myssh-sync`。桌面端可自行注册，任何能访问服务的人都可以创建账号。管理员也可在相同数据目录执行 `npm run sync:user -- alice` 创建账号。单独部署时，可将构建产物 `.cache/sync-server/sync.mjs` 复制到装有 Node.js 24 的服务器，运行 `node sync.mjs serve`。
+
+**使用 Docker Compose**　在项目根目录启动服务。
 
 ```sh
 docker compose up --build --detach --wait sync
-docker compose exec sync node /app/sync.mjs create-user alice
 ```
 
-Compose 默认将端口发布到宿主机的 `127.0.0.1:8787`。端口已占用时，可在 `.env` 设置 `MYSSH_SYNC_HOST_PORT=18787` 后启动。SQLite 数据库和 `server.key` 共用命名卷 `postern-sync_sync-data`，重建容器会复用该卷。备份时先执行 `docker compose stop sync`，备份整个卷后用 `docker compose start sync` 恢复服务。`docker compose down -v` 会删除数据卷。自动部署配置见 [GitLab CI/CD](docs/GITLAB-CI.md#同步服务自动部署)。
+Compose 默认将端口发布到宿主机的 `127.0.0.1:8787`。可在 `.env` 中用 `MYSSH_SYNC_HOST` 指定宿主机绑定的 IP，用 `MYSSH_SYNC_HOST_PORT` 更换发布端口。SQLite 数据库和 `server.key` 共用命名卷 `postern-sync_sync-data`，重建容器会复用该卷。备份时先执行 `docker compose stop sync`，备份整个卷后用 `docker compose start sync` 恢复服务。`docker compose down -v` 会删除数据卷。自动部署配置见 [GitLab CI/CD](docs/GITLAB-CI.md#同步服务自动部署)。
 
-**客户端操作**　在“偏好设置 → 配置同步”填写服务器地址、用户名和密码并登录。点击“立即同步”后，本机和服务器都会保存合并结果。在另一台设备登录同一账号并同步，即可取得主机、身份及关联、私钥和私钥口令、保存的密码、主机信任指纹、命令片段、终端与会话偏好，以及已保存的 WebDAV 账号配置。SSH agent 身份会同步其配置，签名仍由设备上的 agent 完成。每次同步由用户触发。
+**客户端操作**　在“偏好设置 → 配置同步”填写服务器地址。已有账号可直接登录。首次使用时点击“注册新账号”，输入用户名和至少 12 个字符的密码，点击“注册并登录”。使用 HTTP 地址时，设置页会持续显示明文传输警告。点击“立即同步”后，本机和服务器都会保存合并结果。在另一台设备登录同一账号并同步，即可取得主机、身份及关联、私钥和私钥口令、保存的密码、主机信任指纹、命令片段、终端与会话偏好，以及已保存的 WebDAV 账号配置。SSH agent 身份会同步其配置，签名仍由设备上的 agent 完成。每次同步由用户触发。
 
 **合并规则**　首次加入时合并两边新增的记录。以后服务器利用设备上次同步的版本进行三方合并。主机、命令片段和偏好可逐字段合并。同一字段发生并发修改时，保留服务器已接受的值。身份与凭据作为一条记录处理，WebDAV 地址与凭据也一起处理。删除记录与编辑同一记录冲突时保留删除结果，主机对已删除身份的引用会清空。若同一主机地址和端口出现不同指纹，标记为需要重新验证，下次连接时需核对指纹。同步完成后设置页显示冲突类别。
 

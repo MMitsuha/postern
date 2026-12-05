@@ -97,9 +97,34 @@ it('clears expired tokens on disk without discarding the prior revision', async 
   expect(reloaded.syncStatus()).toMatchObject({ loggedIn: false, revision: 2 })
 })
 
-it('rejects an insecure server before sending the password', async () => {
-  await expect(store.syncLogin({ ...login, endpoint: 'http://example.org' })).rejects.toThrow('HTTPS')
+it.each([['syncLogin', 'login', 200], ['syncRegister', 'register', 201]] as const)('allows remote HTTP for %s and keeps the session token private', async (method, route, status) => {
+  const endpoint = 'http://sync.example.org:8787/path'
+  request.mockResolvedValueOnce(Response.json({ token }, { status }))
+  const account = await store[method]({ ...login, endpoint: endpoint + '/' })
+  expect(request).toHaveBeenCalledWith(endpoint + '/v1/' + route, expect.objectContaining({
+    method: 'POST', redirect: 'error', body: JSON.stringify({ username: login.username, password: login.password })
+  }))
+  expect(account).toEqual({ endpoint, username: login.username, loggedIn: true, revision: null, lastSynced: '' })
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  expect(reloaded.syncStatus()).toEqual(account)
+})
+
+it.each(['ftp://example.org', 'not a URL', 'http://user:pass@example.org', 'http://example.org/?token=secret', 'https://example.org/#fragment'])('rejects unsafe sync URL %s before sending credentials', async endpoint => {
+  await expect(store.syncLogin({ ...login, endpoint })).rejects.toThrow()
+  await expect(store.syncRegister({ ...login, endpoint })).rejects.toThrow()
   expect(request).not.toHaveBeenCalled()
+})
+
+it('preserves the current account on a registration conflict and starts with a fresh revision on success', async () => {
+  await signIn()
+  request.mockImplementationOnce(async (_url, init) => Response.json({ revision: 4, document: JSON.parse(init!.body as string).document, conflicts: [] }))
+  const current = await store.syncRun()
+  request.mockResolvedValueOnce(new Response(null, { status: 409 }))
+  await expect(store.syncRegister(login)).rejects.toThrow('用户名已存在')
+  expect(store.syncStatus()).toEqual(current.status)
+  request.mockResolvedValueOnce(Response.json({ token: 'replacement-token' }, { status: 201 }))
+  expect(await store.syncRegister(login)).toMatchObject({ loggedIn: true, revision: null, lastSynced: '' })
 })
 
 it('preserves local changes queued while the merged document is in flight', async () => {

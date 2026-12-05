@@ -10,7 +10,9 @@ services:
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
     ports:
-      - "127.0.0.1:${MYSSH_SYNC_HOST_PORT:-8787}:8787"
+      - target: 8787
+        published: "${MYSSH_SYNC_HOST_PORT:-8787}"
+        host_ip: "${MYSSH_SYNC_HOST:-127.0.0.1}"
     volumes:
       - sync-data:/var/lib/postern-sync
 

@@ -96,7 +96,7 @@
 
 `sync:deploy` 串行拉取该提交的镜像，使用固定的 Compose 项目 `postern-sync` 更新服务。新容器健康检查失败时，部署任务尝试恢复先前运行的镜像，并以失败状态结束。
 
-服务默认发布在生产宿主机的 `127.0.0.1:8787`。可在 GitLab 项目 CI/CD 变量中设置 `MYSSH_SYNC_HOST_PORT` 更换宿主机端口，并将 HTTPS 反向代理指向相应端口。首次部署后，在该宿主机的项目检出目录执行 `docker compose exec sync node /app/sync.mjs create-user alice`，按提示输入密码。账号、SQLite 和加密密钥保存在 `postern-sync_sync-data` 卷中，升级和镜像回滚都复用该卷。
+服务默认发布在生产宿主机的 `127.0.0.1:8787`。可在 GitLab 项目 CI/CD 变量中用 `MYSSH_SYNC_HOST` 和 `MYSSH_SYNC_HOST_PORT` 指定发布的 IP 和端口，HTTPS 反向代理应指向该地址。首次部署后，能访问服务的用户可在桌面端“偏好设置 → 配置同步”注册账号。直接使用 HTTP 时，客户端会提示凭据和同步内容以明文传输。账号、SQLite 和加密密钥保存在 `postern-sync_sync-data` 卷中，升级和镜像回滚都复用该卷。
 
 ## 发布流程
 

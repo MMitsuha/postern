@@ -64,6 +64,33 @@ describe('authenticated sync service', () => {
     expect((await fetch(url + '/v1/sync')).status).toBe(405)
   })
 
+  it('grants a session only to the winner of concurrent registrations for the same username', async () => {
+    const credentials = [{ username: ' bob ', password }, { username: 'bob', password: 'another-account-password' }]
+    const results = await Promise.all(credentials.map(account => post('register', account)))
+    expect(results.map(result => result.status).sort()).toEqual([201, 409])
+    const winner = results.findIndex(result => result.status === 201)
+    const { token: registeredToken } = await results[winner].json()
+    expect(registeredToken).toMatch(/^[0-9a-f]{64}$/)
+    const local = document()
+    local.settings.fontSize = 18
+    await sync(null, local, undefined, registeredToken)
+    expect((await post('login', credentials[1 - winner])).status).toBe(401)
+    const loginResult = await post('login', credentials[winner])
+    expect(loginResult.status).toBe(200)
+    expect((await sync(1, local, undefined, (await loginResult.json()).token)).revision).toBe(1)
+  })
+
+  it('validates registration credentials and shares the login rate limit', async () => {
+    const account = { username: 'bob', password }
+    for (const invalid of [{ ...account, username: ' ' }, { ...account, username: 'a\u0000b' }, { ...account, password: 'short' }, { ...account, password: 'x'.repeat(1025) }]) {
+      expect((await post('register', invalid)).status).toBe(400)
+    }
+    expect((await post('login', account)).status).toBe(401)
+    for (let attempt = 0; attempt < 30; attempt++) await post('register', {})
+    expect((await post('register', account)).status).toBe(429)
+    expect((await post('login', { username: 'alice', password })).status).toBe(429)
+  })
+
   it('rejects invalid credentials, isolates accounts and revokes logout tokens', async () => {
     expect((await post('login', { username: 'alice', password: 'incorrect' })).status).toBe(401)
     expect((await post('sync', { baseRevision: null, document: document() })).status).toBe(401)

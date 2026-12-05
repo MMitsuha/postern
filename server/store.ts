@@ -4,10 +4,9 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { legacySyncDocumentSchema, persistedSyncDocumentSchema, syncDocumentSchema, syncResultSchema, upgradeSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
+import { syncRegistrationSchema } from '../src/shared/sync-auth'
 import { mergeDocuments } from '../src/shared/sync-merge'
 
-export const usernameSchema = z.string().trim().min(1).max(100).regex(/^[^\p{Cc}]+$/u)
-export const loginSchema = z.strictObject({ username: usernameSchema, password: z.string().min(1).max(1024) })
 const currentRequestSchema = z.strictObject({
   baseRevision: z.number().int().positive().nullable(),
   document: syncDocumentSchema,
@@ -73,22 +72,29 @@ export class SyncStore {
 
   close() { this.db.close(); this.key.fill(0) }
 
-  async createUser(username: string, password: string) {
-    const name = usernameSchema.parse(username)
-    if (password.length < 12 || password.length > 1024) throw new Error('账号密码长度应为 12 到 1024 个字符。')
+  async createUser(username: string, password: string, { issueSession = false } = {}) {
+    const credentials = syncRegistrationSchema.safeParse({ username, password })
+    if (!credentials.success) throw new RequestError(400, credentials.error.issues[0].message)
     const salt = randomBytes(16)
     const hash = await passwordHash(password, salt)
-    const result = this.db.prepare('INSERT INTO users(name,salt,hash) VALUES (?,?,?) ON CONFLICT(name) DO NOTHING').run(name, salt, hash)
-    if (!result.changes) throw new Error('该用户名已存在。')
+    return this.transaction(() => {
+      const result = this.db.prepare('INSERT INTO users(name,salt,hash) VALUES (?,?,?) ON CONFLICT(name) DO NOTHING').run(credentials.data.username, salt, hash)
+      if (!result.changes) throw new RequestError(409, '该用户名已存在。')
+      if (issueSession) return this.createSession(result.lastInsertRowid)
+    })
   }
 
   async login(username: string, password: string) {
     const user = this.db.prepare('SELECT id,salt,hash FROM users WHERE name = ?').get(username)
     const hash = await passwordHash(password, user ? user.salt as Uint8Array : dummySalt)
     if (!timingSafeEqual(hash, user ? user.hash as Uint8Array : dummyHash) || !user) throw new RequestError(401, '用户名或密码错误。')
+    return this.createSession(Number(user.id))
+  }
+
+  private createSession(userId: number | bigint) {
     const token = randomBytes(32).toString('hex')
     this.db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now())
-    this.db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digestToken(token), user.id, Date.now() + sessionLifetime)
+    this.db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digestToken(token), userId, Date.now() + sessionLifetime)
     return { token }
   }
 
@@ -120,10 +126,14 @@ export class SyncStore {
   }
 
   sync(user: number, request: z.infer<typeof syncRequestSchema>): SyncResult {
+    return this.transaction(() => this.merge(user, request))
+  }
+
+  private transaction<Result>(operation: () => Result): Result {
     // The transaction also serializes another service process using this database.
     this.db.exec('BEGIN IMMEDIATE')
     try {
-      const result = this.merge(user, request)
+      const result = operation()
       this.db.exec('COMMIT')
       return result
     } catch (error) { this.db.exec('ROLLBACK'); throw error }
