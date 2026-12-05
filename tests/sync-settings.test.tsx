@@ -1,16 +1,41 @@
 // @vitest-environment jsdom
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { SettingsPage } from '../src/renderer/pages/Settings'
 import { createWorkspace } from '../src/shared/defaults'
 import { api } from '../src/renderer/api'
 
 vi.mock('../src/renderer/api', () => ({
   isDesktop: true, errorMessage: String,
-  api: { updateStatus: async () => null, onUpdateProgress: () => () => {}, knownHosts: async () => [], syncStatus: vi.fn(), syncLogin: vi.fn(), syncRegister: vi.fn(), syncRun: vi.fn(), syncLogout: vi.fn() }
+  api: { updateStatus: async () => null, onUpdateProgress: () => () => {}, knownHosts: async () => [], onSyncEvent: vi.fn(() => () => {}), syncStatus: vi.fn(), syncLogin: vi.fn(), syncRegister: vi.fn(), syncRun: vi.fn(), syncLogout: vi.fn() }
 }))
 
 afterEach(() => { cleanup(); vi.resetAllMocks() })
+
+it('updates the sync status and saved preferences while preserving an unsaved draft', async () => {
+  const workspace = createWorkspace()
+  const account = { endpoint: 'https://sync.example', username: 'alice', revision: 1, lastSynced: '', loggedIn: true }
+  vi.mocked(api.syncStatus).mockResolvedValue(account)
+  const props = { update: vi.fn(), notify: vi.fn(), secureStorage: true, platform: 'win32', version: '1.0.0', active: true }
+  const view = render(<SettingsPage workspace={workspace} {...props} />)
+  await screen.findByRole('button', { name: '退出同步账号' })
+  fireEvent.change(screen.getByRole('slider', { name: /字号/ }), { target: { value: '19' } })
+  const receive = vi.mocked(api.onSyncEvent).mock.calls[0][0]
+  const remote = structuredClone(workspace)
+  remote.settings.keepaliveInterval = 120
+  const status = { ...account, revision: 2, lastSynced: new Date().toISOString() }
+  view.rerender(<SettingsPage workspace={remote} {...props} />)
+  act(() => receive({ type: 'synced', workspace: remote, status, conflicts: ['hosts'] }))
+  expect(screen.getByText(/上次同步.*版本 2/)).toBeDefined()
+  expect(screen.getByText(/已处理 1 项冲突.*主机/)).toBeDefined()
+  expect(screen.getByRole('slider', { name: /字号/ })).toHaveProperty('value', '19')
+  expect(screen.getByLabelText('心跳间隔')).toHaveProperty('value', '120')
+  act(() => receive({ type: 'error', status, error: '网络连接中断。' }))
+  expect(screen.getByRole('alert').textContent).toMatch(/将自动重试/)
+  act(() => receive({ type: 'error', status: { ...status, loggedIn: false }, error: '登录已失效，请重新登录。' }))
+  expect(screen.getByRole('alert').textContent).toMatch(/登录已失效/)
+  expect(screen.getByRole('button', { name: '登录同步服务器' })).toBeDefined()
+})
 
 it('lets a user log in, explicitly sync the full workspace, see conflicts and log out', async () => {
   const workspace = createWorkspace()

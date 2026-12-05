@@ -32,7 +32,7 @@ describe('authenticated sync service', () => {
   async function stop() {
     if (!service) return
     const current = service
-    await new Promise<void>((resolve, reject) => current.server.close(error => error ? reject(error) : resolve()))
+    await new Promise<void>(resolve => { current.server.once('close', resolve); current.close() })
     current.store.close()
     service = undefined
   }
@@ -146,6 +146,38 @@ describe('authenticated sync service', () => {
     expect(updated.revision).toBe(3)
     expect(updated.document.settings).toMatchObject({ fontSize: 16, cursorStyle: 'block' })
     expect((await post('sync', { baseRevision: 99, document: left }, token)).status).toBe(409)
+  })
+
+  it('notifies only watchers of a changed account, and returns just the head revision', async () => {
+    expect((await post('changes', { revision: 0 })).status).toBe(401)
+    expect((await post('changes', { revision: -1 }, token)).status).toBe(400)
+    const initial = await sync(null, document())
+    await service!.store.createUser('bob', password)
+    const bob = await login('bob')
+    const watching = new Promise<void>(resolve => service!.server.once('request', () => resolve()))
+    let answered = false
+    const waiting = post('changes', { revision: initial.revision }, token).then(async response => {
+      answered = true
+      expect(response.status).toBe(200)
+      return response.json()
+    })
+    await watching
+    await sync(null, document(), undefined, bob)
+    await sync(initial.revision, initial.document)
+    expect(answered).toBe(false)
+    initial.document.settings.fontSize = 19
+    await sync(initial.revision, initial.document)
+    expect(await waiting).toEqual({ revision: 2 })
+    expect(await (await post('changes', { revision: 1 }, token)).json()).toEqual({ revision: 2 })
+    expect(await (await post('changes', { revision: 0 }, bob)).json()).toEqual({ revision: 1 })
+  })
+
+  it('revokes a waiting notification on logout', async () => {
+    const watching = new Promise<void>(resolve => service!.server.once('request', () => resolve()))
+    const waiting = post('changes', { revision: 0 }, token)
+    await watching
+    expect((await post('logout', {}, token)).status).toBe(204)
+    expect((await waiting).status).toBe(401)
   })
 
   it('recovers a lost first response without reviving a subsequently deleted snippet', async () => {

@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer } from 'electron'
-import type { PosternAPI, SessionEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
+import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
   initialize: () => ipcRenderer.invoke('app:initialize'),
@@ -17,6 +17,11 @@ const api: PosternAPI = {
   syncRegister: input => ipcRenderer.invoke('sync:register', input),
   syncRun: () => ipcRenderer.invoke('sync:run'),
   syncLogout: () => ipcRenderer.invoke('sync:logout'),
+  onSyncEvent: callback => {
+    const listener = (_: Electron.IpcRendererEvent, event: SyncEvent) => callback(event)
+    ipcRenderer.on('sync:event', listener)
+    return () => { ipcRenderer.removeListener('sync:event', listener) }
+  },
   saveCloud: config => ipcRenderer.invoke('cloud:save', config),
   testCloud: () => ipcRenderer.invoke('cloud:test'),
   backup: input => ipcRenderer.invoke('backup:create', input),

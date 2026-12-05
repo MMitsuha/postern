@@ -8,6 +8,7 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import electronPath from 'electron'
 import { _electron as electron } from 'playwright'
+import { expect } from 'playwright/test'
 import ssh2 from 'ssh2'
 
 const scratch = await mkdtemp(join(tmpdir(), 'postern-sync-smoke-'))
@@ -19,7 +20,7 @@ const serviceEnv = { ...process.env, MYSSH_SYNC_DIR: join(scratch, 'server'), MY
 const apps = new Set(), connections = new Set(), clients = new Set()
 let syncProcess, syncClosed
 let publicKey
-const serverKey = ssh2.utils.generateKeyPairSync('ed25519')
+const serverKey = ssh2.utils.generateKeyPairSync('ecdsa', { bits: 256 })
 const sshFingerprint = 'SHA256:' + createHash('sha256').update(ssh2.utils.parseKey(serverKey.public).getPublicSSH()).digest('base64').replace(/=+$/, '')
 const ssh = new ssh2.Server({ hostKeys: [serverKey.private] }, client => {
   clients.add(client)
@@ -82,13 +83,6 @@ async function authenticate(page, endpoint, action) {
   await page.getByRole('button', { name: '立即同步' }).waitFor()
 }
 
-async function sync(page, conflict = false) {
-  const previous = await page.evaluate(async () => (await window.postern.syncStatus()).lastSynced)
-  await page.getByRole('button', { name: '立即同步' }).click()
-  await page.waitForFunction(async previous => (await window.postern.syncStatus()).lastSynced !== previous, previous, { timeout: 12_000 })
-  await page.getByText(conflict ? /已处理 1 项冲突/ : '本机与服务器的配置已同步。').waitFor()
-}
-
 async function connectUsingSavedIdentities(page) {
   await page.evaluate(async () => {
     for (const hostId of ['key-host', 'password-host']) {
@@ -99,10 +93,10 @@ async function connectUsingSavedIdentities(page) {
   })
 }
 
-try {
-  syncProcess = spawn(process.execPath, [cli, 'serve'], { env: serviceEnv, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
+async function startSyncServer(port = '0') {
+  syncProcess = spawn(process.execPath, [cli, 'serve'], { env: { ...serviceEnv, MYSSH_SYNC_PORT: port }, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
   syncClosed = once(syncProcess, 'close')
-  const endpoint = await new Promise((resolve, reject) => {
+  return new Promise((resolve, reject) => {
     let output = ''
     const timeout = setTimeout(() => reject(new Error('Sync server startup timed out')), 12_000)
     syncProcess.stdout.on('data', chunk => {
@@ -112,12 +106,16 @@ try {
     })
     syncClosed.then(() => { clearTimeout(timeout); reject(new Error('Sync server exited')) }, reject)
   })
+}
+
+try {
+  const endpoint = await startSyncServer()
   await new Promise(resolve => ssh.listen(0, '127.0.0.1', resolve))
   await new Promise(resolve => dav.listen(0, '127.0.0.1', resolve))
   const a = await desktop(profileA, true)
   const publicText = await a.page.evaluate(async ({ port, davPort, sshPassword, passphrase, davPassword }) => {
     const api = window.postern
-    await api.createIdentity({ kind: 'key', name: 'Test Key', username: 'key-user', generate: true, passphrase })
+    await api.createIdentity({ kind: 'key', keyType: 'ecdsa', name: 'Test Key', username: 'key-user', generate: true, passphrase })
     const workspace = await api.createIdentity({ kind: 'password', name: 'Test Password', username: 'password-user', password: sshPassword })
     for (const identity of workspace.identities) {
       await api.saveHost({ id: identity.kind + '-host', name: identity.name, address: '127.0.0.1', port, username: identity.username,
@@ -135,12 +133,13 @@ try {
   await connectUsingSavedIdentities(a.page)
   assert.equal(await a.app.evaluate(() => globalThis.syncSmokeTrustPrompts), 1)
   await authenticate(a.page, endpoint, 'register')
-  await sync(a.page)
+  await a.page.getByText(/上次同步.*版本 1/).waitFor()
 
   const b = await desktop(profileB, false)
   assert.equal(await b.page.evaluate(async () => (await window.postern.initialize()).workspace.hosts.length), 0)
   await authenticate(b.page, endpoint, 'login')
-  await sync(b.page)
+  await b.page.getByRole('link', { name: '身份管理', exact: true }).click()
+  await b.page.locator('.identity-index').getByRole('button', { name: /Test Key/ }).click()
   const linkedIdentityId = await b.page.evaluate(async () => {
     const { workspace } = await window.postern.initialize()
     const id = workspace.hosts.find(host => host.id === 'key-host').identityId
@@ -157,16 +156,13 @@ try {
   await name.fill(renamed)
   await dialog.getByRole('button', { name: '保存', exact: true }).click()
   await a.page.getByRole('heading', { name: renamed, exact: true }).waitFor()
-  await a.page.getByRole('link', { name: '偏好设置', exact: true }).click()
-  await sync(a.page)
-  await sync(b.page)
-  await b.page.getByRole('link', { name: '身份管理', exact: true }).click()
-  await b.page.locator('.identity-index').getByRole('button', { name: new RegExp(renamed) }).click()
   await b.page.getByRole('heading', { name: renamed, exact: true }).waitFor()
   await b.app.close()
   apps.delete(b.app)
+  await a.page.evaluate(() => window.postern.saveSnippet({ id: 'away', name: 'While away', command: 'date', group: '' }))
   const restarted = await desktop(profileB, false)
   const { page } = restarted
+  await expect.poll(() => page.evaluate(async () => (await window.postern.initialize()).workspace.snippets.some(snippet => snippet.id === 'away')), { timeout: 12_000 }).toBe(true)
   await connectUsingSavedIdentities(page)
   assert.equal(await restarted.app.evaluate(() => globalThis.syncSmokeTrustPrompts), 0)
   await page.evaluate(() => window.postern.testCloud())
@@ -180,7 +176,8 @@ try {
   assert.deepEqual(recovered.settings.terminalColors, { foreground: '#eeeeee', background: '#223344', cursor: '#dd8822' })
   console.log('PASS: UI identity rename synced with its host binding intact; restarted device verified key and password SSH, host pin and WebDAV credentials')
 
-  // Both callers edit the same row using the same previously acknowledged revision.
+  syncProcess.kill()
+  await syncClosed
   await Promise.all([a.page.evaluate(async () => {
     const host = (await window.postern.initialize()).workspace.hosts[0]
     await window.postern.saveHost({ ...host, note: 'from A', group: 'operations' })
@@ -188,16 +185,16 @@ try {
     const host = (await window.postern.initialize()).workspace.hosts[0]
     await window.postern.saveHost({ ...host, note: 'from B', favorite: true })
   })])
-  await sync(a.page)
-  await page.getByRole('link', { name: '偏好设置', exact: true }).click()
-  await sync(page, true)
-  await sync(a.page)
+  await startSyncServer(new URL(endpoint).port)
+  await Promise.all([a.page, page].map(device => expect.poll(() => device.evaluate(async () => (await window.postern.initialize()).workspace.hosts[0]), { timeout: 12_000 }).toMatchObject({ group: 'operations', favorite: true })))
   const snapshots = await Promise.all([a.page, page].map(p => p.evaluate(async () => (await window.postern.initialize()).workspace)))
   assert.deepEqual(snapshots[0], snapshots[1])
-  assert.equal(snapshots[0].hosts[0].note, 'from A')
+  assert.ok(['from A', 'from B'].includes(snapshots[0].hosts[0].note))
   assert.equal(snapshots[0].hosts[0].group, 'operations')
   assert.equal(snapshots[0].hosts[0].favorite, true)
-  console.log('PASS: two desktop profiles converge after independent and conflicting offline edits')
+  await page.evaluate(() => window.postern.deleteSnippet('away'))
+  await expect.poll(() => a.page.evaluate(async () => (await window.postern.initialize()).workspace.snippets.some(snippet => snippet.id === 'away')), { timeout: 12_000 }).toBe(false)
+  console.log('PASS: two desktop profiles automatically converge after conflicting offline edits and propagate deletions')
 } finally {
   await Promise.allSettled([...apps].map(app => app.close()))
   for (const client of clients) client.end()

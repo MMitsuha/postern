@@ -27,11 +27,17 @@ beforeEach(async () => {
   request.mockReset()
   vi.stubGlobal('fetch', request)
 })
-afterEach(async () => { vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }) })
+afterEach(async () => { store.stopAutoSync(); vi.unstubAllGlobals(); await rm(dir, { recursive: true, force: true }) })
 
 async function signIn() {
   request.mockResolvedValueOnce(Response.json({ token }))
   return store.syncLogin(login)
+}
+
+function deferred<Value = void>() {
+  let resolve!: (value: Value) => void
+  const promise = new Promise<Value>(done => { resolve = done })
+  return { promise, resolve }
 }
 
 it.each(['public', 'sealed'])('replays the original %s legacy journal after restart and preserves newer edits', async placement => {
@@ -142,10 +148,91 @@ it('preserves local changes queued while the merged document is in flight', asyn
   })
   const syncing = store.syncRun()
   await started
-  const editing = store.transaction(() => { store.workspace.settings.fontSize = 19 })
+  await store.transaction(() => { store.workspace.settings.fontSize = 19 })
   release()
-  await Promise.all([syncing, editing])
+  await syncing
   expect(store.workspace.settings).toMatchObject({ fontSize: 19, cursorStyle: 'block' })
+})
+
+it('uploads edits saved during the first automatic sync and cancels the revision watch on logout', async () => {
+  store.startAutoSync(vi.fn())
+  const editing = deferred()
+  const watching = deferred<AbortSignal>()
+  const synced = deferred()
+  const uploads: number[] = []
+  request.mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    if (path === '/v1/login') return Response.json({ token })
+    if (path === '/v1/logout') return new Response(null, { status: 204 })
+    if (path === '/v1/changes') {
+      watching.resolve(init!.signal!)
+      return new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+    }
+    const { document } = JSON.parse(init!.body as string)
+    uploads.push(document.settings.fontSize)
+    if (uploads.length === 1) { synced.resolve(); await editing.promise }
+    return Response.json({ revision: uploads.length, conflicts: [], document })
+  })
+  await store.syncLogin(login)
+  await synced.promise
+  await store.transaction(() => { store.workspace.settings.fontSize = 19 })
+  await store.transaction(() => { store.workspace.settings.fontSize = 20 })
+  editing.resolve()
+  const signal = await watching.promise
+  expect(uploads).toEqual([14, 20])
+  expect(store.syncStatus().revision).toBe(2)
+  await store.syncLogout()
+  expect(signal.aborted).toBe(true)
+  await store.transaction(() => { store.workspace.settings.fontSize = 21 })
+  expect(uploads).toHaveLength(2)
+})
+
+it('discards an old response that arrives after switching accounts', async () => {
+  await signIn()
+  const sent = deferred()
+  const ack = deferred()
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document } = JSON.parse(init!.body as string)
+    document.settings.fontSize = 21
+    sent.resolve()
+    await ack.promise
+    return Response.json({ revision: 5, conflicts: [], document })
+  })
+  const original = store.syncRun()
+  await sent.promise
+  request.mockResolvedValueOnce(Response.json({ token: 'other-session' }))
+  await store.syncLogin({ ...login, username: 'other' })
+  ack.resolve()
+  await expect(original).rejects.toThrow('会话')
+  expect(store.syncStatus()).toMatchObject({ username: 'other', revision: null, loggedIn: true })
+  expect(store.workspace.settings.fontSize).not.toBe(21)
+})
+
+it('publishes an edit even when automatic sync joins an older manual request', async () => {
+  await signIn()
+  const idle = deferred(), manualStarted = deferred(), release = deferred(), published = deferred()
+  const uploads: number[] = []
+  const run = vi.spyOn(store, 'syncRun')
+  request.mockImplementation(async (url, init) => {
+    if (String(url).endsWith('/changes')) {
+      idle.resolve()
+      return new Promise((_resolve, reject) => init!.signal!.addEventListener('abort', () => reject(new Error('aborted')), { once: true }))
+    }
+    const { document } = JSON.parse(init!.body as string)
+    uploads.push(document.settings.fontSize)
+    if (uploads.length === 2) { manualStarted.resolve(); await release.promise }
+    return Response.json({ revision: document.settings.fontSize === 20 ? 2 : 1, conflicts: [], document })
+  })
+  store.startAutoSync(event => { if (event.status.revision === 2) published.resolve() })
+  await idle.promise
+  const manual = store.syncRun()
+  await manualStarted.promise
+  await store.transaction(() => { store.workspace.settings.fontSize = 20 })
+  await vi.waitFor(() => expect(run).toHaveBeenCalledTimes(3))
+  release.resolve()
+  await manual
+  await published.promise
+  expect(uploads).toEqual([14, 14, 20])
 })
 
 it('retries an unacknowledged sync with the same request ID after restart', async () => {

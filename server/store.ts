@@ -106,6 +106,11 @@ export class SyncStore {
   }
   logout(token: string) { this.db.prepare('DELETE FROM sessions WHERE hash = ?').run(digestToken(token)) }
 
+  revision(user: number): number {
+    const head = this.db.prepare('SELECT MAX(revision) AS rev FROM revisions WHERE user = ?').get(user)
+    return Number(head?.rev)
+  }
+
   private encrypt(text: string, context: string) {
     const nonce = randomBytes(12)
     const cipher = createCipheriv('aes-256-gcm', this.key, nonce)
@@ -150,8 +155,7 @@ export class SyncStore {
         return { revision, document: this.loadRevision(user, revision), conflicts }
       }
     }
-    const head = this.db.prepare('SELECT MAX(revision) AS rev FROM revisions WHERE user = ?').get(user)
-    let revision = Number(head?.rev)
+    let revision = this.revision(user)
     const remote = revision ? this.loadRevision(user, revision) : null
     const base = baseRevision === null ? null : baseRevision === revision ? remote : this.loadRevision(user, baseRevision)
     const merged = mergeDocuments(base, upgradeSyncDocument(document, base), remote)

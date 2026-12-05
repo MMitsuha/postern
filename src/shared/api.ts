@@ -33,6 +33,7 @@ export type UpdateProgress = { transferred: number; total: number }
 export type SyncLogin = { endpoint: string; username: string; password: string }
 export type SyncStatus = { endpoint: string; username: string; loggedIn: boolean; revision: number | null; lastSynced: string }
 export type SyncOutcome = { workspace: Workspace; status: SyncStatus; conflicts: string[] }
+export type SyncEvent = ({ type: 'synced' } & SyncOutcome) | { type: 'error'; status: SyncStatus; error: string }
 export interface PosternAPI {
   initialize(): Promise<InitialState>
   saveHost(host: Host): Promise<Workspace>
@@ -49,6 +50,7 @@ export interface PosternAPI {
   syncRegister(input: SyncLogin): Promise<SyncStatus>
   syncRun(): Promise<SyncOutcome>
   syncLogout(): Promise<SyncStatus>
+  onSyncEvent(callback: (event: SyncEvent) => void): () => void
   saveCloud(config: { endpoint: string; username: string; password?: string }): Promise<Workspace>
   testCloud(): Promise<void>
   backup(input: { passphrase: string; target: 'cloud' | 'file' }): Promise<{ workspace: Workspace; cancelled: boolean }>

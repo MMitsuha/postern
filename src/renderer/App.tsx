@@ -83,10 +83,17 @@ export function App() {
   const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, (text: string) => void>())
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { setToast({ message, type }); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), type === 'error' ? 9000 : 4000) }, [])
   useEffect(() => {
+    let active = true
+    const unsubscribe = api.onSyncEvent(event => {
+      if (event.type !== 'synced') return
+      setWorkspace(event.workspace)
+      window.dispatchEvent(new Event('postern:known-hosts-changed'))
+    })
     void api.initialize().then(result => {
-      setWorkspace(result.workspace); setPlatform(result.platform); setSecureStorage(result.secureStorage); setVersion(result.version); setSelected(result.workspace.hosts[0]?.id ?? '')
-    }).catch(error => setLoadError(errorMessage(error)))
-    return () => { if (toastTimer.current) clearTimeout(toastTimer.current) }
+      if (!active) return
+      setWorkspace(current => current ?? result.workspace); setPlatform(result.platform); setSecureStorage(result.secureStorage); setVersion(result.version); setSelected(result.workspace.hosts[0]?.id ?? '')
+    }).catch(error => { if (active) setLoadError(errorMessage(error)) })
+    return () => { active = false; unsubscribe(); if (toastTimer.current) clearTimeout(toastTimer.current) }
   }, [])
   useEffect(() => {
     if (!passwordHost) return
@@ -443,7 +450,7 @@ export function App() {
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={`${tabMenu.session.host.username}@${tabMenu.session.host.address}:${tabMenu.session.host.port}`} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
     <Presence>{hostForm && <HostForm host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={next => { setWorkspace(next); if (hostForm === 'new') setSelected(next.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
-    <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除，服务器上的内容不会受到影响。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
+    <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除。远程 SSH 主机上的文件会保留。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
     <Presence>{passwordRequest && <PasswordDialog host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={password => { createSession(passwordRequest.host, password, passwordRequest.split); setPasswordRequest(null) }} />}</Presence>
     {splitDraft && <SplitSessionDialog sessions={sessions} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
     <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={`${closeSession.host.name} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>

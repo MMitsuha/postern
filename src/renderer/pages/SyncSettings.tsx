@@ -13,6 +13,11 @@ const conflictLabels: Record<string, string> = {
   'settings.cursorStyle': '光标样式', 'settings.keepaliveInterval': '心跳间隔', 'settings.confirmClose': '关闭连接确认'
 }
 
+function syncMessage(conflicts: string[]) {
+  const groups = conflicts.map(path => conflictLabels[path] || conflictLabels[path.split('.')[0]] || '配置')
+  return groups.length ? `已处理 ${groups.length} 项冲突：${[...new Set(groups)].join('、')}。` : '本机与服务器的配置已同步。'
+}
+
 export function SyncSettings({ update, unsaved, onSyncBusy }: {
   update: (w: Workspace) => void
   unsaved: boolean
@@ -33,8 +38,20 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
 
   useEffect(() => {
     let active = true
-    void api.syncStatus().then(next => { if (active) showAccount(next) }).catch(e => { if (active) setError(errorMessage(e)) })
-    return () => { active = false }
+    let receivedEvent = false
+    const unsubscribe = api.onSyncEvent(event => {
+      receivedEvent = true
+      showAccount(event.status)
+      if (event.type === 'synced') {
+        setError('')
+        setMessage(syncMessage(event.conflicts))
+      } else {
+        setMessage('')
+        setError(event.status.loggedIn ? `${event.error} 将自动重试。` : event.error)
+      }
+    })
+    void api.syncStatus().then(next => { if (active && !receivedEvent) showAccount(next) }).catch(e => { if (active) setError(errorMessage(e)) })
+    return () => { active = false; unsubscribe() }
   }, [])
 
   async function perform(operation: 'login' | 'register' | 'run' | 'logout') {
@@ -55,8 +72,7 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
         const result = await api.syncRun()
         update(result.workspace)
         showAccount(result.status)
-        const groups = result.conflicts.map(path => conflictLabels[path] || conflictLabels[path.split('.')[0]] || '配置')
-        setMessage(groups.length ? `已处理 ${groups.length} 项冲突：${[...new Set(groups)].join('、')}。` : '本机与服务器的配置已同步。')
+        setMessage(syncMessage(result.conflicts))
       }
     } catch (e) {
       setError(errorMessage(e))
@@ -82,11 +98,11 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
   return <section className="settings-section" aria-labelledby="sync-heading">
     <div className="settings-label"><RefreshCw size={19} /><h3 id="sync-heading">配置同步</h3></div>
     <div className="settings-content sync-settings">
-      <p>同步主机、身份、已保存的私钥与密码、信任指纹、命令片段、偏好和 WebDAV 配置。服务器会解密并合并这些数据，请使用你信任的服务器。</p>
+      <p>登录后，主机、身份、已保存的私钥与密码、信任指纹、命令片段、偏好和 WebDAV 配置会自动同步。保存更改后，同账号的在线设备会立即更新。服务器会解密并合并这些数据，请使用你信任的服务器。</p>
       {usesHttp && <p className="form-error" role="alert"><strong>HTTP 明文传输。</strong>网络中的其他人可能读取你的账号密码、登录令牌和 SSH 私钥，也可能篡改同步数据。建议使用 HTTPS。</p>}
       {status?.loggedIn ? <>
         <div className="sync-account"><strong>{status.username}</strong><span>{status.endpoint}</span></div>
-        <p>{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '此设备尚未与该账号同步。'}</p>
+        <p>{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '正在进行首次同步…'}</p>
         <div className="sync-actions">
           <Button variant="primary" disabled={busy || unsaved} onClick={() => void perform('run')}>立即同步</Button>
           <Button disabled={busy} onClick={() => void perform('logout')}>退出同步账号</Button>

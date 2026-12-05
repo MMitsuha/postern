@@ -511,6 +511,9 @@ if (ownsInstance) app.whenReady().then(async () => {
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => webContents === win?.webContents && permission === 'clipboard-sanitized-write')
   store = new Store()
   await store.load()
+  store.startAutoSync(event => {
+    if (win && !win.isDestroyed()) win.webContents.send('sync:event', event)
+  })
   const bakedUpdateUrl = typeof __POSTERN_UPDATE_URL__ === 'string' ? __POSTERN_UPDATE_URL__ : ''
   const bakedUpdateKey = typeof __POSTERN_UPDATE_PUBLIC_KEY__ === 'string' ? __POSTERN_UPDATE_PUBLIC_KEY__ : ''
   updates = new UpdateService({
@@ -553,4 +556,4 @@ app.on('before-quit', event => {
 })
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { ssh?.closeAll(); void sessionLogs.stopAll(); transfers?.cancelAll(); updates?.cancel() })
+app.on('will-quit', () => { store?.stopAutoSync(); ssh?.closeAll(); void sessionLogs.stopAll(); transfers?.cancelAll(); updates?.cancel() })

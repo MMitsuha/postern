@@ -10,8 +10,9 @@ import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
 import { cloudUrl, type CloudCredentials } from './cloud'
 import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument } from '../src/shared/sync'
-import type { SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
-import { authenticateSync, exchange, logoutSync, syncEndpoint, SyncRejected, SyncUnauthorized, type SyncAuthAction } from './sync'
+import type { SyncEvent, SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
+import { authenticateSync, exchange, logoutSync, syncEndpoint, SyncRejected, SyncUnauthorized, watchRevision, type SyncAuthAction } from './sync'
+import { RealtimeSync } from './realtime-sync'
 import { atomicWriteFile } from './file-transfer'
 import { mergeDocuments } from '../src/shared/sync-merge'
 
@@ -36,6 +37,9 @@ export class Store {
   secureStorage = false
   private syncAccount: z.infer<typeof accountSchema> = { endpoint: '', username: '', revision: null, lastSynced: '' }
   private syncToken = ''
+  private syncListener?: (event: SyncEvent) => void
+  private realtime?: RealtimeSync
+  private inFlight?: { token: string; controller: AbortController; promise: Promise<SyncOutcome> }
   private deviceId: string = randomUUID()
   private pendingSync?: PersistedSyncDocument
   private unverifiedPins: Record<string, string> = {}
@@ -87,7 +91,13 @@ export class Store {
     try { await action(); await this.persist(); return this.snapshot() }
     catch (error) { Object.assign(this, previous); throw error }
   }
-  transaction(action: () => void | Promise<void>): Promise<Workspace> { return this.serialize(() => this.commit(action)) }
+  transaction(action: () => void | Promise<void>): Promise<Workspace> {
+    return this.serialize(async () => {
+      const workspace = await this.commit(action)
+      this.realtime?.changed()
+      return workspace
+    })
+  }
   private async persist(): Promise<void> {
     workspaceSchema.parse(this.workspace)
     const hasSecrets = Object.values(this.secrets).some(s => s.password || s.privateKey || s.passphrase) || !!this.cloudPassword
@@ -105,30 +115,66 @@ export class Store {
   }
   syncStatus(): SyncStatus { return { ...this.syncAccount, loggedIn: !!this.syncToken } }
 
+  startAutoSync(listener: (event: SyncEvent) => void) {
+    this.syncListener = listener
+    this.restartAutoSync()
+  }
+
+  stopAutoSync() {
+    this.syncListener = undefined
+    this.restartAutoSync()
+  }
+
+  private restartAutoSync() {
+    this.realtime?.stop()
+    this.realtime = undefined
+    this.inFlight?.controller.abort()
+    if (this.syncToken && this.syncListener) {
+      this.realtime = new RealtimeSync(this, this.syncListener)
+      void this.realtime.run()
+    }
+  }
+
+  async waitForSyncChange(signal: AbortSignal): Promise<boolean> {
+    const token = this.syncToken
+    const { endpoint, revision } = this.syncAccount
+    if (revision === null) return true
+    try { return await watchRevision(endpoint, token, revision, signal) }
+    catch (error) {
+      if (error instanceof SyncUnauthorized) await this.clearSyncError(token, error)
+      throw error
+    }
+  }
+
   syncLogin(input: SyncLogin) { return this.syncAuthenticate('login', input) }
   syncRegister(input: SyncLogin) { return this.syncAuthenticate('register', input) }
 
   private async syncAuthenticate(action: SyncAuthAction, input: SyncLogin): Promise<SyncStatus> {
     const endpoint = syncEndpoint(input.endpoint)
-    await this.transaction(async () => {
-      const token = await authenticateSync(action, endpoint, input.username, input.password)
-      if (action === 'register' || endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
-        this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
-        this.pendingSync = undefined
-        this.unverifiedPins = {}
-      }
-      this.syncToken = token
+    const token = await authenticateSync(action, endpoint, input.username, input.password)
+    return this.serialize(async () => {
+      await this.commit(() => {
+        if (action === 'register' || endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
+          this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
+          this.pendingSync = undefined
+          this.unverifiedPins = {}
+        }
+        this.syncToken = token
+      })
+      this.restartAutoSync()
+      return this.syncStatus()
     })
-    return this.syncStatus()
   }
 
   async syncLogout(): Promise<SyncStatus> {
-    await this.transaction(async () => {
-      // A disconnected device can still forget its session.
-      if (this.syncToken) await logoutSync(this.syncAccount.endpoint, this.syncToken).catch(() => {})
-      this.syncToken = ''
+    const { endpoint, token, status } = await this.serialize(async () => {
+      const token = this.syncToken
+      await this.commit(() => { this.syncToken = '' })
+      this.restartAutoSync()
+      return { endpoint: this.syncAccount.endpoint, token, status: this.syncStatus() }
     })
-    return this.syncStatus()
+    if (token) await logoutSync(endpoint, token).catch(() => {})
+    return status
   }
 
   private syncDocument(): SyncDocument {
@@ -165,54 +211,72 @@ export class Store {
   }
 
   async syncRun(): Promise<SyncOutcome> {
-    return this.serialize(async () => {
-      if (!this.syncToken) throw new Error('请先登录同步服务器。')
-      const current = this.syncDocument()
-      const pending = this.pendingSync
-      const submitted = pending ?? current
-      if (!pending) await this.commit(() => { this.pendingSync = submitted })
-      try {
-        let result = await this.submitSync(submitted)
-        const paths = new Set(result.conflicts)
-        if (pending) {
-          // An earlier response was lost. Replay it before publishing edits made
-          // since that attempt, using the acknowledged document as the new base.
-          const original = upgradeSyncDocument(submitted)
-          const rebased = isDeepStrictEqual(original, current) ? result : mergeDocuments(original, current, result.document)
-          rebased.conflicts.forEach(path => paths.add(path))
-          await this.commit(() => {
-            this.applySync(rebased.document)
-            this.syncAccount.revision = result.revision
-            this.pendingSync = this.syncDocument()
-          })
-          result = await this.submitSync(this.pendingSync!)
-          result.conflicts.forEach(path => paths.add(path))
-        }
+    const token = this.syncToken
+    if (!token) throw new Error('请先登录同步服务器。')
+    if (this.inFlight?.token === token && !this.inFlight.controller.signal.aborted) return this.inFlight.promise
+    const controller = new AbortController()
+    const promise = this.synchronize(token, controller.signal)
+    this.inFlight = { token, controller, promise }
+    try { return await promise }
+    finally { if (this.inFlight?.promise === promise) this.inFlight = undefined }
+  }
+
+  private async synchronize(token: string, signal: AbortSignal): Promise<SyncOutcome> {
+    const checkSession = () => {
+      if (signal.aborted || this.syncToken !== token) throw new Error('同步会话已结束。')
+    }
+    const prepared = await this.serialize(async () => {
+      checkSession()
+      const replay = !!this.pendingSync
+      const document = this.pendingSync ?? this.syncDocument()
+      if (!replay) await this.commit(() => { this.pendingSync = document })
+      return { ...this.syncAccount, document, replay }
+    })
+    const paths = new Set<string>()
+    const submit = async (document: PersistedSyncDocument, revision: number | null, replay: boolean) => {
+      checkSession()
+      const { endpoint, username } = prepared
+      const requestId = createHash('sha256').update(JSON.stringify([this.deviceId, endpoint, username, revision, document])).digest('hex')
+      const result = await exchange(endpoint, token, revision, document, requestId, signal)
+      return this.serialize(async () => {
+        checkSession()
+        const current = this.syncDocument()
+        const original = upgradeSyncDocument(document)
+        const rebased = isDeepStrictEqual(original, current) ? result : mergeDocuments(original, current, result.document)
+        for (const path of [...result.conflicts, ...rebased.conflicts]) paths.add(path)
         const workspace = await this.commit(() => {
-          this.applySync(result.document)
+          this.applySync(rebased.document)
           this.syncAccount.revision = result.revision
-          this.syncAccount.lastSynced = new Date().toISOString()
-          this.pendingSync = undefined
+          this.pendingSync = replay ? this.syncDocument() : undefined
+          if (!replay) this.syncAccount.lastSynced = new Date().toISOString()
         })
-        // The UI displays categories and counts. Keep server-provided text and
-        // identity identifiers inside the main process.
+        if (!replay && !isDeepStrictEqual(rebased.document, result.document)) this.realtime?.changed()
         const conflicts = [...paths].map(path => {
           const [group, field] = path.split('.')
           if (group === 'settings' && Object.hasOwn(current.settings, field)) return 'settings.' + field
           return ['settings', 'hosts', 'snippets', 'identities', 'cloud', 'knownHosts'].includes(group) ? group : 'workspace'
         })
-        return { workspace, status: this.syncStatus(), conflicts }
-      } catch (error) {
-        if (error instanceof SyncUnauthorized) await this.commit(() => { this.syncToken = '' })
-        if (error instanceof SyncRejected) await this.commit(() => { this.pendingSync = undefined })
-        throw error
-      }
-    })
+        return { outcome: { workspace, status: this.syncStatus(), conflicts }, pending: this.pendingSync, revision: result.revision }
+      })
+    }
+    try {
+      let result = await submit(prepared.document, prepared.revision, prepared.replay)
+      if (result.pending) result = await submit(result.pending, result.revision, false)
+      return result.outcome
+    } catch (error) {
+      if (!signal.aborted && (error instanceof SyncUnauthorized || error instanceof SyncRejected)) await this.clearSyncError(token, error)
+      throw error
+    }
   }
-  private submitSync(document: PersistedSyncDocument) {
-    const { endpoint, username, revision } = this.syncAccount
-    const requestId = createHash('sha256').update(JSON.stringify([this.deviceId, endpoint, username, revision, document])).digest('hex')
-    return exchange(endpoint, this.syncToken, revision, document, requestId)
+
+  private clearSyncError(token: string, error: SyncUnauthorized | SyncRejected) {
+    return this.serialize(async () => {
+      if (this.syncToken !== token) return
+      await this.commit(() => {
+        if (error instanceof SyncUnauthorized) this.syncToken = ''
+        else this.pendingSync = undefined
+      })
+    })
   }
   async createIdentity(input: IdentityInput): Promise<Workspace> {
     let secret: Secret = {}, fingerprint = '', publicKey = ''

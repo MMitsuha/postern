@@ -25,8 +25,27 @@ function send(response: ServerResponse, status: number, result?: unknown) {
 export function createSyncServer(directory: string) {
   const store = new SyncStore(directory)
   const attempts = new Map<string, { count: number; until: number }>()
+  const watchers = new Set<{ user: number; revision: number; token: string; wake: () => void }>()
   let hashing = 0
   let reading = 0
+  let closing = false
+
+  function waitForChanges(response: ServerResponse, user: number, token: string, revision: number) {
+    if (closing || response.destroyed || store.revision(user) !== revision) return
+    if (watchers.size >= 64) throw new RequestError(429, '同步通知繁忙，请稍后再试。')
+    return new Promise<void>(resolve => {
+      function wake() {
+        watchers.delete(watcher)
+        clearTimeout(timer)
+        response.off('close', wake)
+        resolve()
+      }
+      const watcher = { user, token, revision, wake }
+      const timer = setTimeout(wake, 20_000).unref()
+      response.once('close', wake)
+      watchers.add(watcher)
+    })
+  }
 
   function takeAttempt(address: string) {
     const now = Date.now()
@@ -70,13 +89,34 @@ export function createSyncServer(directory: string) {
           const input = syncRequestSchema.parse(await readJson(request, documentLimit))
           // The client may have logged out while a slow upload was in progress.
           const { user } = store.authenticate(request.headers.authorization)
-          send(response, 200, store.sync(user, input))
+          const result = store.sync(user, input)
+          if (watchers.size) {
+            const revision = store.revision(user)
+            for (const watcher of watchers) if (watcher.user === user && watcher.revision !== revision) watcher.wake()
+          }
+          send(response, 200, result)
         } finally { reading-- }
+        break
+      }
+      case '/v1/changes': {
+        const auth = request.headers.authorization
+        store.authenticate(auth)
+        const { revision } = z.object({ revision: z.number().int().nonnegative() }).parse(await readJson(request, 1024))
+        const { user, token } = store.authenticate(auth)
+        await waitForChanges(response, user, token, revision)
+        if (response.destroyed) return
+        if (closing) {
+          response.setHeader('Connection', 'close')
+          throw new RequestError(503, '同步服务正在关闭。')
+        }
+        store.authenticate(auth)
+        send(response, 200, { revision: store.revision(user) })
         break
       }
       case '/v1/logout': {
         const { token } = store.authenticate(request.headers.authorization)
         store.logout(token)
+        for (const watcher of watchers) if (watcher.token === token) watcher.wake()
         send(response, 204)
         break
       }
@@ -93,5 +133,10 @@ export function createSyncServer(directory: string) {
     })
   })
   server.maxConnections = 128
-  return { store, server }
+  function close() {
+    closing = true
+    server.close()
+    for (const watcher of watchers) watcher.wake()
+  }
+  return { store, server, close }
 }
