@@ -1,5 +1,8 @@
 ARG NODE_VERSION=24.23.0
-FROM node:${NODE_VERSION}-bookworm-slim AS build
+# Base image is overridable: when Docker Hub direct access is unavailable,
+# CI passes a mirror registry reference (SYNC_NODE_IMAGE in .gitlab-ci.yml).
+ARG BASE_IMAGE=node:${NODE_VERSION}-bookworm-slim
+FROM ${BASE_IMAGE} AS build
 WORKDIR /build
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
@@ -9,7 +12,7 @@ COPY src/shared/*.ts ./src/shared/
 COPY tests/setup.ts tests/sync-server.test.ts tests/sync-merge.test.ts ./tests/
 RUN ./node_modules/.bin/vitest run && ./node_modules/.bin/vite build --config vite.sync.config.mts
 
-FROM node:${NODE_VERSION}-bookworm-slim
+FROM ${BASE_IMAGE}
 ENV NODE_ENV=production \
     MYSSH_SYNC_HOST=0.0.0.0 \
     MYSSH_SYNC_DIR=/var/lib/postern-sync

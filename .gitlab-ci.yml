@@ -18,6 +18,12 @@ stages:
 variables:
   POSTERN_NODE_VERSION: "24.23.0"
   NODE_IMAGE: "node:${POSTERN_NODE_VERSION}-bookworm"
+  # Base image for server/Dockerfile. registry-1.docker.io has been timing
+  # out from the current network, so default to the DaoCloud mirror — the
+  # same convention as the npmmirror Electron mirrors below. Set back to
+  # node:${POSTERN_NODE_VERSION}-bookworm-slim when Docker Hub access
+  # returns; a GitLab project variable with the same name overrides this.
+  SYNC_NODE_IMAGE: "docker.m.daocloud.io/library/node:${POSTERN_NODE_VERSION}-bookworm-slim"
   RELEASE_CLI_IMAGE: registry.gitlab.com/gitlab-org/release-cli:latest
   NPM_CONFIG_CACHE: "$CI_PROJECT_DIR/.npm"
   ELECTRON_CACHE: "$CI_PROJECT_DIR/.cache/electron"
@@ -222,7 +228,7 @@ sync:image:
     - job: sync:audit
       artifacts: false
   script:
-    - docker build --pull --provenance=false --build-arg NODE_VERSION="$POSTERN_NODE_VERSION" --file server/Dockerfile --tag "$POSTERN_SYNC_IMAGE" .
+    - docker build --pull --provenance=false --build-arg NODE_VERSION="$POSTERN_NODE_VERSION" --build-arg BASE_IMAGE="$SYNC_NODE_IMAGE" --file server/Dockerfile --tag "$POSTERN_SYNC_IMAGE" .
     - sh scripts/ci/test-sync-image.sh
     - docker push "$POSTERN_SYNC_IMAGE"
 

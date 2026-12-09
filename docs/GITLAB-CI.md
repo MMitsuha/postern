@@ -49,6 +49,7 @@
 | --- | --- | --- |
 | `POSTERN_NODE_VERSION` | `24.23.0` | Linux 镜像使用的 Node.js 版本。原生作业从 `nodejs.org` 下载相同版本，校验 SHA-256 后加入作业的 `PATH` |
 | `NODE_IMAGE` | `node:${POSTERN_NODE_VERSION}-bookworm` | Linux Docker 任务镜像。Docker Hub 不可用时可指定镜像仓库地址 |
+| `SYNC_NODE_IMAGE` | `docker.m.daocloud.io/library/node:${POSTERN_NODE_VERSION}-bookworm-slim` | `server/Dockerfile` 的基础镜像。`registry-1.docker.io` 直连当前超时，默认经 DaoCloud 镜像拉取；直连恢复后改回 `node:${POSTERN_NODE_VERSION}-bookworm-slim`。可用同名 GitLab 项目变量覆盖 |
 | `POSTERN_NATIVE_CI` | 未设置 | 两个原生 Runner 就绪后设为 `true`，启用原生测试、三平台打包与发布 |
 | `RELEASE_CLI_IMAGE` | `registry.gitlab.com/gitlab-org/release-cli:latest` | Release 任务镜像 |
 | `ELECTRON_MIRROR` | npmmirror | Electron 二进制下载镜像 |
@@ -143,7 +144,7 @@ npm run test:packaged -- <可执行文件路径>
 ## 排障
 
 - **Jobs 一直 pending**：检查对应标签的 Runner 是否在线、是否允许运行未标记/受保护项目。
-- **Docker Hub 拉取失败**：把 `NODE_IMAGE` 改为可用的 Node 24 镜像；Release 任务同理修改 `RELEASE_CLI_IMAGE`。
+- **Docker Hub 拉取失败**：把 `NODE_IMAGE` 改为可用的 Node 24 镜像；Release 任务同理修改 `RELEASE_CLI_IMAGE`。同步镜像构建的基础镜像由 `SYNC_NODE_IMAGE` 控制（默认经 DaoCloud 镜像，因为 `registry-1.docker.io` 直连超时）；镜像也不可用时把它指向其他可达的 registry，或先把基础镜像推送到项目 Registry。
 - **Electron 下载失败**：检查 `ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR`，或预置运行器缓存。
 - **package artifact 上传失败/过大**：提高 GitLab 项目 artifacts 上限（≥ 300 MB/任务），或改用对象存储；Release 链接依赖这些 artifacts。
 - **Linux e2e 凭据失败**：确认 `linux:e2e` 的 `apt-get` 步骤成功安装了 `gnome-keyring`、`libsecret`、`dbus-x11`，且没有移除脚本中的 `--password-store=gnome-libsecret`。
