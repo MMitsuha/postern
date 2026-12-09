@@ -59,7 +59,7 @@
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
     "@xterm/xterm": "^6.0.0",
-    "electron": "^45.1.0",
+    "electron": "^45.7.0",
     "electron-builder": "^26.0.0",
     "electron-vite": "^6.0.0",
     "jsdom": "^29.1.1",
@@ -134,5 +134,8 @@
     "minimatch@>=7.0.0 <11.0.8": "11.0.10",
     "tar@>=7.0.0 <8.0.2": "8.0.5"
   },
+  "trustedDependencies": [
+    "electron"
+  ],
   "homepage": "https://gitlab.lan/mitsuha/myssh"
 }
