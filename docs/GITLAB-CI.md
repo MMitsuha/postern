@@ -1,6 +1,6 @@
 # Postern GitLab CI/CD
 
-仓库根的 `.gitlab-ci.yml` 默认使用带 `docker` 标签的 Runner 执行验证、Linux 桌面回归和 Linux 打包。启用 `POSTERN_NATIVE_CI=true` 后，流水线还支持 macOS 和 Windows 原生任务、三平台 GitLab Release 及可选的签名更新清单。
+仓库根的 `.gitlab-ci.yml` 默认使用带 `docker` + `arm64` 标签的 Runner（固定到实例的 ARM64 Docker Runner，与 ot-mon、mihomo-config 等项目的约定一致）执行验证、Linux 桌面回归和 Linux 打包。启用 `POSTERN_NATIVE_CI=true` 后，流水线还支持 macOS 和 Windows 原生任务、三平台 GitLab Release 及可选的签名更新清单。
 
 ## 流水线结构
 
@@ -26,17 +26,16 @@
 
 ## 运行器要求
 
-在 GitLab **Settings → CI/CD → Runners** 确认项目可使用带 `docker` 标签的 Runner。启用原生 CI 时，还需要 `macos` 和 `windows` Runner。
+在 GitLab **Settings → CI/CD → Runners** 确认项目可使用带 `docker` + `arm64` 标签的 Runner。启用原生 CI 时，还需要 `macos` 和 `windows` Runner。
 
 | 标签 | 执行器 | 要求 |
 | --- | --- | --- |
-| `docker` | Docker | 可拉取 `node:24.23.0-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试。建议 4 CPU / 8 GB |
-| `docker`, `arm64` | Docker | 镜像作业需要能访问 Docker daemon，使用 BuildKit 和支持 `--wait` 的 Compose 插件 |
+| `docker`, `arm64` | Docker | 全部容器作业。可拉取 `node:24.23.0-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；镜像作业需要能访问 Docker daemon，使用 BuildKit 和支持 `--wait` 的 Compose 插件。建议 4 CPU / 8 GB |
 | `deploy`, `arm64` | Shell | 在固定的生产宿主机运行 Docker 与 Compose，能拉取项目 Registry 镜像 |
 | `macos` | Shell | macOS 13+、Xcode Command Line Tools，能访问 `nodejs.org`。签名和公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
 | `windows` | Shell | Windows 10/11、PowerShell 7，能访问 `nodejs.org`。electron-builder 会下载 NSIS，签名可选 |
 
-容器任务继承 `docker` 标签，macOS 和 Windows 原生任务使用各自的 Shell Runner。流水线缓存 `.npm/`、`.cache/electron/` 和 `.cache/electron-builder/`。三平台安装包体积较大，GitLab 的 **Maximum artifacts size** 应允许对应包的上传。
+实例上另有 amd64 Docker Runner（`docker`, `amd64`），但容器作业通过 `docker, arm64` 标签对固定到 ARM64 Runner，避免同一作业在两种架构间漂移、产生不同架构的缓存与 Linux 制品。容器任务继承该标签对，macOS 和 Windows 原生任务使用各自的 Shell Runner。流水线缓存 `.npm/`、`.cache/electron/` 和 `.cache/electron-builder/`。三平台安装包体积较大，GitLab 的 **Maximum artifacts size** 应允许对应包的上传。
 
 各平台的安装步骤使用 `npm run ci:install`。它从 `nodejs.org` 下载并校验当前 Node.js 版本的头文件，再执行 `npm ci`，使 `node-gyp` 能使用 `tar` 8 构建 SSH 原生模块。
 
@@ -84,7 +83,7 @@
 | `POSTERN_UPDATE_URL` | Protected | 更新目录的 HTTPS 地址；构建时写入应用，更新清单也以它为基准 |
 | `POSTERN_UPDATE_PUBLIC_KEY` | Protected | 32 字节 Ed25519 公钥的 base64；构建时固定进应用 |
 | `POSTERN_UPDATE_PRIVATE_KEY` | File / Protected | 仅在 `update:manifest` 手动任务中使用；不要配置到普通构建 |
-| `POSTERN_LINUX_TARGET` | 可选 | 默认 `linux-x64`；ARM64 runner 改为 `linux-arm64` |
+| `POSTERN_LINUX_TARGET` | 可选 | 默认 `linux-arm64`（Linux 作业固定在 ARM64 Runner）；x64 Runner 改为 `linux-x64` |
 | `POSTERN_MACOS_TARGET` | 可选 | 默认 `darwin-arm64`；Intel runner 改为 `darwin-x64` |
 | `POSTERN_WINDOWS_TARGET` | 可选 | 默认 `win32-x64` |
 

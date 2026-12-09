@@ -1,4 +1,13 @@
 # GitLab CI/CD for Postern. See docs/GITLAB-CI.md for runner tags and secrets.
+#
+# Runner tags follow the convention of the other gitlab.lan projects
+# (ot-mon, mihomo-config, srun-auto-dial):
+#   - `docker`, `arm64`: all container jobs. The instance also has an amd64
+#     docker runner, but container jobs are pinned to ARM64 so native builds,
+#     caches and Linux artifacts stay deterministic on one architecture.
+#   - `deploy`, `arm64`: the sync production host.
+#   - `macos`, `windows`: native shell runners; those jobs additionally
+#     require POSTERN_NATIVE_CI=true.
 stages:
   - verify
   - test
@@ -28,7 +37,7 @@ workflow:
     - if: '$CI_COMMIT_BRANCH'
 
 default:
-  tags: [docker]
+  tags: [docker, arm64]
   interruptible: true
   retry:
     max: 1
@@ -206,7 +215,6 @@ sync:image:
   extends: .sync-production
   stage: package
   image: docker:27
-  tags: [docker, arm64]
   variables:
     DOCKER_BUILDKIT: "1"
   timeout: 30m
@@ -326,7 +334,10 @@ update:manifest:
       when: manual
       allow_failure: true
   variables:
-    POSTERN_LINUX_TARGET: linux-x64
+    # linux:package builds on the pinned ARM64 runner, so the published
+    # AppImage is an arm64 artifact; the manifest key must match the app's
+    # updateTarget (process.platform-process.arch).
+    POSTERN_LINUX_TARGET: linux-arm64
     POSTERN_MACOS_TARGET: darwin-arm64
     POSTERN_WINDOWS_TARGET: win32-x64
   script:
