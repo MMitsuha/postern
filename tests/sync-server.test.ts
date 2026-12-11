@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, describe, expect, it } from 'vitest'
-import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
-import { createCipheriv, createHmac, randomBytes } from 'node:crypto'
+import { createCipheriv, createHash, createHmac, randomBytes, scryptSync } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
+import { SyncStore } from '../server/store'
 import { createSyncServer } from '../server/service'
 import { createWorkspace } from '../src/shared/defaults'
 import type { SyncDocument, SyncResult } from '../src/shared/sync'
@@ -52,7 +53,7 @@ describe('authenticated sync service', () => {
   beforeEach(async () => {
     directory = mkdtempSync(join(tmpdir(), 'myssh-service-'))
     await start()
-    await service!.store.createUser('alice', password)
+    await service!.store.accounts.create('alice', password)
     token = await login('alice')
   })
   afterEach(async () => { await stop(); rmSync(directory, { recursive: true, force: true }) })
@@ -97,7 +98,7 @@ describe('authenticated sync service', () => {
     const local = document()
     local.cloud.password = secret
     expect((await sync(null, local)).revision).toBe(1)
-    await service!.store.createUser('bob', password)
+    await service!.store.accounts.create('bob', password)
     const bob = await login('bob')
     expect((await post('sync', { baseRevision: 1, document: document() }, bob)).status).toBe(409)
     expect((await sync(null, document(), undefined, bob)).document.cloud.password).toBe('')
@@ -152,7 +153,7 @@ describe('authenticated sync service', () => {
     expect((await post('changes', { revision: 0 })).status).toBe(401)
     expect((await post('changes', { revision: -1 }, token)).status).toBe(400)
     const initial = await sync(null, document())
-    await service!.store.createUser('bob', password)
+    await service!.store.accounts.create('bob', password)
     const bob = await login('bob')
     const watching = new Promise<void>(resolve => service!.server.once('request', () => resolve()))
     let answered = false
@@ -222,4 +223,31 @@ describe('authenticated sync service', () => {
     expect(await (await post('sync', replay, token)).json()).toEqual(original)
     expect((await sync(original.revision, original.document)).document.snippets).toEqual([])
   })
+})
+
+it('migrates pre-console accounts, session hashes and encrypted revisions in place', async () => {
+  const directory = mkdtempSync(join(tmpdir(), 'postern-legacy-db-'))
+  const key = randomBytes(32), salt = randomBytes(16), token = randomBytes(32).toString('hex')
+  writeFileSync(join(directory, 'server.key'), key, { mode: 0o600 })
+  const old = new DatabaseSync(join(directory, 'sync.sqlite'))
+  try {
+    old.exec(`CREATE TABLE users (id INTEGER PRIMARY KEY, name TEXT UNIQUE NOT NULL, salt BLOB NOT NULL, hash BLOB NOT NULL);
+      CREATE TABLE sessions (hash BLOB PRIMARY KEY, user INTEGER NOT NULL REFERENCES users(id), expires INTEGER NOT NULL);
+      CREATE TABLE revisions (user INTEGER NOT NULL REFERENCES users(id), revision INTEGER NOT NULL, data BLOB NOT NULL, PRIMARY KEY(user, revision));`)
+    const hash = scryptSync(password, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 })
+    old.prepare('INSERT INTO users VALUES (42, ?, ?, ?)').run('legacy', salt, hash)
+    old.prepare('INSERT INTO sessions VALUES (?, 42, ?)').run(createHash('sha256').update(token).digest(), Date.now() + 60000)
+    const nonce = randomBytes(12), cipher = createCipheriv('aes-256-gcm', key, nonce)
+    cipher.setAAD(Buffer.from('revision:42:1'))
+    old.prepare('INSERT INTO revisions VALUES (42, 1, ?)').run(Buffer.concat([nonce, cipher.update(JSON.stringify(document())), cipher.final(), cipher.getAuthTag()]))
+  } finally { old.close() }
+  const store = new SyncStore(directory)
+  try {
+    expect(store.accounts.authenticate(token, 'desktop')).toMatchObject({ user: 42, admin: false, label: '旧版客户端' })
+    expect(store.history(42, 0)).toEqual([{ revision: 1, created: null, source: null }])
+    expect(store.pull(42, 0)?.document).toEqual(document())
+    const session = await store.accounts.login('legacy', password, { kind: 'web', label: '网页控制台' })
+    expect(session.workspaceId).toMatch(/^[a-f0-9]{32}$/)
+    expect(store.accounts.authenticate(session.token, 'web').user).toBe(42)
+  } finally { store.close(); rmSync(directory, { recursive: true, force: true }) }
 })

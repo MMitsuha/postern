@@ -1,4 +1,5 @@
 import type { ConnectInput, ForwardInput, Host, IdentityInput, Settings, Snippet, Workspace } from './schema'
+import type { SyncServerInfo } from './sync-protocol'
 import type { UpdateInfo } from './update'
 
 export type KeyboardPrompt = { prompt: string; echo: boolean }
@@ -31,7 +32,7 @@ export type InitialState = { workspace: Workspace; platform: string; secureStora
 export type UpdateStatus = { configured: boolean; currentVersion: string; target: string }
 export type UpdateProgress = { transferred: number; total: number }
 export type SyncLogin = { endpoint: string; username: string; password: string }
-export type SyncStatus = { endpoint: string; username: string; loggedIn: boolean; revision: number | null; lastSynced: string }
+export type SyncStatus = { endpoint: string; username: string; loggedIn: boolean; revision: number | null; lastSynced: string; protocol?: 2; deviceName?: string }
 export type SyncOutcome = { workspace: Workspace; status: SyncStatus; conflicts: string[] }
 export type SyncEvent = ({ type: 'synced' } & SyncOutcome) | { type: 'error'; status: SyncStatus; error: string }
 export interface PosternAPI {
@@ -45,6 +46,7 @@ export interface PosternAPI {
   deleteIdentity(id: string): Promise<Workspace>
   pickPrivateKey(): Promise<string | null>
   saveSettings(settings: Settings): Promise<Workspace>
+  syncInspect(endpoint: string): Promise<SyncServerInfo>
   syncStatus(): Promise<SyncStatus>
   syncLogin(input: SyncLogin): Promise<SyncStatus>
   syncRegister(input: SyncLogin): Promise<SyncStatus>

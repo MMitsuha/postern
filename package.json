@@ -9,6 +9,7 @@
   "license": "MIT",
   "scripts": {
     "sync:build": "vite build --config vite.sync.config.mts",
+    "sync:admin": "node .cache/sync-server/sync.mjs create-admin",
     "sync:user": "node .cache/sync-server/sync.mjs create-user",
     "sync:serve": "node .cache/sync-server/sync.mjs serve",
     "test:sync:e2e": "npm run build && npm run sync:build && node scripts/sync-smoke.mjs",

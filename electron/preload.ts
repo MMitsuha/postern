@@ -12,6 +12,7 @@ const api: PosternAPI = {
   deleteIdentity: id => ipcRenderer.invoke('identity:delete', id),
   pickPrivateKey: () => ipcRenderer.invoke('identity:pick'),
   saveSettings: settings => ipcRenderer.invoke('settings:save', settings),
+  syncInspect: endpoint => ipcRenderer.invoke('sync:inspect', endpoint),
   syncStatus: () => ipcRenderer.invoke('sync:status'),
   syncLogin: input => ipcRenderer.invoke('sync:login', input),
   syncRegister: input => ipcRenderer.invoke('sync:register', input),

@@ -420,3 +420,65 @@ it('round trips ProxyJump hosts, startup and agent forwarding options, and custo
   await reloaded.load()
   expect(reloaded.workspace).toEqual(before)
 })
+
+const v2Session = { protocol: 2, workspaceId: 'a'.repeat(32), token: 'b'.repeat(64) }
+it('uses a read-only pull after restart, rebases a concurrent local edit, then pushes it exactly once', async () => {
+  request.mockResolvedValueOnce(Response.json(v2Session))
+  const account = await store.syncLogin(login)
+  expect(account.deviceName).toBe(new Headers(request.mock.calls[0][1]?.headers).get('x-postern-device'))
+  expect(account.protocol).toBe(2)
+  request.mockImplementationOnce(async (url, init) => {
+    expect(String(url)).toBe(login.endpoint + '/v2/push')
+    return Response.json({ document: JSON.parse(init!.body as string).document, revision: 1, conflicts: [] })
+  })
+  await store.syncRun()
+  const remote = JSON.parse(request.mock.calls[1][1]!.body as string).document
+  const restarted = new Store(dir)
+  await restarted.load()
+  expect(restarted.syncStatus().deviceName).toBe(account.deviceName)
+  const received = deferred(), release = deferred()
+  request.mockImplementationOnce(async (url, init) => {
+    expect(String(url)).toBe(login.endpoint + '/v2/pull')
+    expect(JSON.parse(init!.body as string)).toEqual({ revision: 1 })
+    received.resolve()
+    await release.promise
+    remote.settings.fontSize = 19
+    return Response.json({ document: remote, revision: 2, conflicts: [] })
+  })
+  const pulling = restarted.syncRun()
+  await received.promise
+  await restarted.transaction(() => { restarted.workspace.settings.keepaliveInterval = 120 })
+  release.resolve()
+  expect((await pulling).workspace.settings).toMatchObject({ fontSize: 19, keepaliveInterval: 120 })
+  request.mockImplementationOnce(async (url, init) => {
+    expect(String(url)).toBe(login.endpoint + '/v2/push')
+    const { baseRevision, document } = JSON.parse(init!.body as string)
+    expect(baseRevision).toBe(2)
+    expect(document.settings).toMatchObject({ fontSize: 19, keepaliveInterval: 120 })
+    return Response.json({ document, revision: 3, conflicts: [] })
+  })
+  await restarted.syncRun()
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  expect((await restarted.syncRun()).status.revision).toBe(3)
+  expect(request.mock.calls.at(-1)![1]!.body).toBe('{"revision":3}')
+})
+
+it('discards the old journal and merge base when a username is re-created at the same endpoint', async () => {
+  request.mockResolvedValueOnce(Response.json(v2Session))
+  await store.syncLogin(login)
+  request.mockImplementationOnce(async (_url, init) => Response.json({ document: JSON.parse(init!.body as string).document, revision: 9, conflicts: [] }))
+  await store.syncRun()
+  await store.transaction(() => { store.workspace.settings.fontSize = 17 })
+  request.mockRejectedValueOnce(new Error('interrupted'))
+  await expect(store.syncRun()).rejects.toThrow()
+  await store.transaction(() => { store.workspace.settings.fontSize = 18 })
+  request.mockResolvedValueOnce(Response.json({ ...v2Session, workspaceId: 'c'.repeat(32), token: 'd'.repeat(64) }))
+  expect((await store.syncLogin(login)).revision).toBeNull()
+  request.mockImplementationOnce(async (_url, init) => {
+    const { document, baseRevision } = JSON.parse(init!.body as string)
+    expect(baseRevision).toBeNull()
+    expect(document.settings.fontSize).toBe(18)
+    return Response.json({ document, revision: 1, conflicts: [] })
+  })
+  expect((await store.syncRun()).status.revision).toBe(1)
+})

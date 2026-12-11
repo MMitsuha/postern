@@ -17,7 +17,7 @@ rail    | Hosts     | Collection / real SSH terminal
 Backup  | Add host  | Connection status
 ```
 
-Signature: the numbered book-tab sessions and the fine brass rules from the supplied design. Identity details use a compact split layout; empty pages keep one clear primary action. Start with an empty collection and clear actions to add a host or identity. Every terminal session uses SSH2; there are no simulated connections or preloaded commands. Cloud backup is limited to user-initiated encrypted WebDAV upload and restore; there is no account, automatic sync, telemetry or background upload. Application updates are checked only on request, verified against a pinned Ed25519 release key, and never installed silently.
+Signature: the numbered book-tab sessions and the fine brass rules from the supplied design. Identity details use a compact split layout; empty pages keep one clear primary action. Start with an empty collection and clear actions to add a host or identity. Every terminal session uses SSH2; there are no simulated connections or preloaded commands. Cloud backup uses user-initiated encrypted WebDAV upload and restore. Signing into a self-hosted sync server enables automatic workspace sync. Its web console manages devices, revision history and accounts. Application updates are checked only on request, verified against a pinned Ed25519 release key, and never installed silently.
 
 Critique: the original design already intentionally chooses an editorial palette. Keep it instead of adding gradients, colorful dashboard tiles, or a dark terminal by default. Chinese text needs more space than the English mockup; use compact functional headings with readable utility text. A dark terminal remains an opt-in setting.
 

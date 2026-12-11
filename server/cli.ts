@@ -18,27 +18,30 @@ async function readPassword() {
 async function main() {
   const directory = resolve(process.env.MYSSH_SYNC_DIR || join(homedir(), '.myssh-sync'))
   const [, , command, username, ...extra] = process.argv
-  if (command === 'create-user' && username && !extra.length) {
+  if (['create-user', 'create-admin', 'reset-password'].includes(command) && username && !extra.length) {
     const password = await readPassword()
     const store = new SyncStore(directory)
-    try { await store.createUser(username, password) }
+    try {
+      if (command === 'reset-password') await store.accounts.resetPassword(username, password)
+      else await store.accounts.create(username, password, { admin: command === 'create-admin' })
+    }
     finally { store.close() }
-    console.log('同步账号已创建。')
+    console.log(command === 'reset-password' ? '密码已重置，所有会话已退出。' : '账号已创建。')
   } else if (command === 'serve' && !username) {
     const host = process.env.MYSSH_SYNC_HOST || '127.0.0.1'
     const port = Number(process.env.MYSSH_SYNC_PORT ?? 8787)
     if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('MYSSH_SYNC_PORT 无效。')
-    const { server, store, close } = createSyncServer(directory)
+    const { server, store, close } = createSyncServer(directory, { secureCookies: process.env.MYSSH_SYNC_SECURE_COOKIES === '1' })
     server.once('close', () => store.close())
     await new Promise<void>((ok, fail) => { server.once('error', fail); server.listen(port, host, ok) })
     const address = server.address()
     if (!address || typeof address === 'string') throw new Error('同步服务监听失败。')
     const hostname = address.family === 'IPv6' ? `[${address.address}]` : address.address
-    console.log(`MySSH 同步服务已启动 http://${hostname}:${address.port}`)
+    console.log(`Postern 同步控制台已启动 http://${hostname}:${address.port}`)
     console.warn('直接通过 HTTP 连接时，账号密码和同步数据将以明文传输。跨设备连接建议使用 HTTPS 反向代理。')
     process.once('SIGTERM', close)
     process.once('SIGINT', close)
-  } else { throw new Error('用法：sync.mjs serve 或 sync.mjs create-user <用户名>') }
+  } else { throw new Error('用法：sync.mjs serve | create-user <用户名> | create-admin <用户名> | reset-password <用户名>') }
 }
 void main().catch((error: unknown) => {
   console.error(error instanceof Error ? error.message : '同步服务启动失败。')

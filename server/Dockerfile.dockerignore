@@ -6,7 +6,10 @@
 !vitest.config.mts
 !LICENSE
 !server/*.ts
+!server/console.css
+!server/console-live.js
 !src/shared/*.ts
 !tests/setup.ts
 !tests/sync-server.test.ts
+!tests/sync-web.test.ts
 !tests/sync-merge.test.ts

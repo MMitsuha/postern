@@ -5,11 +5,13 @@ import type { Store } from './store'
 export class RealtimeSync {
   private dirty = true
   private stopped = false
+  private retry = 1000
   private wait?: AbortController
 
   constructor(private store: Store, private publish: (event: SyncEvent) => void) {}
 
   changed() {
+    this.retry = 1000
     this.dirty = true
     this.wait?.abort()
   }
@@ -20,7 +22,6 @@ export class RealtimeSync {
   }
 
   async run() {
-    let retry = 1000
     while (!this.stopped) {
       try {
         if (this.dirty) {
@@ -31,7 +32,7 @@ export class RealtimeSync {
         } else {
           this.wait = new AbortController()
           if (await this.store.waitForSyncChange(this.wait.signal)) this.dirty = true
-          retry = 1000
+          this.retry = 1000
         }
       } catch (error) {
         if (this.stopped) return
@@ -41,8 +42,9 @@ export class RealtimeSync {
         if (!status.loggedIn) return
         this.dirty = true
         this.wait = new AbortController()
-        await delay(retry, undefined, { signal: this.wait.signal }).catch(() => {})
-        retry = Math.min(retry * 2, 30_000)
+        const pause = this.retry
+        this.retry = Math.min(pause * 2, 30_000)
+        await delay(pause, undefined, { signal: this.wait.signal }).catch(() => {})
       } finally { this.wait = undefined }
     }
   }

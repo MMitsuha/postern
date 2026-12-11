@@ -7,7 +7,7 @@ import { api } from '../src/renderer/api'
 
 vi.mock('../src/renderer/api', () => ({
   isDesktop: true, errorMessage: String,
-  api: { updateStatus: async () => null, onUpdateProgress: () => () => {}, knownHosts: async () => [], onSyncEvent: vi.fn(() => () => {}), syncStatus: vi.fn(), syncLogin: vi.fn(), syncRegister: vi.fn(), syncRun: vi.fn(), syncLogout: vi.fn() }
+  api: { syncInspect: vi.fn(), openExternal: vi.fn(), updateStatus: async () => null, onUpdateProgress: () => () => {}, knownHosts: async () => [], onSyncEvent: vi.fn(() => () => {}), syncStatus: vi.fn(), syncLogin: vi.fn(), syncRegister: vi.fn(), syncRun: vi.fn(), syncLogout: vi.fn() }
 }))
 
 afterEach(() => { cleanup(); vi.resetAllMocks() })
@@ -89,4 +89,22 @@ it('warns before submitting over HTTP, registers a new account and keeps the war
   expect(api.syncRegister).toHaveBeenLastCalledWith({ endpoint: account.endpoint, username: account.username, password: 'registration-fixture' })
   expect(api.syncLogin).not.toHaveBeenCalled()
   expect(api.syncRun).not.toHaveBeenCalled()
+})
+
+it('checks registration policy without credentials and opens the console at the configured prefix', async () => {
+  const endpoint = 'https://sync.example/workspaces/'
+  vi.mocked(api.syncStatus).mockResolvedValue({ endpoint, loggedIn: false, username: '', revision: null, lastSynced: '' })
+  vi.mocked(api.syncInspect).mockResolvedValue({ protocol: 2, registrationOpen: false, service: 'postern-sync' })
+  vi.mocked(api.openExternal).mockResolvedValue()
+  render(<SettingsPage workspace={createWorkspace()} update={vi.fn()} notify={vi.fn()} secureStorage platform="win32" version="1.0.0" active />)
+  fireEvent.click(await screen.findByRole('button', { name: '注册新账号' }))
+  fireEvent.click(screen.getByRole('button', { name: '检查服务器' }))
+  await screen.findByText(/公开注册已关闭/)
+  expect(api.syncInspect).toHaveBeenCalledWith(endpoint)
+  expect(screen.getByRole('button', { name: '注册新账号' })).toHaveProperty('disabled', true)
+  fireEvent.click(screen.getByRole('button', { name: '打开 Web 控制台' }))
+  expect(api.openExternal).toHaveBeenCalledWith(endpoint)
+  fireEvent.change(screen.getByLabelText('同步服务器地址'), { target: { value: 'https://other.example' } })
+  expect(screen.queryByRole('button', { name: '打开 Web 控制台' })).toBeNull()
+  expect(screen.getByRole('button', { name: '注册新账号' })).toHaveProperty('disabled', false)
 })

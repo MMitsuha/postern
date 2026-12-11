@@ -7,9 +7,9 @@ WORKDIR /build
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY vite.sync.config.mts vitest.config.mts tsconfig.json ./
-COPY server/*.ts ./server/
+COPY server/*.ts server/console.css server/console-live.js ./server/
 COPY src/shared/*.ts ./src/shared/
-COPY tests/setup.ts tests/sync-server.test.ts tests/sync-merge.test.ts ./tests/
+COPY tests/setup.ts tests/sync-web.test.ts tests/sync-server.test.ts tests/sync-merge.test.ts ./tests/
 RUN ./node_modules/.bin/vitest run && ./node_modules/.bin/vite build --config vite.sync.config.mts
 
 FROM ${BASE_IMAGE}

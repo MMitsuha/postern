@@ -9,15 +9,18 @@ import { z } from 'zod'
 import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
 import { cloudUrl, type CloudCredentials } from './cloud'
-import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument } from '../src/shared/sync'
+import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
 import type { SyncEvent, SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
-import { authenticateSync, exchange, logoutSync, syncEndpoint, SyncRejected, SyncUnauthorized, watchRevision, type SyncAuthAction } from './sync'
+import { authenticateSync, exchange, logoutSync, pullRevision, syncEndpoint, SyncRejected, SyncUnauthorized, watchRevision, type SyncAuthAction } from './sync'
+import { workspaceIdSchema } from '../src/shared/sync-protocol'
+import { RevisionStream } from './sync-events'
 import { RealtimeSync } from './realtime-sync'
 import { atomicWriteFile } from './file-transfer'
 import { mergeDocuments } from '../src/shared/sync-merge'
 
 const accountSchema = z.object({
-  endpoint: z.string(), username: z.string(), revision: z.number().int().positive().nullable(), lastSynced: z.string()
+  endpoint: z.string(), username: z.string(), revision: z.number().int().positive().nullable(), lastSynced: z.string(),
+  workspaceId: workspaceIdSchema.optional(), clean: z.boolean().optional()
 })
 const diskSchema = z.object({
   workspace: workspaceSchema, sealed: z.string(), knownHosts: z.record(z.string(), z.string()),
@@ -39,6 +42,7 @@ export class Store {
   private syncToken = ''
   private syncListener?: (event: SyncEvent) => void
   private realtime?: RealtimeSync
+  private revisionStream?: RevisionStream
   private inFlight?: { token: string; controller: AbortController; promise: Promise<SyncOutcome> }
   private deviceId: string = randomUUID()
   private pendingSync?: PersistedSyncDocument
@@ -73,7 +77,10 @@ export class Store {
       this.syncToken = privateData.syncToken
       this.pendingSync = privateData.pendingSync ?? this.pendingSync
     }
-    if (JSON.stringify(stored.workspace) !== JSON.stringify(this.workspace)) await this.persist()
+    if (!isDeepStrictEqual(stored.workspace, this.workspace)) {
+      this.syncAccount.clean = false
+      await this.persist()
+    }
   }
 
   snapshot(): Workspace { return structuredClone(this.workspace) }
@@ -93,7 +100,10 @@ export class Store {
   }
   transaction(action: () => void | Promise<void>): Promise<Workspace> {
     return this.serialize(async () => {
-      const workspace = await this.commit(action)
+      const workspace = await this.commit(async () => {
+        await action()
+        this.syncAccount.clean = false
+      })
       this.realtime?.changed()
       return workspace
     })
@@ -113,7 +123,17 @@ export class Store {
     }, null, 2))
     this.sealed = sealed
   }
-  syncStatus(): SyncStatus { return { ...this.syncAccount, loggedIn: !!this.syncToken } }
+  private get deviceName() {
+    const platform = process.platform === 'darwin' ? 'macOS' : process.platform === 'win32' ? 'Windows' : 'Linux'
+    return `Postern ${platform} / ${this.deviceId.slice(0, 8)}`
+  }
+  private get protocol(): 1 | 2 { return this.syncAccount.workspaceId ? 2 : 1 }
+
+  syncStatus(): SyncStatus {
+    const { endpoint, username, revision, lastSynced } = this.syncAccount
+    return { endpoint, username, revision, lastSynced, loggedIn: !!this.syncToken,
+      ...(this.protocol === 2 && { protocol: 2, deviceName: this.deviceName }) }
+  }
 
   startAutoSync(listener: (event: SyncEvent) => void) {
     this.syncListener = listener
@@ -128,8 +148,11 @@ export class Store {
   private restartAutoSync() {
     this.realtime?.stop()
     this.realtime = undefined
+    this.revisionStream?.close()
+    this.revisionStream = undefined
     this.inFlight?.controller.abort()
     if (this.syncToken && this.syncListener) {
+      if (this.protocol === 2) this.revisionStream = new RevisionStream(this.syncAccount.endpoint, this.syncToken)
       this.realtime = new RealtimeSync(this, this.syncListener)
       void this.realtime.run()
     }
@@ -139,8 +162,10 @@ export class Store {
     const token = this.syncToken
     const { endpoint, revision } = this.syncAccount
     if (revision === null) return true
-    try { return await watchRevision(endpoint, token, revision, signal) }
-    catch (error) {
+    try {
+      if (this.revisionStream) return await this.revisionStream.wait(revision, signal)
+      return await watchRevision(endpoint, token, revision, this.protocol, signal)
+    } catch (error) {
       if (error instanceof SyncUnauthorized) await this.clearSyncError(token, error)
       throw error
     }
@@ -151,15 +176,17 @@ export class Store {
 
   private async syncAuthenticate(action: SyncAuthAction, input: SyncLogin): Promise<SyncStatus> {
     const endpoint = syncEndpoint(input.endpoint)
-    const token = await authenticateSync(action, endpoint, input.username, input.password)
+    const session = await authenticateSync(action, endpoint, input.username, input.password, this.deviceName)
     return this.serialize(async () => {
       await this.commit(() => {
-        if (action === 'register' || endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
+        const replaced = this.syncAccount.workspaceId && session.workspaceId && session.workspaceId !== this.syncAccount.workspaceId
+        if (action === 'register' || replaced || endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
           this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
           this.pendingSync = undefined
           this.unverifiedPins = {}
         }
-        this.syncToken = token
+        this.syncAccount.workspaceId = session.workspaceId
+        this.syncToken = session.token
       })
       this.restartAutoSync()
       return this.syncStatus()
@@ -173,7 +200,7 @@ export class Store {
       this.restartAutoSync()
       return { endpoint: this.syncAccount.endpoint, token, status: this.syncStatus() }
     })
-    if (token) await logoutSync(endpoint, token).catch(() => {})
+    if (token) await logoutSync(endpoint, token, status.protocol ?? 1).catch(() => {})
     return status
   }
 
@@ -227,18 +254,19 @@ export class Store {
     }
     const prepared = await this.serialize(async () => {
       checkSession()
+      const { endpoint, username, revision, clean } = this.syncAccount
+      const account = { endpoint, username, protocol: this.protocol }
+      if (account.protocol === 2 && clean && revision !== null && !this.pendingSync) {
+        return { ...account, pull: true, revision, document: this.syncDocument() } as const
+      }
       const replay = !!this.pendingSync
       const document = this.pendingSync ?? this.syncDocument()
       if (!replay) await this.commit(() => { this.pendingSync = document })
-      return { ...this.syncAccount, document, replay }
+      return { ...account, pull: false, revision, document, replay } as const
     })
     const paths = new Set<string>()
-    const submit = async (document: PersistedSyncDocument, revision: number | null, replay: boolean) => {
-      checkSession()
-      const { endpoint, username } = prepared
-      const requestId = createHash('sha256').update(JSON.stringify([this.deviceId, endpoint, username, revision, document])).digest('hex')
-      const result = await exchange(endpoint, token, revision, document, requestId, signal)
-      return this.serialize(async () => {
+    const accept = (document: PersistedSyncDocument, result: SyncResult, replay: boolean) =>
+      this.serialize(async () => {
         checkSession()
         const current = this.syncDocument()
         const original = upgradeSyncDocument(document)
@@ -247,6 +275,7 @@ export class Store {
         const workspace = await this.commit(() => {
           this.applySync(rebased.document)
           this.syncAccount.revision = result.revision
+          this.syncAccount.clean = !replay && isDeepStrictEqual(rebased.document, result.document)
           this.pendingSync = replay ? this.syncDocument() : undefined
           if (!replay) this.syncAccount.lastSynced = new Date().toISOString()
         })
@@ -258,8 +287,23 @@ export class Store {
         })
         return { outcome: { workspace, status: this.syncStatus(), conflicts }, pending: this.pendingSync, revision: result.revision }
       })
+    const submit = async (document: PersistedSyncDocument, revision: number | null, replay: boolean) => {
+      checkSession()
+      const { endpoint, username, protocol } = prepared
+      const requestId = createHash('sha256').update(JSON.stringify([this.deviceId, endpoint, username, revision, document])).digest('hex')
+      const result = await exchange(endpoint, token, revision, document, requestId, protocol, signal)
+      return accept(document, result, replay)
     }
     try {
+      if (prepared.pull) {
+        const result = await pullRevision(prepared.endpoint, token, prepared.revision, signal)
+        if (result) return (await accept(prepared.document, result, false)).outcome
+        return this.serialize(async () => {
+          checkSession()
+          const workspace = await this.commit(() => { this.syncAccount.lastSynced = new Date().toISOString() })
+          return { workspace, status: this.syncStatus(), conflicts: [] }
+        })
+      }
       let result = await submit(prepared.document, prepared.revision, prepared.replay)
       if (result.pending) result = await submit(result.pending, result.revision, false)
       return result.outcome
@@ -276,6 +320,7 @@ export class Store {
         if (error instanceof SyncUnauthorized) this.syncToken = ''
         else this.pendingSync = undefined
       })
+      if (error instanceof SyncUnauthorized) this.revisionStream?.close()
     })
   }
   async createIdentity(input: IdentityInput): Promise<Workspace> {

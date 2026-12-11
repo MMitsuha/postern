@@ -46,6 +46,7 @@ const browserAPI: PosternAPI = {
   saveSnippet: async input => { const snippet = snippetSchema.parse(input); const i = preview.snippets.findIndex(s => s.id === snippet.id); if (i < 0) preview.snippets.push(snippet); else preview.snippets[i] = snippet; return save() },
   deleteSnippet: async id => { preview.snippets = preview.snippets.filter(s => s.id !== id); return save() },
   saveSettings: async settings => { preview.settings = settings; return save() },
+  syncInspect: async () => desktop(),
   syncStatus: async () => desktop(), syncLogin: async () => desktop(), syncRegister: async () => desktop(),
   syncRun: async () => desktop(), syncLogout: async () => desktop(), onSyncEvent: () => () => {},
   createIdentity: async () => desktop(), renameIdentity: async () => desktop(), deleteIdentity: async () => desktop(), pickPrivateKey: async () => desktop(),

@@ -1,35 +1,22 @@
-import { createCipheriv, createDecipheriv, createHash, createHmac, randomBytes, scrypt, timingSafeEqual } from 'node:crypto'
+import { createCipheriv, createDecipheriv, createHmac, randomBytes } from 'node:crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
-import { legacySyncDocumentSchema, persistedSyncDocumentSchema, syncDocumentSchema, syncResultSchema, upgradeSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
-import { syncRegistrationSchema } from '../src/shared/sync-auth'
+import { persistedSyncDocumentSchema, syncResultSchema, upgradeSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
+import { documentLimit, syncRequestSchema } from '../src/shared/sync-protocol'
+import { Accounts, pageSize } from './accounts'
+import { migrate, transaction, RequestError } from './database'
 import { mergeDocuments } from '../src/shared/sync-merge'
 
-const currentRequestSchema = z.strictObject({
-  baseRevision: z.number().int().positive().nullable(),
-  document: syncDocumentSchema,
-  requestId: z.string().regex(/^[\da-f]{64}$/).optional()
-})
-export const syncRequestSchema = z.union([currentRequestSchema, currentRequestSchema.extend({
-  document: legacySyncDocumentSchema,
-  requestId: currentRequestSchema.shape.requestId.unwrap()
-})])
-export class RequestError extends Error {
-  constructor(readonly status: number, message: string) { super(message) }
-}
-export const documentLimit = 20 * 1024 * 1024
-const sessionLifetime = 30 * 24 * 60 * 60 * 1000
-const dummySalt = randomBytes(16)
-const dummyHash = randomBytes(32)
+export type HistoryRow = { revision: number; source: string | null; created: number | null }
 
-function passwordHash(password: string, salt: Uint8Array): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    scrypt(password, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (err, hash) => err ? reject(err) : resolve(hash))
-  })
+function encodeDocument(document: SyncDocument) {
+  const encoded = JSON.stringify(document)
+  // Leave room for the request ID and base revision when a client sends it back.
+  if (Buffer.byteLength(encoded) + 128 > documentLimit) throw new RequestError(413, '工作区超过大小限制。')
+  return encoded
 }
-function digestToken(token: string) { return createHash('sha256').update(token).digest() }
 
 function storageKey(directory: string, databasePath: string) {
   const path = join(directory, 'server.key')
@@ -44,6 +31,7 @@ function storageKey(directory: string, databasePath: string) {
 }
 
 export class SyncStore {
+  readonly accounts: Accounts
   private readonly db: DatabaseSync
   private readonly key: Buffer
   constructor(directory: string) {
@@ -51,6 +39,7 @@ export class SyncStore {
     const databasePath = join(directory, 'sync.sqlite')
     this.key = storageKey(directory, databasePath)
     this.db = new DatabaseSync(databasePath)
+    this.accounts = new Accounts(this.db)
     try {
       this.db.exec(`
         PRAGMA busy_timeout = 5000;
@@ -67,44 +56,15 @@ export class SyncStore {
       this.db.prepare('INSERT OR IGNORE INTO metadata VALUES (?, ?)').run('key-check', check)
       const saved = this.db.prepare('SELECT value FROM metadata WHERE name = ?').get('key-check')
       if (!Buffer.from(saved!.value as Uint8Array).equals(check)) throw new Error('server.key 与此同步数据库不匹配。')
+      migrate(this.db)
     } catch (error) { this.close(); throw error }
   }
 
   close() { this.db.close(); this.key.fill(0) }
 
-  async createUser(username: string, password: string, { issueSession = false } = {}) {
-    const credentials = syncRegistrationSchema.safeParse({ username, password })
-    if (!credentials.success) throw new RequestError(400, credentials.error.issues[0].message)
-    const salt = randomBytes(16)
-    const hash = await passwordHash(password, salt)
-    return this.transaction(() => {
-      const result = this.db.prepare('INSERT INTO users(name,salt,hash) VALUES (?,?,?) ON CONFLICT(name) DO NOTHING').run(credentials.data.username, salt, hash)
-      if (!result.changes) throw new RequestError(409, '该用户名已存在。')
-      if (issueSession) return this.createSession(result.lastInsertRowid)
-    })
+  csrfToken(secret: string) {
+    return createHmac('sha256', this.key).update('web-csrf:' + secret).digest('hex')
   }
-
-  async login(username: string, password: string) {
-    const user = this.db.prepare('SELECT id,salt,hash FROM users WHERE name = ?').get(username)
-    const hash = await passwordHash(password, user ? user.salt as Uint8Array : dummySalt)
-    if (!timingSafeEqual(hash, user ? user.hash as Uint8Array : dummyHash) || !user) throw new RequestError(401, '用户名或密码错误。')
-    return this.createSession(Number(user.id))
-  }
-
-  private createSession(userId: number | bigint) {
-    const token = randomBytes(32).toString('hex')
-    this.db.prepare('DELETE FROM sessions WHERE expires <= ?').run(Date.now())
-    this.db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(digestToken(token), userId, Date.now() + sessionLifetime)
-    return { token }
-  }
-
-  authenticate(auth: string | undefined) {
-    const token = /^Bearer ([0-9a-f]{64})$/i.exec(auth ?? '')?.[1]
-    const user = token && this.db.prepare('SELECT user FROM sessions WHERE hash = ? AND expires > ?').get(digestToken(token), Date.now())
-    if (!user || !token) throw new RequestError(401, '请重新登录同步服务器。')
-    return { user: Number(user.user), token }
-  }
-  logout(token: string) { this.db.prepare('DELETE FROM sessions WHERE hash = ?').run(digestToken(token)) }
 
   revision(user: number): number {
     const head = this.db.prepare('SELECT MAX(revision) AS rev FROM revisions WHERE user = ?').get(user)
@@ -130,20 +90,39 @@ export class SyncStore {
     return upgradeSyncDocument(persistedSyncDocumentSchema.parse(saved))
   }
 
-  sync(user: number, request: z.infer<typeof syncRequestSchema>): SyncResult {
-    return this.transaction(() => this.merge(user, request))
+  history(user: number, offset: number) {
+    return this.db.prepare(`SELECT revision, source, created FROM revisions LEFT JOIN revision_details USING (user, revision)
+      WHERE user = ? ORDER BY revision DESC LIMIT ? OFFSET ?`)
+      .all(user, pageSize + 1, offset) as HistoryRow[]
   }
 
-  private transaction<Result>(operation: () => Result): Result {
-    // The transaction also serializes another service process using this database.
-    this.db.exec('BEGIN IMMEDIATE')
-    try {
-      const result = operation()
-      this.db.exec('COMMIT')
-      return result
-    } catch (error) { this.db.exec('ROLLBACK'); throw error }
+  pull(user: number, previous: number): SyncResult | undefined {
+    const revision = this.revision(user)
+    if (previous > revision) throw new RequestError(409, '服务器版本早于本机同步基准，请检查服务器数据。')
+    if (previous !== revision) return { revision, document: this.loadRevision(user, revision), conflicts: [] }
   }
-  private merge(user: number, { baseRevision, document, requestId }: z.infer<typeof syncRequestSchema>): SyncResult {
+
+  private saveRevision(user: number, revision: number, encoded: string, source: string) {
+    const sealed = this.encrypt(encoded, `revision:${user}:${revision}`)
+    this.db.prepare('INSERT INTO revisions(user,revision,data) VALUES (?,?,?)').run(user, revision, sealed)
+    this.db.prepare('INSERT INTO revision_details(user,revision,created,source) VALUES (?,?,?,?)').run(user, revision, Date.now(), source)
+  }
+
+  restore(user: number, from: number, expected: number) {
+    return transaction(this.db, () => {
+      const head = this.revision(user)
+      if (head !== expected || from >= head) throw new RequestError(409, '当前版本已变更，请刷新版本历史后重试。')
+      const document = this.loadRevision(user, from)
+      this.saveRevision(user, head + 1, encodeDocument(document), `网页恢复 · 版本 ${from}`)
+      return head + 1
+    })
+  }
+
+  sync(user: number, request: z.infer<typeof syncRequestSchema>, source: string): SyncResult {
+    return transaction(this.db, () => this.merge(user, request, source))
+  }
+
+  private merge(user: number, { baseRevision, document, requestId }: z.infer<typeof syncRequestSchema>, source: string): SyncResult {
     const receiptContext = `receipt:${user}:${requestId}`
     const digest = requestId ? createHmac('sha256', this.key).update(JSON.stringify([baseRevision, document])).digest() : undefined
     if (requestId && digest) {
@@ -159,18 +138,13 @@ export class SyncStore {
     const remote = revision ? this.loadRevision(user, revision) : null
     const base = baseRevision === null ? null : baseRevision === revision ? remote : this.loadRevision(user, baseRevision)
     const merged = mergeDocuments(base, upgradeSyncDocument(document, base), remote)
-    const encoded = JSON.stringify(merged.document)
-    // Reserve the requestId and base revision envelope so this document can be sent back.
-    if (Buffer.byteLength(encoded) + 128 > documentLimit) throw new RequestError(413, '合并后的工作区超过大小限制。')
+    const encoded = encodeDocument(merged.document)
     const changed = !remote || encoded !== JSON.stringify(remote)
     if (changed) revision++
     const result = syncResultSchema.safeParse({ ...merged, revision })
     if (!result.success) throw new RequestError(422, '合并后的工作区超出配置范围。')
     if (Buffer.byteLength(JSON.stringify(result.data)) > documentLimit) throw new RequestError(413, '合并结果超过大小限制。')
-    if (changed) {
-      const sealed = this.encrypt(encoded, `revision:${user}:${revision}`)
-      this.db.prepare('INSERT INTO revisions VALUES (?,?,?)').run(user, revision, sealed)
-    }
+    if (changed) this.saveRevision(user, revision, encoded, source)
     // A poll with an unchanged base must still observe a later revision on its next run.
     if (requestId && digest && revision !== baseRevision) {
       this.db.prepare('INSERT INTO receipts VALUES (?,?,?,?,?)').run(user, requestId, digest, revision, this.encrypt(JSON.stringify(result.data.conflicts), receiptContext))

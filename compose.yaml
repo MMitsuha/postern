@@ -6,6 +6,8 @@ services:
       context: .
       dockerfile: server/Dockerfile
     restart: unless-stopped
+    environment:
+      MYSSH_SYNC_SECURE_COOKIES: "${MYSSH_SYNC_SECURE_COOKIES:-0}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
