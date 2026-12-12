@@ -33,6 +33,13 @@ describe('safe local download names', () => {
     expect(new Set(plan.targets.map(item => item.target.toLowerCase())).size).toBe(3)
   })
 
+  it('disambiguates canonically equivalent names, including numbered candidates', () => {
+    const sources = ['/srv/caf\u00e9.txt', '/srv/caf\u00e9 (2).txt', '/srv/CAFE\u0301.txt']
+    const plan = planDownloadTargets(sources, resolve('/downloads'), false)
+    expect(plan.targets.map(item => item.source)).toEqual(sources)
+    expect(plan.targets.map(item => item.name)).toEqual(['caf\u00e9.txt', 'caf\u00e9 (2).txt', 'CAFE\u0301 (3).txt'])
+  })
+
   it('honors a single explicit save-dialog destination', () => {
     const plan = planDownloadTargets(['/srv/report.txt'], resolve('/chosen/name.txt'), true)
     expect(plan.targets).toEqual([{ source: '/srv/report.txt', name: 'report.txt', target: resolve('/chosen/name.txt') }])

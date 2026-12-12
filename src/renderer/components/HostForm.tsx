@@ -5,7 +5,8 @@ import { api, errorMessage } from '../api'
 import { Button, Field, Modal } from './ui'
 
 export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; workspace: Workspace; onSave: (workspace: Workspace) => void; onClose: () => void }) {
-  const [form, setForm] = useState<Host>(host ? { ...host } : {
+  const [original] = useState(() => host && { ...host })
+  const [form, setForm] = useState<Host>(() => original ?? {
     id: crypto.randomUUID(), name: '', address: '', port: 22, username: 'root', group: '', identityId: '', note: '', favorite: false,
     proxyJumpId: '', startupCommand: '', agentForward: false
   })
@@ -27,7 +28,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
   const jumpHosts = workspace.hosts.filter(candidate => candidate.id !== form.id && !wouldLoop(candidate.id))
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
-    try { const parsed = hostSchema.parse(form); onSave(await api.saveHost(parsed)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+    try { const parsed = hostSchema.parse(form); onSave(await api.saveHost(parsed, original)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   return <Modal title={host ? '编辑主机' : '添加一台主机'} onClose={onClose} wide>
     <form onSubmit={save} className="form-body host-editor">

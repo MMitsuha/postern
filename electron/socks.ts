@@ -58,6 +58,7 @@ export async function startSocksProxy(options: {
         port = buffer.readUInt16BE(8)
         consumed = 10
       } else if (type === 3) {
+        if (buffer.length < 5) return
         const length = buffer[4]
         if (buffer.length < 5 + length + 2) return
         host = buffer.subarray(5, 5 + length).toString('utf8')

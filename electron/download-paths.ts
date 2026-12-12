@@ -2,6 +2,10 @@ import { extname, isAbsolute, join, posix, relative, resolve, sep } from 'node:p
 
 const reservedWindowsName = /^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\..*)?$/i
 
+function localNameKey(name: string): string {
+  return name.normalize('NFC').toLowerCase()
+}
+
 // Remote servers may legally expose names that are unsafe or meaningful on
 // the local filesystem (backslashes, drive colons, device names). Download
 // names are sanitized to one safe path component before any local write.
@@ -31,8 +35,8 @@ export function planDownloadTargets(remotePaths: string[], destination: string, 
     if (!safe) { skipped.push({ name: posix.basename(source) || source, error: '无法为此远端文件名生成本机名称。' }); continue }
     const extension = extname(safe), stem = extension ? safe.slice(0, -extension.length) : safe
     let name = safe, index = 1
-    while (used.has(name.toLowerCase())) name = `${stem} (${++index})${extension}`
-    used.add(name.toLowerCase())
+    while (used.has(localNameKey(name))) name = `${stem} (${++index})${extension}`
+    used.add(localNameKey(name))
     const target = resolve(join(root, name))
     const location = relative(root, target)
     if (!location || location === '..' || location.startsWith(`..${sep}`) || isAbsolute(location)) {

@@ -5,12 +5,12 @@ import { homedir, userInfo } from 'node:os'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { atomicWriteFile, downloadFile, uploadFile, TransferCancelled } from './file-transfer'
-import { Store } from './store'
+import { atomicWriteFile, downloadFile, downloadSize, uploadFile, TransferCancelled } from './file-transfer'
+import { Store, type ChooseWorkspace } from './store'
 import { endpointSchema, inspectSyncServer, syncLoginSchema, syncRegisterSchema } from './sync'
 import { SSHService } from './ssh'
 import { decryptBackup, encryptBackup } from './crypto'
-import { downloadBackup, testCloud, uploadBackup } from './cloud'
+import { downloadBackup, testCloud } from './cloud'
 import { SessionLogs } from './session-log'
 import { Transfers } from './transfers'
 import { initLogging, log, logError, logPath } from './log'
@@ -21,6 +21,8 @@ import { updateTarget, type UpdateInfo } from '../src/shared/update'
 import { parseSshConfig } from '../src/shared/ssh-config'
 import { planSshImport } from '../src/shared/ssh-import'
 import { parseKnownHosts } from '../src/shared/known-hosts'
+import { applyHostEdit, applySnippetEdit, sameIdentity } from '../src/shared/edit'
+import { terminalInputLimit } from '../src/shared/terminal-input'
 import { hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
 import type { KnownHost } from '../src/shared/api'
 
@@ -88,6 +90,17 @@ function knownHostList(): KnownHost[] {
     .sort((a, b) => a.host.localeCompare(b.host))
 }
 function safeUsername(): string { try { return userInfo().username } catch { return 'root' } }
+function chooseWorkspace({ endpoint, username }: { endpoint: string; username: string }): ChooseWorkspace {
+  return async () => {
+    if (!win || win.isDestroyed()) return 'cancel'
+    const { response } = await dialog.showMessageBox(win, {
+      type: 'warning', title: '选择同步工作区', message: `如何关联账号 ${username}？`,
+      detail: `服务器：${endpoint}\n\n仅使用新账号：关闭连接，保留本机恢复副本，切换到新账号的工作区。不会上传原有数据。\n\n合并并上传：本机主机、SSH 私钥和密码、信任指纹、命令片段、偏好及 WebDAV 凭据将与此账号同步。`,
+      buttons: ['取消', '仅使用新账号', '合并并上传本机数据'], defaultId: 0, cancelId: 0
+    })
+    return response === 2 ? 'merge' : response === 1 ? 'separate' : 'cancel'
+  }
+}
 function safeFilename(value: string): string { return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 80) || 'session' }
 function licensesFolder(): string { return app.isPackaged ? join(process.resourcesPath, 'licenses') : join(app.getAppPath(), '.cache', 'postern-licenses') }
 
@@ -242,30 +255,15 @@ function scheduleWindowStateSave(): void {
 
 function registerIpc(): void {
   handle('app:initialize', z.undefined(), () => ({ workspace: store.snapshot(), platform: process.platform, secureStorage: store.secureStorage, version: app.getVersion() }))
-  handle('host:save', hostSchema, host => store.transaction(() => {
-    if (host.identityId && !store.workspace.identities.some(i => i.id === host.identityId)) throw new Error('所选身份已不存在。')
-    if (host.proxyJumpId) {
-      if (host.proxyJumpId === host.id) throw new Error('主机不能以自身作为跳板机。')
-      const byId = new Map(store.workspace.hosts.map(entry => [entry.id, entry]))
-      byId.set(host.id, host)
-      if (!byId.has(host.proxyJumpId)) throw new Error('所选跳板机已不存在。')
-      const seen = new Set([host.id])
-      let cursor = byId.get(host.proxyJumpId)
-      while (cursor) {
-        if (seen.has(cursor.id)) throw new Error('跳板机链路存在循环，请重新选择。')
-        seen.add(cursor.id)
-        cursor = cursor.proxyJumpId ? byId.get(cursor.proxyJumpId) : undefined
-      }
-    }
-    const index = store.workspace.hosts.findIndex(entry => entry.id === host.id)
-    if (index < 0) store.workspace.hosts.push(host); else store.workspace.hosts[index] = host
-  }))
+  handle('host:save', z.object({ host: hostSchema, original: hostSchema.optional() }), ({ host, original }) =>
+    store.transaction(() => applyHostEdit(store.workspace, host, original)))
   handle('host:delete', idSchema, id => store.transaction(() => {
     const dependents = store.workspace.hosts.filter(host => host.proxyJumpId === id)
     if (dependents.length) throw new Error(`此主机正被 ${dependents.length} 台主机用作跳板机，请先修改这些主机。`)
     store.workspace.hosts = store.workspace.hosts.filter(host => host.id !== id)
   }))
-  handle('snippet:save', snippetSchema, snippet => store.transaction(() => { const index = store.workspace.snippets.findIndex(entry => entry.id === snippet.id); if (index < 0) store.workspace.snippets.push(snippet); else store.workspace.snippets[index] = snippet }))
+  handle('snippet:save', z.object({ snippet: snippetSchema, original: snippetSchema.optional() }), ({ snippet, original }) =>
+    store.transaction(() => applySnippetEdit(store.workspace, snippet, original)))
   handle('snippet:delete', idSchema, id => store.transaction(() => { store.workspace.snippets = store.workspace.snippets.filter(snippet => snippet.id !== id) }))
   handle('identity:create', identityInputSchema, input => store.createIdentity(input))
   handle('identity:rename', identitySchema.pick({ id: true, name: true }), ({ id, name }) => store.transaction(() => {
@@ -273,7 +271,9 @@ function registerIpc(): void {
     if (!identity) throw new Error('此身份已不存在。')
     identity.name = name
   }))
-  handle('identity:delete', idSchema, id => store.transaction(() => {
+  handle('identity:delete', z.object({ id: idSchema, original: identitySchema.optional() }), ({ id, original }) => store.transaction(() => {
+    const current = store.workspace.identities.find(identity => identity.id === id)
+    if (!current || (original && !sameIdentity(current, original))) throw new Error('身份已更改或移除，请重新确认。')
     if (store.workspace.hosts.some(host => host.identityId === id)) throw new Error('此身份仍被主机使用，请先修改这些主机的身份设置。')
     store.workspace.identities = store.workspace.identities.filter(identity => identity.id !== id); delete store.secrets[id]
   }))
@@ -286,22 +286,18 @@ function registerIpc(): void {
   handle('settings:save', settingsSchema, settings => store.transaction(() => { store.workspace.settings = settings }))
   handle('sync:inspect', endpointSchema, inspectSyncServer)
   handle('sync:status', z.undefined(), () => store.syncStatus())
-  handle('sync:login', syncLoginSchema, input => store.syncLogin(input))
-  handle('sync:register', syncRegisterSchema, input => store.syncRegister(input))
+  handle('sync:login', syncLoginSchema, input => store.syncLogin(input, chooseWorkspace(input)))
+  handle('sync:register', syncRegisterSchema, input => store.syncRegister(input, chooseWorkspace(input)))
   handle('sync:run', z.undefined(), () => store.syncRun())
   handle('sync:logout', z.undefined(), () => store.syncLogout())
   handle('cloud:save', z.object({ endpoint: z.string().max(2000), username: z.string().max(300), password: z.string().max(10000).optional() }), input => store.saveCloud(input))
   handle('cloud:test', z.undefined(), () => testCloud(store.credentials()))
   handle('backup:create', backupInput, async input => {
-    let filePath: string | undefined
     if (input.target === 'file') {
       const result = await dialog.showSaveDialog(win!, { title: '导出加密备份', defaultPath: `Postern-${new Date().toISOString().slice(0, 10)}.postern`, filters: [{ name: 'Postern 加密备份', extensions: ['postern'] }] })
       if (result.canceled || !result.filePath) return { workspace: store.snapshot(), cancelled: true }
-      filePath = result.filePath
-    }
-    const encrypted = await encryptBackup(store.backup(), input.passphrase)
-    if (filePath) await atomicWriteFile(filePath, encrypted)
-    else { await uploadBackup(store.credentials(), encrypted); await store.transaction(() => { store.workspace.cloud.lastBackup = new Date().toISOString() }) }
+      await atomicWriteFile(result.filePath, await encryptBackup(store.backup(), input.passphrase))
+    } else await store.backupToCloud(input.passphrase)
     log('info', `encrypted backup created (${input.target})`)
     return { workspace: store.snapshot(), cancelled: false }
   })
@@ -377,8 +373,8 @@ function registerIpc(): void {
     }
     const plan = planDownloadTargets(input.paths, destination, single)
     const failed: { name: string; error: string }[] = [...plan.skipped]
+    const conflicts: string[] = []
     if (!single && plan.targets.length) {
-      const conflicts: string[] = []
       for (const item of plan.targets) {
         try { await stat(item.target); conflicts.push(item.name) } catch { /* new file */ }
       }
@@ -391,8 +387,9 @@ function registerIpc(): void {
     const names: string[] = []
     for (const item of plan.targets) {
       try {
-        const total = await new Promise<number>(resolve => sftp.stat(item.source, (error, stats) => resolve(error ? 0 : stats.size)))
-        await transfers.run('download', input.sessionId, item.name, total, options => downloadFile(sftp, item.source, item.target, options))
+        const total = await downloadSize(sftp, item.source)
+        const overwrite = single || conflicts.includes(item.name)
+        await transfers.run('download', input.sessionId, item.name, total, options => downloadFile(sftp, item.source, item.target, { ...options, overwrite }))
         names.push(item.name)
       } catch (error) {
         if (error instanceof TransferCancelled) continue
@@ -415,7 +412,11 @@ function registerIpc(): void {
   handle('known-hosts:forget', z.string().min(1).max(400), host => store.transaction(() => { delete store.knownHosts[host] }).then(() => knownHostList()))
   handle('import:ssh-config', z.undefined(), () => importSshConfig())
   handle('import:known-hosts', z.undefined(), () => importKnownHostsFile())
-  handle('app:read-clipboard', z.undefined(), async () => (await clipboard.readText()).slice(0, 1024 * 1024))
+  handle('app:read-clipboard', z.undefined(), async () => {
+    const text = await clipboard.readText()
+    if (text.length > 1024 * 1024) throw new Error('剪贴板内容过长，请分段粘贴。')
+    return text
+  })
   handle('app:open-external', z.string().url().max(2000).refine(value => /^https?:$/.test(new URL(value).protocol), '只能打开网页链接。'), url => shell.openExternal(url))
   handle('app:open-data', z.undefined(), () => openFolder(app.getPath('userData')))
   handle('app:open-logs', z.undefined(), () => openFolder(join(app.getPath('userData'), 'logs')))
@@ -439,7 +440,7 @@ function registerIpc(): void {
     shell.showItemInFolder(lastUpdatePath)
   })
   handle('update:cancel', z.undefined(), () => updates.cancel())
-  ipcMain.on('ssh:write', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, data: z.string().max(100000) }).safeParse(input); if (parsed.success) ssh.write(parsed.data.sessionId, parsed.data.data) })
+  ipcMain.on('ssh:write', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, data: z.string().max(terminalInputLimit) }).safeParse(input); if (parsed.success) ssh.write(parsed.data.sessionId, parsed.data.data) })
   ipcMain.on('ssh:resize', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) }).safeParse(input); if (parsed.success) ssh.resize(parsed.data.sessionId, parsed.data.cols, parsed.data.rows) })
   ipcMain.on('app:log-error', (event, input) => { if (!trusted(event)) return; const parsed = z.string().max(20000).safeParse(input); if (parsed.success) log('error', `renderer: ${parsed.data}`) })
   ipcMain.on('window:action', (event, action) => {
@@ -513,6 +514,11 @@ if (ownsInstance) app.whenReady().then(async () => {
   store = new Store()
   await store.load()
   store.startAutoSync(event => {
+    if (event.type === 'switched') {
+      transfers.cancelAll()
+      ssh.closeAll()
+      void sessionLogs.stopAll()
+    }
     if (win && !win.isDestroyed()) win.webContents.send('sync:event', event)
   })
   const bakedUpdateUrl = typeof __POSTERN_UPDATE_URL__ === 'string' ? __POSTERN_UPDATE_URL__ : ''

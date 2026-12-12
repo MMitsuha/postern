@@ -60,40 +60,34 @@ export function parseSshConfig(text: string, options: { defaultUsername?: string
   const warnings: string[] = []
   const defaults: Directives = {}
   const wildcardDefaults: Directives = {}
-  const blocks: { aliases: string[]; directives: Directives; line: number }[] = []
-  let current: { aliases: string[]; directives: Directives; line: number } | null = null
-  let skipMatch = false
+  const blocks: { aliases: string[]; directives: Directives }[] = []
+  let target: Directives | null = defaults
 
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = stripComment(raw).trim()
     if (!line) return
-    const parts = tokens(line)
-    let keyword = parts.shift()?.toLowerCase()
-    if (!keyword) return
-    if (keyword.includes('=')) {
-      const [name, ...rest] = keyword.split('=')
-      keyword = name
-      if (rest.length) parts.unshift(rest.join('='))
-    }
-    const value = parts.join(' ')
+    const prefix = /^([^\s=]+)\s*=?/.exec(line)
+    if (!prefix) return
+    const keyword = prefix[1].toLowerCase()
+    const parts = tokens(line.slice(prefix[0].length))
     if (keyword === 'host') {
-      skipMatch = false
-      if (!value) { current = null; return }
-      const aliases = tokens(value).filter(isConcrete)
-      const wildcards = tokens(value).filter(alias => !isConcrete(alias))
+      const aliases = parts.filter(isConcrete)
+      const wildcards = parts.filter(alias => !isConcrete(alias))
       const universal = wildcards.length === 1 && wildcards[0] === '*'
       if (wildcards.length && !universal) warnings.push(`第 ${index + 1} 行的通配主机“${wildcards.join(', ')}”不会被导入。`)
-      current = aliases.length
-        ? { aliases, directives: {}, line: index + 1 }
-        : universal ? { aliases: [], directives: wildcardDefaults, line: index + 1 } : null
-      if (current?.aliases.length) blocks.push(current)
+      if (aliases.length) {
+        target = {}
+        blocks.push({ aliases, directives: target })
+      } else {
+        target = universal ? wildcardDefaults : null
+      }
       return
     }
-    if (keyword === 'match') { current = null; skipMatch = true; warnings.push(`第 ${index + 1} 行的 Match 条件块不会被导入。`); return }
-    if (skipMatch) return
+    if (keyword === 'match') { target = null; warnings.push(`第 ${index + 1} 行的 Match 条件块不会被导入。`); return }
+    if (!target) return
     if (keyword === 'include') { warnings.push(`第 ${index + 1} 行的 Include 未被展开，请单独导入该文件。`); return }
     if (keyword === 'proxycommand') { warnings.push(`第 ${index + 1} 行的 ProxyCommand 不受支持，导入后需要手动设置跳板机。`); return }
-    const target = current?.directives ?? defaults
+    const value = parts.join(' ')
     if (keyword === 'hostname' && value) target.hostName = value
     else if (keyword === 'user' && value) target.user = value
     else if (keyword === 'identityfile' && value) target.identityFile = value

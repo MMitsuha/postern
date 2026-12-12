@@ -1,15 +1,16 @@
 import { contextBridge, ipcRenderer } from 'electron'
+import { terminalInputLimit } from '../src/shared/terminal-input'
 import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
   initialize: () => ipcRenderer.invoke('app:initialize'),
-  saveHost: host => ipcRenderer.invoke('host:save', host),
+  saveHost: (host, original) => ipcRenderer.invoke('host:save', { host, original }),
   deleteHost: id => ipcRenderer.invoke('host:delete', id),
-  saveSnippet: snippet => ipcRenderer.invoke('snippet:save', snippet),
+  saveSnippet: (snippet, original) => ipcRenderer.invoke('snippet:save', { snippet, original }),
   deleteSnippet: id => ipcRenderer.invoke('snippet:delete', id),
   createIdentity: input => ipcRenderer.invoke('identity:create', input),
   renameIdentity: (id, name) => ipcRenderer.invoke('identity:rename', { id, name }),
-  deleteIdentity: id => ipcRenderer.invoke('identity:delete', id),
+  deleteIdentity: (id, original) => ipcRenderer.invoke('identity:delete', { id, original }),
   pickPrivateKey: () => ipcRenderer.invoke('identity:pick'),
   saveSettings: settings => ipcRenderer.invoke('settings:save', settings),
   syncInspect: endpoint => ipcRenderer.invoke('sync:inspect', endpoint),
@@ -29,7 +30,15 @@ const api: PosternAPI = {
   restore: input => ipcRenderer.invoke('backup:restore', input),
   connect: input => ipcRenderer.invoke('ssh:connect', input),
   disconnect: id => ipcRenderer.invoke('ssh:disconnect', id),
-  write: (sessionId, data) => ipcRenderer.send('ssh:write', { sessionId, data }),
+  write: (sessionId, data) => {
+    for (let start = 0; start < data.length;) {
+      let end = Math.min(start + terminalInputLimit, data.length)
+      // SSH encodes each IPC message separately. Keep UTF-16 surrogate pairs together.
+      if (end < data.length && /[\uD800-\uDBFF]/.test(data[end - 1])) end--
+      ipcRenderer.send('ssh:write', { sessionId, data: data.slice(start, end) })
+      start = end
+    }
+  },
   resize: (sessionId, cols, rows) => ipcRenderer.send('ssh:resize', { sessionId, cols, rows }),
   onSession: callback => {
     const listener = (_: Electron.IpcRendererEvent, event: SessionEvent) => callback(event)

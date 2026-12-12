@@ -29,6 +29,8 @@ type ChainHost = { host: Host; auth: Auth }
 
 const PROMPT_TIMEOUT = 180000
 const MAX_CHAIN = 6
+const TRUST_CHANGED = '主机信任配置已更新，请重新连接。'
+const knownHostAddress = (host: Host): string => `[${host.address}]:${host.port}`
 const fingerprintsFor = (value: string | undefined): string[] => value ? value.split('\n').filter(Boolean) : []
 
 export class SSHService {
@@ -49,7 +51,9 @@ export class SSHService {
       auth: this.authFor(entry, index === chain.length - 1 ? input.password : undefined, index === chain.length - 1)
     }))
     const client = new Client()
-    const session: Session = { client, host, trustRecords: this.store.knownHosts, hops: [], ready: false }
+    const trustRecords: Store['knownHosts'] = {}
+    for (const address of chain.map(knownHostAddress)) trustRecords[address] = this.store.knownHosts[address]
+    const session: Session = { client, host, trustRecords, hops: [], ready: false }
     this.sessions.set(input.sessionId, session)
     let pendingSock: import('node:stream').Readable | undefined
     try {
@@ -121,7 +125,7 @@ export class SSHService {
   private openClient(client: Client, entry: ChainHost, sock: import('node:stream').Readable | undefined, session: Session, input: ConnectInput, target: boolean): Promise<void> {
     const { host, auth } = entry
     const label = `${host.name}${target ? '' : '（跳板机）'} · ${host.username}@${host.address}:${host.port}`
-    const address = `[${host.address}]:${host.port}`
+    const address = knownHostAddress(host)
     let verificationError = ''
     let settled = false
     return new Promise<void>((resolve, reject) => {
@@ -217,9 +221,10 @@ export class SSHService {
           keepaliveCountMax: 3,
           hostVerifier: (raw: Buffer, accept: (valid: boolean) => void) => {
             if (!this.isCurrent(input.sessionId, session)) { verificationError = '连接已取消。'; accept(false); return }
-            if (session.trustRecords[address] !== this.store.knownHosts[address]) { verificationError = '主机信任配置已更新，请重新连接。'; accept(false); return }
+            const expectedTrust = session.trustRecords[address]
+            if (expectedTrust !== this.store.knownHosts[address]) { verificationError = TRUST_CHANGED; accept(false); return }
             const fingerprint = `SHA256:${createHash('sha256').update(raw).digest('base64').replace(/=+$/, '')}`
-            const known = fingerprintsFor(this.store.knownHosts[address])
+            const known = fingerprintsFor(expectedTrust)
             if (known.length) {
               if (!known.includes(fingerprint)) verificationError = `服务器指纹发生变化，已阻止连接。请向管理员核实。\n已保存：${known.join('\n')}\n当前：${fingerprint}`
               accept(known.includes(fingerprint)); return
@@ -227,14 +232,17 @@ export class SSHService {
             void this.confirmHost(address, fingerprint, target ? undefined : `${host.name}（跳板机）`).then(async allowed => {
               if (!allowed || !this.isCurrent(input.sessionId, session)) { verificationError = '已取消信任此服务器。'; accept(false); return }
               await this.store.transaction(() => {
-                const existing = fingerprintsFor(this.store.knownHosts[address])
-                if (!this.isCurrent(input.sessionId, session) || session.trustRecords !== this.store.knownHosts || (existing.length && !existing.includes(fingerprint))) {
-                  throw new Error('主机信任配置已更新，请重新连接。')
+                if (!this.isCurrent(input.sessionId, session) || expectedTrust !== this.store.knownHosts[address]) {
+                  verificationError = TRUST_CHANGED
+                  throw new Error(verificationError)
                 }
-                if (!existing.length) this.store.knownHosts[address] = fingerprint
+                this.store.knownHosts[address] = fingerprint
               })
-              accept(this.isCurrent(input.sessionId, session) && fingerprintsFor(this.store.knownHosts[address]).includes(fingerprint))
-            }).catch(() => { verificationError = '无法保存服务器指纹。'; accept(false) })
+              if (this.store.knownHosts[address] !== fingerprint) { verificationError = TRUST_CHANGED; accept(false); return }
+              // A later hop may connect to this same address.
+              session.trustRecords[address] = fingerprint
+              accept(this.isCurrent(input.sessionId, session))
+            }).catch(() => { verificationError ||= '无法保存服务器指纹。'; accept(false) })
           }
         })
       } catch (error) {

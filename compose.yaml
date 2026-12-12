@@ -20,3 +20,4 @@ services:
 
 volumes:
   sync-data:
+    name: "${COMPOSE_PROJECT_NAME:-postern-sync}_sync-data${POSTERN_SYNC_VOLUME_SUFFIX:-}"

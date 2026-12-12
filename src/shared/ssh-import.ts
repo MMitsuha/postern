@@ -3,7 +3,7 @@ import type { OpenSshHost } from './ssh-config'
 
 export type ImportPlan = { hosts: Host[]; warnings: string[]; skipped: number }
 
-function jumpTarget(value: string, warnings: string[], alias: string): { host: string; username: string; port: number } | null {
+function jumpTarget(value: string, warnings: string[], alias: string): { host: string; username: string; port: number | undefined } | null {
   const segments = value.split(',').map(segment => segment.trim()).filter(Boolean)
   if (segments.length > 1) warnings.push(`主机“${alias}”的 ProxyJump 包含多段跳转，只导入了第一段。`)
   const first = segments[0]
@@ -11,7 +11,7 @@ function jumpTarget(value: string, warnings: string[], alias: string): { host: s
   let username = '', rest = first
   const at = rest.lastIndexOf('@')
   if (at >= 0) { username = rest.slice(0, at); rest = rest.slice(at + 1) }
-  let host = rest, port = 22
+  let host = rest, port: number | undefined
   if (rest.startsWith('[')) {
     const end = rest.indexOf(']')
     if (end < 0) return null
@@ -21,7 +21,7 @@ function jumpTarget(value: string, warnings: string[], alias: string): { host: s
     const colon = rest.lastIndexOf(':')
     if (colon > 0 && rest.indexOf(':') === colon) { host = rest.slice(0, colon); port = Number(rest.slice(colon + 1)) }
   }
-  if (!host || !Number.isInteger(port) || port < 1 || port > 65535) return null
+  if (!host || (port !== undefined && (!Number.isInteger(port) || port < 1 || port > 65535))) return null
   return { host, username, port }
 }
 
@@ -58,20 +58,30 @@ export function planSshImport(entries: OpenSshHost[], existing: Host[], idFactor
     hosts.push(parsed.data)
     imported.push({ host: parsed.data, source: entry })
   }
-  const aliases = new Map<string, Host>()
-  for (const host of [...existing, ...hosts]) if (!aliases.has(host.name.toLowerCase())) aliases.set(host.name.toLowerCase(), host)
+  const candidates = [...existing, ...hosts]
+  const aliases = new Map<string, Host[]>()
+  for (const host of candidates) {
+    const key = host.name.toLowerCase()
+    const matches = aliases.get(key)
+    if (matches) matches.push(host)
+    else aliases.set(key, [host])
+  }
   for (const { host, source } of imported) {
     if (!source.proxyJump) continue
     const target = jumpTarget(source.proxyJump, warnings, source.alias)
-    if (!target) { warnings.push(`主机“${source.alias}”的 ProxyJump “${source.proxyJump}”无法解析，已忽略。`); continue }
-    const candidates = [...existing, ...hosts]
-    const match = aliases.get(target.host.toLowerCase()) ?? candidates.find(candidate =>
-      candidate.address === target.host && candidate.port === target.port && (!target.username || candidate.username === target.username))
-    if (!match) { warnings.push(`主机“${source.alias}”的跳板机“${target.host}”没有对应主机，已忽略跳板设置。`); continue }
+    if (!target) { warnings.push(`主机“${source.alias}”的 ProxyJump “${source.proxyJump}”无法解析，已忽略跳板设置，连接时将直连目标主机。`); continue }
+    const named = aliases.get(target.host.toLowerCase())
+    // A bare alias inherits its configured port; a literal address defaults to 22.
+    const port = named ? target.port : target.port ?? 22
+    const match = (named ?? candidates).find(candidate =>
+      (named || candidate.address === target.host) &&
+      (port === undefined || candidate.port === port) &&
+      (!target.username || candidate.username === target.username))
+    if (!match) { warnings.push(`主机“${source.alias}”的 ProxyJump “${source.proxyJump}”未匹配到跳板机，连接时将直连目标主机。`); continue }
     if (match.id === host.id) { warnings.push(`主机“${source.alias}”的跳板机指向自身，已忽略。`); continue }
     host.proxyJumpId = match.id
   }
-  const byId = new Map([...existing, ...hosts].map(host => [host.id, host]))
+  const byId = new Map(candidates.map(host => [host.id, host]))
   for (const host of hosts) {
     if (!host.proxyJumpId) continue
     const seen = new Set([host.id])

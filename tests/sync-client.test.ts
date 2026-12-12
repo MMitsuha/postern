@@ -1,9 +1,10 @@
 import { afterEach, beforeEach, expect, it, vi } from 'vitest'
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { createHash } from 'node:crypto'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { Store } from '../electron/store'
+import { createWorkspace } from '../src/shared/defaults'
 
 vi.mock('electron', () => ({
   app: {},
@@ -422,6 +423,121 @@ it('round trips ProxyJump hosts, startup and agent forwarding options, and custo
 })
 
 const v2Session = { protocol: 2, workspaceId: 'a'.repeat(32), token: 'b'.repeat(64) }
+
+it('refuses to link existing credentials to a new account without an explicit choice', async () => {
+  await signIn()
+  await store.saveCloud({ endpoint: 'https://old.example', username: 'old', password: 'old-dav' })
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await store.syncLogout()
+  const before = await readFile(join(dir, 'workspace.json'), 'utf8')
+  request.mockResolvedValueOnce(Response.json(v2Session)).mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await expect(store.syncLogin({ ...login, username: 'other' })).rejects.toThrow('取消')
+  expect(store.syncStatus()).toMatchObject({ username: login.username, loggedIn: false })
+  expect(store.credentials().password).toBe('old-dav')
+  expect(await readFile(join(dir, 'workspace.json'), 'utf8')).toBe(before)
+  expect(request.mock.calls.some(([url]) => String(url).endsWith('/push'))).toBe(false)
+})
+
+it('can cancel registration before creating an account or sending any data', async () => {
+  await store.transaction(() => { store.workspace.settings.fontSize = 18 })
+  await expect(store.syncRegister(login, async () => 'cancel')).rejects.toThrow('取消')
+  expect(request).not.toHaveBeenCalled()
+})
+
+it('preserves a recovery copy and isolates keys, pins, preferences and the journal on an independent switch', async () => {
+  await signIn()
+  await store.createIdentity({ kind: 'password', name: 'old', username: 'old', password: 'old-password', keyType: 'ed25519' })
+  await store.saveCloud({ endpoint: 'https://old.example', username: 'old', password: 'old-dav' })
+  await store.transaction(() => { store.knownHosts['[old]:22'] = 'old-pin'; store.workspace.settings.fontSize = 21 })
+  request.mockRejectedValueOnce(new Error('offline'))
+  await expect(store.syncRun()).rejects.toThrow()
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await store.syncLogout()
+  const before = await readFile(join(dir, 'workspace.json'), 'utf8')
+  const other = {
+    hosts: [], identities: [], knownHosts: {}, settings: createWorkspace().settings,
+    cloud: { endpoint: '', username: '', password: '', lastBackup: '' },
+    snippets: [{ id: 'other', name: 'other', command: 'pwd', group: '' }]
+  }
+  request.mockReset().mockResolvedValueOnce(Response.json(v2Session))
+    .mockResolvedValueOnce(Response.json({ revision: 2, document: other, conflicts: [] }))
+  await store.syncLogin({ ...login, username: 'other' }, async () => 'separate')
+  expect(request.mock.calls.at(-1)?.[0]).toBe(login.endpoint + '/v2/pull')
+  expect(request.mock.calls.at(-1)?.[1]?.body).toBe('{"revision":0}')
+  const recovery = (await readdir(dir)).find(name => name.includes('.before-switch-'))
+  expect(await readFile(join(dir, recovery!), 'utf8')).toBe(before)
+  const loaded = new Store(dir)
+  await loaded.load()
+  expect(loaded.workspace).toEqual({ ...createWorkspace(), snippets: other.snippets })
+  expect(loaded.secrets).toEqual({})
+  expect(loaded.cloudPassword).toBe('')
+  expect(loaded.knownHosts).toEqual({})
+  request.mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await loaded.syncRun()
+  expect(request.mock.calls.at(-1)?.[1]?.body).toBe('{"revision":2}')
+})
+
+it('keeps the old workspace when the initial independent pull fails', async () => {
+  await store.saveCloud({ endpoint: 'https://old.example', username: 'old', password: 'old-dav' })
+  request.mockResolvedValueOnce(Response.json(v2Session)).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await expect(store.syncLogin(login, async () => 'separate')).rejects.toThrow('无法连接')
+  expect(store.credentials().password).toBe('old-dav')
+  expect(store.syncStatus().loggedIn).toBe(false)
+})
+
+it('discards queued edits from the old workspace while a separate account is loading', async () => {
+  await store.transaction(() => { store.workspace.settings.fontSize = 20 })
+  const started = deferred(), finish = deferred()
+  request.mockResolvedValueOnce(Response.json(v2Session)).mockImplementationOnce(async () => {
+    started.resolve()
+    await finish.promise
+    return new Response(null, { status: 204 })
+  })
+  const switching = store.syncLogin(login, async () => 'separate')
+  await started.promise
+  const queued = store.saveCloud({ endpoint: 'https://old.example', username: 'old', password: 'old-dav' })
+  finish.resolve()
+  await switching
+  await expect(queued).rejects.toThrow('工作区已切换')
+  expect(store.workspace).toEqual(createWorkspace())
+  expect(store.cloudPassword).toBe('')
+})
+
+it('uses an empty initial document for an independent legacy login and retains local data on failure', async () => {
+  await store.saveCloud({ endpoint: 'https://old.example', username: 'old', password: 'old-dav' })
+  request.mockResolvedValueOnce(Response.json({ token })).mockRejectedValueOnce(new Error('offline'))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await expect(store.syncLogin(login, async () => 'separate')).rejects.toThrow('无法连接')
+  expect(request.mock.calls[1][0]).toBe(login.endpoint + '/v1/sync')
+  expect(JSON.parse(String(request.mock.calls[1][1]?.body))).toMatchObject({
+    baseRevision: null, document: { hosts: [], identities: [], cloud: { endpoint: '', password: '' }, knownHosts: {} }
+  })
+  expect(store.credentials().password).toBe('old-dav')
+  expect(store.syncStatus().loggedIn).toBe(false)
+})
+
+it('keeps WebDAV success tied to the exact credentials used for an upload', async () => {
+  const initial = { endpoint: 'https://old.example', username: 'old', password: 'old-dav' }
+  await store.saveCloud(initial)
+  const begun = deferred(), release = deferred()
+  request.mockImplementationOnce(async () => {
+    begun.resolve()
+    await release.promise
+    return new Response(null, { status: 201 })
+  })
+  const upload = store.backupToCloud('backup-fixture')
+  await begun.promise
+  await store.saveCloud({ ...initial, endpoint: 'https://new.example' })
+  release.resolve()
+  await expect(upload).rejects.toThrow('WebDAV 配置已更改')
+  expect(request.mock.calls[0][0].toString()).toBe('https://old.example/postern-v1.postern')
+  expect(store.workspace.cloud.lastBackup).toBe('')
+  request.mockResolvedValueOnce(new Response(null, { status: 201 }))
+  await store.backupToCloud('backup-fixture')
+  expect(store.workspace.cloud.lastBackup).not.toBe('')
+})
+
 it('uses a read-only pull after restart, rebases a concurrent local edit, then pushes it exactly once', async () => {
   request.mockResolvedValueOnce(Response.json(v2Session))
   const account = await store.syncLogin(login)
@@ -473,7 +589,9 @@ it('discards the old journal and merge base when a username is re-created at the
   await expect(store.syncRun()).rejects.toThrow()
   await store.transaction(() => { store.workspace.settings.fontSize = 18 })
   request.mockResolvedValueOnce(Response.json({ ...v2Session, workspaceId: 'c'.repeat(32), token: 'd'.repeat(64) }))
-  expect((await store.syncLogin(login)).revision).toBeNull()
+  const choose = vi.fn(async () => 'merge' as const)
+  expect((await store.syncLogin(login, choose)).revision).toBeNull()
+  expect(choose).toHaveBeenCalledOnce()
   request.mockImplementationOnce(async (_url, init) => {
     const { document, baseRevision } = JSON.parse(init!.body as string)
     expect(baseRevision).toBeNull()

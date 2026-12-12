@@ -164,7 +164,7 @@ try {
   console.log('PASS: seven linked pages, active navigation, back/forward, keyboard history and retained host filter')
 
 
-  await page.locator('.host-tree').click({ button: 'right', position: { x: 150, y: 300 } })
+  await page.locator('.host-tree').click({ button: 'right' })
   const blankMenu = page.getByRole('menu', { name: '主机操作', exact: true })
   await blankMenu.getByRole('menuitem', { name: '添加主机', exact: true }).click()
   await page.getByRole('dialog').getByRole('button', { name: '取消', exact: true }).click()

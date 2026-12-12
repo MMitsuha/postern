@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from 'vitest'
 import { Server, utils, type Client, type Connection } from 'ssh2'
 import { createServer, connect, type AddressInfo, type Server as NetServer, type Socket } from 'node:net'
 import { SSHService } from '../electron/ssh'
+import { startSocksProxy } from '../electron/socks'
 import { createWorkspace } from '../src/shared/defaults'
 import type { Store } from '../electron/store'
 import type { SessionEvent } from '../src/shared/api'
@@ -107,6 +108,30 @@ function readAtLeast(socket: Socket, length: number): Promise<Buffer> {
     socket.once('error', reject)
   })
 }
+it('waits for the domain length when a SOCKS5 request is split after the address type', async () => {
+  const destinations: [string, number][] = []
+  const proxy = await startSocksProxy({
+    port: 0,
+    connect: async (host, port) => {
+      destinations.push([host, port])
+      return connect(echoPort, '127.0.0.1')
+    }
+  })
+  const accepted = new Promise<Socket>(resolve => proxy.server.once('connection', resolve))
+  const client = connect((proxy.server.address() as AddressInfo).port, '127.0.0.1')
+  try {
+    const socket = await accepted
+    client.write(Buffer.from([5, 1, 0]))
+    expect([...await readExactly(client, 2)]).toEqual([5, 0])
+    // Fix the chunk boundary independently of TCP packet coalescing.
+    socket.emit('data', Buffer.from([5, 1, 0, 3]))
+    expect(destinations).toEqual([])
+    const domain = Buffer.from('echo.test')
+    client.write(Buffer.concat([Buffer.from([domain.length]), domain, Buffer.from([1, 187])]))
+    expect([...await readExactly(client, 10)].slice(0, 2)).toEqual([5, 0])
+    expect(destinations).toEqual([['echo.test', 443]])
+  } finally { client.destroy(); proxy.close() }
+})
 describe('real SSH transport against a loopback server', () => {
   it('rejects a connection if the synced endpoint differs from the password prompt', async () => {
     const { service, store, input } = harness()
@@ -157,16 +182,40 @@ describe('real SSH transport against a loopback server', () => {
     try { await service.connect(input); expect(await service.homeDirectory(input.sessionId)).toBe('/') }
     finally { service.closeAll() }
   })
-  it('rejects a pending first-use confirmation after sync replaces the trust records', async () => {
+  it('accepts a pending first-use confirmation when sync only changes an unrelated host', async () => {
+    let answer!: (value: boolean) => void
+    const { service, store, input } = harness(() => new Promise(resolve => { answer = resolve }))
+    try {
+      const pending = service.connect(input)
+      await until(() => !!answer)
+      store.knownHosts = { '[other.test]:22': 'SHA256:other' }
+      answer(true)
+      await pending
+      expect(store.knownHosts[`[127.0.0.1]:${port}`]).toMatch(/^SHA256:/)
+      expect(store.knownHosts['[other.test]:22']).toBe('SHA256:other')
+    } finally { service.closeAll() }
+  })
+  it('rejects a trust marker added in place before the first host verification', async () => {
+    const { service, store, input } = harness()
+    try {
+      const pending = service.connect(input)
+      const address = `[127.0.0.1]:${port}`
+      store.knownHosts[address] = ''
+      await expect(pending).rejects.toThrow('主机信任配置已更新')
+      expect(store.knownHosts[address]).toBe('')
+    } finally { service.closeAll() }
+  })
+  it.each(['sync', 'in-place edit'])('rejects a pending first-use confirmation after a trust marker is added by %s', async change => {
     let answer!: (value: boolean) => void
     const { service, store, input } = harness(() => new Promise(resolve => { answer = resolve }))
     try {
       const pending = service.connect(input)
       await until(() => !!answer)
       const address = `[127.0.0.1]:${port}`
-      store.knownHosts = { [address]: '' }
+      if (change === 'sync') store.knownHosts = { [address]: '' }
+      else store.knownHosts[address] = ''
       answer(true)
-      await expect(pending).rejects.toThrow()
+      await expect(pending).rejects.toThrow('主机信任配置已更新')
       expect(store.knownHosts[address]).toBe('')
     } finally { service.closeAll() }
   })

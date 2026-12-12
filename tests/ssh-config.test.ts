@@ -48,6 +48,40 @@ Match host internal
     expect(parsed.warnings.some(line => line.includes('IdentityFile'))).toBe(true)
   })
 
+  it('isolates skipped wildcard blocks from global defaults and concrete hosts on either side', () => {
+    const parsed = parseSshConfig(`
+User GlobalUser
+Port 2222
+Host before
+Host *.dev
+  User DevUser
+  Port 2200
+  HostName private.dev
+  ProxyJump bastion
+Host after
+`)
+    expect(parsed.hosts).toEqual([
+      { alias: 'before', address: 'before', username: 'GlobalUser', port: 2222, identityFile: '', proxyJump: '' },
+      { alias: 'after', address: 'after', username: 'GlobalUser', port: 2222, identityFile: '', proxyJump: '' }
+    ])
+    expect(parsed.warnings.join('\n')).toContain('*.dev')
+  })
+
+  it('preserves argument case and quoted values when the equals sign has optional whitespace', () => {
+    const parsed = parseSshConfig(`
+hOSt=WebNode
+  hOStNaMe =Edge.Example.com
+  uSer=CaseUser
+  Port = 2201
+  IdentityFile="~/.ssh/Case Key=A"
+  ProxyJump= JumpUser@JumpBox
+`)
+    expect(parsed.hosts).toEqual([{
+      alias: 'WebNode', address: 'Edge.Example.com', username: 'CaseUser', port: 2201,
+      identityFile: '~/.ssh/Case Key=A', proxyJump: 'JumpUser@JumpBox'
+    }])
+  })
+
   it('reports unsupported directives and invalid ports without dropping hosts', () => {
     const parsed = parseSshConfig(`
 Include ~/.ssh/other

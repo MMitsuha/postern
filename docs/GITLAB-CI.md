@@ -31,7 +31,7 @@
 | 标签 | 执行器 | 要求 |
 | --- | --- | --- |
 | `docker`, `arm64` | Docker | 全部容器作业。可拉取 `node:24.23.0-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；镜像作业需要能访问 Docker daemon，使用 BuildKit 和支持 `--wait` 的 Compose 插件。建议 4 CPU / 8 GB |
-| `deploy`, `arm64` | Shell | 在固定的生产宿主机运行 Docker 与 Compose，能拉取项目 Registry 镜像 |
+| `deploy`, `arm64` | Shell | 在固定的生产宿主机运行 Docker 与 Compose，能拉取项目 Registry 镜像。需要 `tar`、`sha256sum` 和持久备份空间 |
 | `macos` | Shell | macOS 13+、Xcode Command Line Tools，能访问 `nodejs.org`。签名和公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
 | `windows` | Shell | Windows 10/11、PowerShell 7，能访问 `nodejs.org`。electron-builder 会下载 NSIS，签名可选 |
 
@@ -88,15 +88,32 @@
 | `POSTERN_MACOS_TARGET` | 可选 | 默认 `darwin-arm64`；Intel runner 改为 `darwin-x64` |
 | `POSTERN_WINDOWS_TARGET` | 可选 | 默认 `win32-x64` |
 
+首次设置时，在可信的离线环境运行 `npm run update:key`，将输出的公钥配置为 `POSTERN_UPDATE_PUBLIC_KEY`。脚本会创建缺少的目录，以独占方式生成 `.cache/update-private.pem`；路径已存在时拒绝覆盖。请妥善保管原私钥，不要把唯一副本留在缓存中，也不要重新生成密钥来签发已有客户端的更新。
+
 配置 URL 与公钥后，`linux:package`、`macos:package`、`windows:package` 构建出的应用会在设置页显示已配置的更新通道。发布 Tag 上可手动运行 `update:manifest`，从三平台归一化资产生成 `latest.json` 与 `.sig`。将该文件和对应安装包上传到 `POSTERN_UPDATE_URL` 指向的目录后，用户即可手动检查、验签和下载更新。更新不会静默安装。
 
 ## 同步服务自动部署
 
 启用项目的 Container Registry 并保护默认分支。流水线使用 GitLab 自带的 `CI_REGISTRY_USER` 和 `CI_REGISTRY_PASSWORD` 登录。推送同步服务、共享代码、相关测试或部署配置的变更后，`sync:audit` 检查 `server/package-lock.json`。`sync:image` 安装同一锁文件中的依赖，运行同步服务与合并测试，构建并验证 `$CI_REGISTRY_IMAGE/sync:$CI_COMMIT_SHA`。服务部署由这两个作业把关，桌面流水线单独报告其测试和审计结果。
 
-`sync:deploy` 串行拉取该提交的镜像，使用固定的 Compose 项目 `postern-sync` 更新服务。新容器健康检查失败时，部署任务尝试恢复先前运行的镜像，并以失败状态结束。
+`sync:deploy` 串行拉取该提交的镜像，使用固定的 Compose 项目 `postern-sync` 更新服务。首次部署使用 `postern-sync_sync-data` 卷。若容器已被删除但卷仍存在，脚本会停止，避免把已有数据当作空白安装。请先确认原镜像和卷的配对关系，或按下文恢复。
 
-服务默认发布在生产宿主机的 `127.0.0.1:8787`。可在 GitLab 项目 CI/CD 变量中用 `MYSSH_SYNC_HOST` 和 `MYSSH_SYNC_HOST_PORT` 指定发布的 IP 和端口，HTTPS 反向代理应指向该地址。首次部署后，在生产 Compose 项目中运行 `docker compose exec sync node /app/sync.mjs create-admin operator` 创建管理员，再在服务根地址登录 Web 控制台。默认允许网页和桌面端注册，管理员可在「账号管理」关闭公开注册。直接使用 HTTP 时，客户端会提示凭据和同步内容以明文传输。账号、SQLite 和加密密钥保存在 `postern-sync_sync-data` 卷中，升级和镜像回滚都复用该卷。升级前先停服备份整个卷，跨版本回退时使用匹配的备份，以恢复当时的账号和注册策略。
+服务默认发布在生产宿主机的 `127.0.0.1:8787`。可在 GitLab 项目 CI/CD 变量中用 `MYSSH_SYNC_HOST` 和 `MYSSH_SYNC_HOST_PORT` 指定发布的 IP 和端口，HTTPS 反向代理应指向该地址。首次部署后，在生产 Compose 项目中运行 `docker compose exec sync node /app/sync.mjs create-admin operator` 创建管理员，再在服务根地址登录 Web 控制台。默认允许网页和桌面端注册，管理员可在「账号管理」关闭公开注册。直接使用 HTTP 时，客户端会提示凭据和同步内容以明文传输。
+
+### 升级备份与回退
+
+升级会短暂停服。脚本停止现有容器、检查卷没有其他运行中的容器使用，再只读备份整个卷（含 `server.key`、`sync.sqlite` 和 WAL 等文件），记录原镜像名、镜像 ID 与 SHA-256 校验清单。备份失败不会启动新版；若打包或校验失败，脚本会尝试重启原先在运行的容器。新版启动会自动迁移数据库，**健康检查失败后停服，不自动换回旧镜像**。
+
+作业日志中的 `Pre-upgrade backup` 是生产 Shell Runner 用户的本地目录，默认为 `$HOME/.local/state/postern-sync/backups/<UTC时间>.<随机串>`。可用 `POSTERN_SYNC_BACKUP_DIR` 指定工作区外的持久目录。备份包含解密密钥，必须限制访问并加密保管，不能作为 CI 制品上传。每次升级预留至少一个完整卷的备份空间，恢复另需一个新卷；脚本不自动清理，请按保留策略另行归档，保留对应的镜像。
+
+回退时先暂停部署和外部写入，确认要恢复的时间点。用生产 Runner 账号在仓库根目录执行以下命令，并沿用生产环境的端口、地址和 Cookie 设置（脚本不读取 `.env`）：
+
+```sh
+backup=/path/to/pre-upgrade-backup
+sh scripts/ci/deploy-sync.sh --restore "$backup"
+```
+
+恢复会验证归档和本机镜像 ID；若本机已无该镜像，请先从可信 Registry 拉取备份中 `image` 对应的原镜像，不能用其他镜像替换。脚本把数据解包到新的 `postern-sync_sync-data-restore-*` 卷，使用匹配的镜像启动并等待健康检查。原卷保留，备份之后的写入不会自动合并；核对账号、同步版本和注册策略后再恢复流量。后续部署自动从容器识别新卷。手工重建容器时须设置恢复日志中的 `POSTERN_SYNC_VOLUME_SUFFIX` 与匹配的 `POSTERN_SYNC_IMAGE`，避免重新挂载旧卷。
 
 ## 发布流程
 

@@ -85,7 +85,13 @@ export function App() {
   useEffect(() => {
     let active = true
     const unsubscribe = api.onSyncEvent(event => {
-      if (event.type !== 'synced') return
+      if (event.type === 'error') return
+      if (event.type === 'switched') {
+        setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId('')
+        setHostForm(null); setDeleteHost(null); setPasswordRequest(null); setHostMenu(null)
+        setPrompts([]); setMultilineSnippet(null); setSelected(event.workspace.hosts[0]?.id ?? '')
+        setWorkspaceRevision(value => value + 1)
+      }
       setWorkspace(event.workspace)
       window.dispatchEvent(new Event('postern:known-hosts-changed'))
     })
@@ -114,6 +120,10 @@ export function App() {
       if ((mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey) && event.key.toLowerCase() === 'n') { event.preventDefault(); setHostForm('new') }
       if ((mac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey) && event.key.toLowerCase() === 'k') { event.preventDefault(); setSidebarOpen(true); requestAnimationFrame(() => searchRef.current?.focus()) }
       if ((mac ? event.metaKey : event.ctrlKey) && event.shiftKey && event.key.toLowerCase() === 'p') { event.preventDefault(); setPaletteOpen(true) }
+      if ((mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.shiftKey && !event.altKey && event.code === 'KeyD') {
+        event.preventDefault()
+        if (!event.repeat) commandRef.current('toggle-split')
+      }
       const target = event.target
       if (event.key === '/' && target instanceof HTMLElement && !target.matches('input,textarea,select,[contenteditable]')) { const field = document.getElementById('collection-search'); if (field && !field.closest('[hidden]')) { event.preventDefault(); field.focus() } }
     }
@@ -250,7 +260,7 @@ export function App() {
     removeSession(session)
     connect(host)
   }
-  async function favorite(host: Host) { try { setWorkspace(await api.saveHost({ ...host, favorite: !host.favorite })) } catch (e) { notify(errorMessage(e), 'error') } }
+  async function favorite(host: Host) { try { setWorkspace(await api.saveHost({ ...host, favorite: !host.favorite }, host)) } catch (e) { notify(errorMessage(e), 'error') } }
   async function duplicateHost(host: Host) {
     const copy: Host = { ...host, id: crypto.randomUUID(), name: `${host.name} 副本`.slice(0, 100), favorite: false }
     try { setWorkspace(await api.saveHost(copy)); setSelected(copy.id); notify('主机副本已创建') }
@@ -449,7 +459,7 @@ export function App() {
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={`${tabMenu.session.host.username}@${tabMenu.session.host.address}:${tabMenu.session.host.port}`} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
-    <Presence>{hostForm && <HostForm host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={next => { setWorkspace(next); if (hostForm === 'new') setSelected(next.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
+    <Presence>{hostForm && <HostForm key={hostForm === 'new' ? 'new' : `edit:${hostForm.id}`} host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={next => { setWorkspace(next); if (hostForm === 'new') setSelected(next.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除。远程 SSH 主机上的文件会保留。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
     <Presence>{passwordRequest && <PasswordDialog host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={password => { createSession(passwordRequest.host, password, passwordRequest.split); setPasswordRequest(null) }} />}</Presence>
     {splitDraft && <SplitSessionDialog sessions={sessions} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}

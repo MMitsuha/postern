@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { KeyRound, Plus, ArrowUpRight, Copy, Trash2, Upload, Fingerprint, Pencil } from 'lucide-react'
-import type { IdentityInput, Workspace } from '../../shared/schema'
+import { sameIdentity } from '../../shared/edit'
+import type { Identity, IdentityInput, Workspace } from '../../shared/schema'
 import { api, errorMessage } from '../api'
 import { useListMotion } from '../motion'
 import type { Notify } from '../types'
@@ -8,11 +9,21 @@ import { Button, Presence, Empty, Field, Modal, PageHeader, formatDate } from '.
 
 const identityKinds = { key: 'SSH 密钥', agent: 'SSH Agent', password: '登录密码' }
 export function Identities({ workspace, update, notify }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify }) {
-  const [adding, setAdding] = useState(false), [selected, setSelected] = useState(''), [deleting, setDeleting] = useState(false)
+  const [adding, setAdding] = useState(false), [selected, setSelected] = useState('')
+  const [deleting, setDeleting] = useState<Identity | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
-  const identity = workspace.identities.find(i => i.id === selected) ?? workspace.identities[0]
+  const identity = deleting ?? workspace.identities.find(i => i.id === selected) ?? workspace.identities[0]
+  const targetChanged = !!deleting && !sameIdentity(workspace.identities.find(i => i.id === deleting.id), deleting)
   const listRef = useListMotion<HTMLDivElement>(workspace.identities.map(item => item.id).join('|'))
   const hosts = workspace.hosts.filter(h => h.identityId === identity?.id)
+  async function confirmDelete() {
+    if (!deleting || targetChanged || hosts.length) return
+    try {
+      update(await api.deleteIdentity(deleting.id, deleting))
+      setDeleting(null)
+      notify('身份已删除')
+    } catch (e) { notify(errorMessage(e), 'error') }
+  }
   return <div className="page identities-page">
     <PageHeader title="身份管理" action={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />新建身份</Button>} />
     {identity ? <div className="identity-layout">
@@ -25,14 +36,22 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
         <div className="identity-meta"><div><span>用户名</span><strong>{identity.username || '由主机指定'}</strong></div><div><span>创建时间</span><strong>{formatDate(identity.createdAt)}</strong></div><div><span>关联主机</span><strong>{hosts.length} 台</strong></div></div>
         {identity.publicKey && <><div className="section-caption"><span>公钥</span><Button variant="ghost" onClick={() => { void navigator.clipboard.writeText(identity.publicKey).then(() => notify('公钥已复制')).catch(e => notify(errorMessage(e), 'error')) }}><Copy size={13} />复制公钥</Button></div><div className="code-block">{identity.publicKey}</div><div className="fingerprint" title="公钥指纹"><Fingerprint size={15} />{identity.fingerprint}</div></>}
         <div className="section-caption"><span>关联主机</span></div><div className="tags">{hosts.length ? hosts.map(host => <span className="tag" key={host.id}>{host.name}</span>) : <span className="muted small">暂无关联主机</span>}</div>
-        <div className="folio-footer"><Button variant="ghost" onClick={() => setDeleting(true)}><Trash2 size={14} />删除身份</Button></div>
+        <div className="folio-footer"><Button variant="ghost" onClick={() => { setSelected(identity.id); setDeleting({ ...identity }) }}><Trash2 size={14} />删除身份</Button></div>
       </article>
     </div> : <Empty icon={<KeyRound size={30} />} title="暂无身份" description="新建身份后，多台主机可以共用同一把密钥或登录凭据。" />}
     <Presence>{adding && <IdentityForm onClose={() => setAdding(false)} onSave={w => { update(w); setSelected(w.identities.at(-1)?.id ?? ''); notify('身份已保存') }} />}</Presence>
     <Presence>{identity && renaming === identity.id && <RenameIdentityForm key={identity.id} identity={identity}
       onClose={() => setRenaming(null)}
       onSave={w => { update(w); setRenaming(null); notify('身份已重命名') }} />}</Presence>
-    <Presence>{deleting && identity && <Modal title="删除此身份？" subtitle={hosts.length ? `此身份仍被 ${hosts.length} 台主机使用。请先修改主机的身份设置。` : `“${identity.name}”的凭据将从本机删除。`} onClose={() => setDeleting(false)}><div className="modal-actions"><Button onClick={() => setDeleting(false)}>取消</Button><Button variant="danger" disabled={!!hosts.length} onClick={async () => { try { update(await api.deleteIdentity(identity.id)); setDeleting(false); notify('身份已删除') } catch (e) { notify(errorMessage(e), 'error') } }}>删除身份</Button></div></Modal>}</Presence>
+    <Presence>{deleting && <Modal title="删除此身份？" onClose={() => setDeleting(null)}
+      subtitle={targetChanged ? `“${deleting.name}”已被修改或删除，请关闭后重新确认。`
+        : hosts.length ? `“${deleting.name}”仍被 ${hosts.length} 台主机使用。请先修改主机的身份设置。`
+        : `“${deleting.name}”的凭据将从本机删除。`}>
+      <div className="modal-actions">
+        <Button onClick={() => setDeleting(null)}>取消</Button>
+        <Button variant="danger" disabled={targetChanged || !!hosts.length} onClick={confirmDelete}>删除身份</Button>
+      </div>
+    </Modal>}</Presence>
   </div>
 }
 function RenameIdentityForm({ identity, onClose, onSave }: {

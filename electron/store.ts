@@ -1,14 +1,15 @@
 import { app, safeStorage } from 'electron'
 import { mkdir, readFile, copyFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { createHash, randomUUID } from 'node:crypto'
+import { createHash, randomBytes, randomUUID } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { utils } from 'ssh2'
 import { generateKey } from './keys'
 import { z } from 'zod'
 import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
-import { cloudUrl, type CloudCredentials } from './cloud'
+import { cloudUrl, uploadBackup, type CloudCredentials } from './cloud'
+import { encryptBackup } from './crypto'
 import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
 import type { SyncEvent, SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
 import { authenticateSync, exchange, logoutSync, pullRevision, syncEndpoint, SyncRejected, SyncUnauthorized, watchRevision, type SyncAuthAction } from './sync'
@@ -32,6 +33,8 @@ const privateSchema = z.object({
   pendingSync: persistedSyncDocumentSchema.optional()
 })
 
+export type ChooseWorkspace = () => Promise<'merge' | 'separate' | 'cancel'>
+
 export class Store {
   workspace: Workspace = createWorkspace()
   secrets: Record<string, Secret> = {}
@@ -49,6 +52,7 @@ export class Store {
   private unverifiedPins: Record<string, string> = {}
   private sealed = ''
   private queue: Promise<unknown> = Promise.resolve()
+  private workspaceGeneration = 0
   private file: string
   constructor(directory = app.getPath('userData')) { this.file = join(directory, 'workspace.json') }
 
@@ -98,8 +102,9 @@ export class Store {
     try { await action(); await this.persist(); return this.snapshot() }
     catch (error) { Object.assign(this, previous); throw error }
   }
-  transaction(action: () => void | Promise<void>): Promise<Workspace> {
+  transaction(action: () => void | Promise<void>, generation = this.workspaceGeneration): Promise<Workspace> {
     return this.serialize(async () => {
+      if (generation !== this.workspaceGeneration) throw new Error('工作区已切换，请重新操作。')
       const workspace = await this.commit(async () => {
         await action()
         this.syncAccount.clean = false
@@ -171,26 +176,74 @@ export class Store {
     }
   }
 
-  syncLogin(input: SyncLogin) { return this.syncAuthenticate('login', input) }
-  syncRegister(input: SyncLogin) { return this.syncAuthenticate('register', input) }
+  syncLogin(input: SyncLogin, choose?: ChooseWorkspace) { return this.syncAuthenticate('login', input, choose) }
+  syncRegister(input: SyncLogin, choose?: ChooseWorkspace) { return this.syncAuthenticate('register', input, choose) }
 
-  private async syncAuthenticate(action: SyncAuthAction, input: SyncLogin): Promise<SyncStatus> {
+  private async loadSeparateWorkspace(endpoint: string, session: { token: string; workspaceId?: string }) {
+    const signal = new AbortController().signal
+    if (session.workspaceId) return pullRevision(endpoint, session.token, 0, signal)
+    // V1 has no read-only pull. A fresh, empty request must not reuse an old receipt.
+    const empty: SyncDocument = {
+      settings: createWorkspace().settings, hosts: [], identities: [], snippets: [], knownHosts: {},
+      cloud: { endpoint: '', username: '', password: '', lastBackup: '' }
+    }
+    return exchange(endpoint, session.token, null, empty, randomBytes(32).toString('hex'), 1, signal)
+  }
+
+  private async syncAuthenticate(action: SyncAuthAction, input: SyncLogin, choose?: ChooseWorkspace): Promise<SyncStatus> {
     const endpoint = syncEndpoint(input.endpoint)
+    const choice = async () => {
+      if (isDeepStrictEqual(this.workspace, createWorkspace()) && !Object.keys(this.knownHosts).length &&
+          !this.cloudPassword && !Object.keys(this.secrets).length) return
+      const selected = await choose?.()
+      if (selected !== 'separate' && selected !== 'merge') throw new Error('已取消关联同步工作区。')
+      return selected
+    }
+    // Registration creates an account, so obtain consent before making that request.
+    const before = this.syncAccount
+    const registeredChoice = action === 'register' ? await this.serialize(choice) : undefined
     const session = await authenticateSync(action, endpoint, input.username, input.password, this.deviceName)
-    return this.serialize(async () => {
-      await this.commit(() => {
-        const replaced = this.syncAccount.workspaceId && session.workspaceId && session.workspaceId !== this.syncAccount.workspaceId
-        if (action === 'register' || replaced || endpoint !== this.syncAccount.endpoint || input.username !== this.syncAccount.username) {
-          this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
-          this.pendingSync = undefined
-          this.unverifiedPins = {}
+    try {
+      return await this.serialize(async () => {
+        if (this.syncAccount !== before) throw new Error('工作区已切换，请重新登录。')
+        const replaced = before.workspaceId && session.workspaceId !== before.workspaceId
+        const fresh = action === 'register' || replaced || endpoint !== before.endpoint || input.username !== before.username
+        const separate = fresh && (registeredChoice ?? await choice()) === 'separate'
+        const remote = separate ? await this.loadSeparateWorkspace(endpoint, session) : undefined
+        if (separate) await copyFile(this.file, this.file + '.before-switch-' + randomUUID())
+        const workspace = await this.commit(async () => {
+          if (fresh) {
+            this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
+            this.pendingSync = undefined
+            this.unverifiedPins = {}
+          }
+          if (separate) {
+            this.workspace = createWorkspace()
+            this.secrets = {}
+            this.cloudPassword = ''
+            this.knownHosts = {}
+            if (remote) {
+              this.applySync(remote.document)
+              this.syncAccount.revision = remote.revision
+              this.syncAccount.clean = true
+              this.syncAccount.lastSynced = new Date().toISOString()
+            }
+          }
+          this.syncAccount.workspaceId = session.workspaceId
+          this.syncToken = session.token
+        })
+        const status = this.syncStatus()
+        if (separate) {
+          this.workspaceGeneration++
+          this.syncListener?.({ type: 'switched', workspace, status })
         }
-        this.syncAccount.workspaceId = session.workspaceId
-        this.syncToken = session.token
+        this.restartAutoSync()
+        return status
       })
-      this.restartAutoSync()
-      return this.syncStatus()
-    })
+    } catch (error) {
+      if (session.token !== this.syncToken) void logoutSync(endpoint, session.token, session.workspaceId ? 2 : 1).catch(() => {})
+      throw error
+    }
   }
 
   async syncLogout(): Promise<SyncStatus> {
@@ -324,6 +377,7 @@ export class Store {
     })
   }
   async createIdentity(input: IdentityInput): Promise<Workspace> {
+    const generation = this.workspaceGeneration
     let secret: Secret = {}, fingerprint = '', publicKey = ''
     if (input.kind === 'password') {
       if (!input.password) throw new Error('请输入密码。')
@@ -347,7 +401,7 @@ export class Store {
       const id = randomUUID()
       this.workspace.identities.push({ id, name: input.name, kind: input.kind, username: input.username, fingerprint, publicKey, createdAt: new Date().toISOString() })
       this.secrets[id] = secret
-    })
+    }, generation)
   }
   async saveCloud(input: { endpoint: string; username: string; password?: string }): Promise<Workspace> {
     if (input.endpoint) cloudUrl(input.endpoint)
@@ -361,6 +415,19 @@ export class Store {
   credentials(): CloudCredentials {
     if (!this.workspace.cloud.endpoint || !this.cloudPassword) throw new Error('请先保存 WebDAV 地址、账号和应用密码。')
     return { endpoint: this.workspace.cloud.endpoint, username: this.workspace.cloud.username, password: this.cloudPassword }
+  }
+  async backupToCloud(passphrase: string): Promise<void> {
+    const generation = this.workspaceGeneration
+    const { config, backup } = await this.serialize(async () => ({ config: this.credentials(), backup: this.backup() }))
+    const encrypted = await encryptBackup(backup, passphrase)
+    const unchanged = () => generation === this.workspaceGeneration && config.endpoint === this.workspace.cloud.endpoint &&
+      config.username === this.workspace.cloud.username && config.password === this.cloudPassword
+    if (!unchanged()) throw new Error('WebDAV 配置已更改，已取消上传。')
+    await uploadBackup(config, encrypted)
+    await this.transaction(() => {
+      if (!unchanged()) throw new Error('WebDAV 配置已更改，备份已上传到原目录。')
+      this.workspace.cloud.lastBackup = new Date().toISOString()
+    }, generation)
   }
   backup(): Backup {
     const workspace = this.snapshot()

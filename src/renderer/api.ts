@@ -1,6 +1,7 @@
 import type { PosternAPI } from '../shared/api'
 import { createWorkspace } from '../shared/defaults'
-import { snippetSchema, workspaceSchema } from '../shared/schema'
+import { applyHostEdit, applySnippetEdit } from '../shared/edit'
+import { hostSchema, snippetSchema, workspaceSchema } from '../shared/schema'
 
 // Browser previews store only non-secret workspace metadata. Native features stay in Electron.
 const storageKey = 'postern.preview.v1'
@@ -20,22 +21,8 @@ function save() { localStorage.setItem(storageKey, JSON.stringify(preview)); ret
 function desktop(): never { throw new Error('请在 Postern 桌面应用中使用此功能。') }
 const browserAPI: PosternAPI = {
   initialize: async () => ({ workspace: structuredClone(preview), platform: 'browser', secureStorage: false, version: '1.0.0' }),
-  saveHost: async host => {
-    const hosts = preview.hosts.some(item => item.id === host.id) ? preview.hosts.map(item => item.id === host.id ? host : item) : [...preview.hosts, host]
-    if (host.identityId && !preview.identities.some(identity => identity.id === host.identityId)) throw new Error('所选身份已不存在。')
-    if (host.proxyJumpId) {
-      if (host.proxyJumpId === host.id) throw new Error('主机不能以自身作为跳板机。')
-      const byId = new Map(hosts.map(item => [item.id, item]))
-      if (!byId.has(host.proxyJumpId)) throw new Error('所选跳板机已不存在。')
-      const seen = new Set([host.id])
-      let cursor = byId.get(host.proxyJumpId)
-      while (cursor) {
-        if (seen.has(cursor.id)) throw new Error('跳板机链路存在循环，请重新选择。')
-        seen.add(cursor.id)
-        cursor = cursor.proxyJumpId ? byId.get(cursor.proxyJumpId) : undefined
-      }
-    }
-    preview.hosts = hosts
+  saveHost: async (host, original) => {
+    applyHostEdit(preview, hostSchema.parse(host), hostSchema.optional().parse(original))
     return save()
   },
   deleteHost: async id => {
@@ -43,7 +30,10 @@ const browserAPI: PosternAPI = {
     preview.hosts = preview.hosts.filter(host => host.id !== id)
     return save()
   },
-  saveSnippet: async input => { const snippet = snippetSchema.parse(input); const i = preview.snippets.findIndex(s => s.id === snippet.id); if (i < 0) preview.snippets.push(snippet); else preview.snippets[i] = snippet; return save() },
+  saveSnippet: async (snippet, original) => {
+    applySnippetEdit(preview, snippetSchema.parse(snippet), snippetSchema.optional().parse(original))
+    return save()
+  },
   deleteSnippet: async id => { preview.snippets = preview.snippets.filter(s => s.id !== id); return save() },
   saveSettings: async settings => { preview.settings = settings; return save() },
   syncInspect: async () => desktop(),

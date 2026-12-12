@@ -47,7 +47,10 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
     const unsubscribe = api.onSyncEvent(event => {
       receivedEvent = true
       showAccount(event.status)
-      if (event.type === 'synced') {
+      if (event.type === 'switched') {
+        setError('')
+        setMessage('')
+      } else if (event.type === 'synced') {
         setError('')
         setMessage(syncMessage(event.conflicts))
       } else {

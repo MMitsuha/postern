@@ -62,6 +62,7 @@ async function desktop(profile, allowTrust) {
   await app.evaluate(({ dialog }, { allowTrust, sshFingerprint }) => {
     globalThis.syncSmokeTrustPrompts = 0
     dialog.showMessageBox = async (_window, options) => {
+      if (options?.title === '选择同步工作区') return { response: 2, checkboxChecked: false }
       if (options?.title === '首次连接：核对主机指纹') {
         globalThis.syncSmokeTrustPrompts++
         return { response: allowTrust && options.detail.includes(sshFingerprint) ? 1 : 0, checkboxChecked: false }
@@ -182,10 +183,10 @@ try {
   await syncClosed
   await Promise.all([a.page.evaluate(async () => {
     const host = (await window.postern.initialize()).workspace.hosts[0]
-    await window.postern.saveHost({ ...host, note: 'from A', group: 'operations' })
+    await window.postern.saveHost({ ...host, note: 'from A', group: 'operations' }, host)
   }), page.evaluate(async () => {
     const host = (await window.postern.initialize()).workspace.hosts[0]
-    await window.postern.saveHost({ ...host, note: 'from B', favorite: true })
+    await window.postern.saveHost({ ...host, note: 'from B', favorite: true }, host)
   })])
   await startSyncServer(new URL(endpoint).port)
   await Promise.all([a.page, page].map(device => expect.poll(() => device.evaluate(async () => (await window.postern.initialize()).workspace.hosts[0]), { timeout: 12_000 }).toMatchObject({ group: 'operations', favorite: true })))
@@ -221,7 +222,10 @@ try {
   await web.getByText('已开启实时更新', { exact: true }).waitFor()
   syncProcess.kill()
   await syncClosed
-  await page.evaluate(() => window.postern.saveSnippet({ id: 'web-restore', name: 'Edited marker', command: 'date', group: '' }))
+  await page.evaluate(async () => {
+    const snippet = (await window.postern.initialize()).workspace.snippets.find(item => item.id === 'web-restore')
+    await window.postern.saveSnippet({ ...snippet, name: 'Edited marker', command: 'date' }, snippet)
+  })
   await startSyncServer(new URL(endpoint).port)
   await web.getByText(`版本 ${updated + 1}`, { exact: true }).waitFor()
   await web.getByRole('listitem').filter({ has: web.getByText(`版本 ${before.revision}`, { exact: true }) }).getByRole('link', { name: '恢复此版本' }).click()
@@ -235,6 +239,24 @@ try {
   await expect.poll(() => page.evaluate(async () => (await window.postern.syncStatus()).loggedIn)).toBe(false)
   assert.ok(await a.page.evaluate(async () => (await window.postern.syncStatus()).loggedIn))
   console.log('PASS: overview and history followed live desktop edits; web console restored both desktops and revoked only the selected device')
+
+  await restarted.app.evaluate(({ dialog }) => {
+    dialog.showMessageBox = async (_window, options) => ({
+      response: options?.title === '选择同步工作区' ? 1 : 0, checkboxChecked: false
+    })
+  })
+  await page.evaluate(input => window.postern.syncRegister(input), { endpoint, username: 'separate', password: accountPassword })
+  await expect.poll(() => page.evaluate(async () => (await window.postern.syncStatus()).revision)).toBe(1)
+  const isolated = await page.evaluate(async () => (await window.postern.initialize()).workspace)
+  assert.deepEqual(isolated.hosts, [])
+  assert.deepEqual(isolated.identities, [])
+  assert.deepEqual(isolated.snippets, [])
+  assert.deepEqual(isolated.cloud, { endpoint: '', username: '', lastBackup: '', hasPassword: false })
+  assert.deepEqual(await page.evaluate(() => window.postern.knownHosts()), [])
+  await page.getByRole('link', { name: '身份管理', exact: true }).click()
+  await page.getByRole('heading', { name: '暂无身份', exact: true }).waitFor()
+  assert.equal(await a.page.evaluate(async () => (await window.postern.initialize()).workspace.identities.length), 2)
+  console.log('PASS: switching workspaces isolates credentials, settings and trust records without changing the previous account')
 } finally {
   await Promise.allSettled([...apps].map(app => app.close()))
   for (const client of clients) client.end()
