@@ -82,6 +82,20 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
   const hosts = mergeRows(base?.hosts ?? [], local.hosts, remote.hosts, 'hosts', conflicts, mergeHost)
   const identities = mergeRows(base?.identities ?? [], local.identities, remote.identities, 'identities', conflicts, chooseValue)
   const snippets = mergeRows(base?.snippets ?? [], local.snippets, remote.snippets, 'snippets', conflicts, mergeFields)
+  const hostIds = new Set(hosts.map(host => host.id))
+  const tunnels = mergeRows(base?.tunnels ?? [], local.tunnels ?? [], remote.tunnels ?? [], 'tunnels', conflicts,
+    (before, left, right, path, issues) => {
+      const target = ({ hostId, route }: typeof before) => ({ hostId, route })
+      return {
+        id: right.id, ...chooseValue(target(before), target(left), target(right), path + '.route', issues),
+        name: chooseValue(before.name, left.name, right.name, path + '.name', issues),
+        favorite: chooseValue(before.favorite, left.favorite, right.favorite, path + '.favorite', issues)
+      }
+    }).filter(rule => {
+      if (hostIds.has(rule.hostId)) return true
+      conflicts.add('tunnels.' + rule.id)
+      return false
+    })
   const identityIds = new Set(identities.map(identity => identity.id))
   const jumps = invalidProxyJumps(hosts)
   const invalidJumps = new Set(jumps.missing)
@@ -109,7 +123,7 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
     ? mergeFields(baseColors, localColors, remoteColors, 'settings.terminalColors', conflicts)
     : chooseValue(baseColors, localColors, remoteColors, 'settings.terminalColors', conflicts)
   const document = syncDocumentSchema.parse({
-    hosts: validHosts, identities, snippets,
+    hosts: validHosts, identities, snippets, ...(tunnels.length && { tunnels }),
     settings: { ...mergeFields(baseSettings, localSettings, remoteSettings, 'settings', conflicts), terminalColors },
     cloud: chooseValue(base?.cloud ?? emptyCloud, local.cloud, remote.cloud, 'cloud', conflicts),
     knownHosts: mergePins(base?.knownHosts ?? {}, local.knownHosts, remote.knownHosts, conflicts)

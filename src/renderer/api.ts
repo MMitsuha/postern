@@ -1,6 +1,7 @@
 import type { PosternAPI } from '../shared/api'
 import { createWorkspace } from '../shared/defaults'
 import { applyHostEdit, applySnippetEdit } from '../shared/edit'
+import { editTunnel, removeTunnel } from '../shared/tunnels'
 import { hostSchema, snippetSchema, workspaceSchema } from '../shared/schema'
 
 // Browser previews store only non-secret workspace metadata. Native features stay in Electron.
@@ -26,6 +27,7 @@ const browserAPI: PosternAPI = {
     return save()
   },
   deleteHost: async id => {
+    if (preview.tunnels?.some(rule => rule.hostId === id)) throw new Error('请先移除或修改关联的隧道规则。')
     if (preview.hosts.some(host => host.proxyJumpId === id)) throw new Error('此主机正被其他主机用作跳板机，请先修改这些主机。')
     preview.hosts = preview.hosts.filter(host => host.id !== id)
     return save()
@@ -48,6 +50,9 @@ const browserAPI: PosternAPI = {
   createDirectory: async () => desktop(), rename: async () => desktop(), remove: async () => desktop(),
   cancelTransfer: async () => {}, onTransfer: () => () => {},
   startForward: async () => desktop(), stopForward: async () => desktop(),
+  saveTunnel: async (rule, original) => { editTunnel(preview, rule, original); return save() },
+  deleteTunnel: async rule => { removeTunnel(preview, rule); return save() },
+  startTunnel: async () => desktop(),
   knownHosts: async () => [], forgetKnownHost: async () => desktop(),
   importSshConfig: async () => desktop(), importKnownHosts: async () => desktop(),
   readClipboard: async () => navigator.clipboard.readText(), openExternal: async url => { window.open(url, '_blank', 'noopener') },

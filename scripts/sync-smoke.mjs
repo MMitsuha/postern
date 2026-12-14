@@ -128,6 +128,7 @@ try {
         identityId: identity.id, group: 'tests', note: '', favorite: false })
     }
     await api.saveSnippet({ id: 'pwd', name: 'Working directory', command: 'pwd', group: '' })
+    await api.saveTunnel({ id: 'test-tunnel', hostId: 'key-host', name: 'Sync proxy', favorite: true, route: { kind: 'dynamic', localPort: 1080 } })
     await api.saveSettings({
       ...workspace.settings, keepaliveInterval: 60, uiFontFamily: 'serif', terminalTheme: 'custom',
       terminalColors: { foreground: '#eeeeee', background: '#223344', cursor: '#dd8822' }
@@ -176,6 +177,7 @@ try {
   assert.equal(recovered.hosts.find(host => host.id === 'key-host').identityId, linkedIdentityId)
   assert.equal(recovered.identities.find(identity => identity.id === linkedIdentityId).name, renamed)
   assert.equal(recovered.snippets[0].command, 'pwd')
+  assert.deepEqual(recovered.tunnels, [{ id: 'test-tunnel', hostId: 'key-host', name: 'Sync proxy', favorite: true, route: { kind: 'dynamic', localPort: 1080 } }])
   assert.equal(recovered.settings.keepaliveInterval, 60)
   assert.equal(recovered.settings.uiFontFamily, 'serif')
   assert.equal(recovered.settings.terminalTheme, 'custom')
@@ -254,6 +256,7 @@ try {
   assert.deepEqual(isolated.hosts, [])
   assert.deepEqual(isolated.identities, [])
   assert.deepEqual(isolated.snippets, [])
+  assert.deepEqual(isolated.tunnels ?? [], [])
   assert.deepEqual(isolated.cloud, { endpoint: '', username: '', lastBackup: '', hasPassword: false })
   assert.deepEqual(await page.evaluate(() => window.postern.knownHosts()), [])
   await page.getByRole('link', { name: '身份管理', exact: true }).click()

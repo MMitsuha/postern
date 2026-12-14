@@ -1,5 +1,6 @@
 import type { ConnectInput, ForwardInput, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
 import type { SyncServerInfo } from './sync-protocol'
+import type { Tunnel } from './schema'
 import type { UpdateInfo } from './update'
 
 export type KeyboardPrompt = { prompt: string; echo: boolean }
@@ -11,7 +12,7 @@ export type SessionEvent =
   | { sessionId: string; type: 'prompt'; requestId: string; host: string; name: string; instructions: string; prompts: KeyboardPrompt[] }
   | { sessionId: string; type: 'prompt-end'; requestId: string }
 export type RemoteFile = { name: string; size: number; isDirectory: boolean; isSymlink: boolean; mode: number; modified: number }
-export type Forward = ForwardInput & { id: string }
+export type Forward = ForwardInput & { id: string; ruleId?: string }
 export type KnownHost = { host: string; fingerprints: string[] }
 export type TransferEvent = {
   id: string
@@ -78,6 +79,9 @@ export interface PosternAPI {
   cancelTransfer(transferId: string): Promise<void>
   onTransfer(callback: (event: TransferEvent) => void): () => void
   startForward(input: ForwardInput): Promise<Forward>
+  saveTunnel(rule: Tunnel, original?: Tunnel): Promise<Workspace>
+  deleteTunnel(rule: Tunnel): Promise<Workspace>
+  startTunnel(sessionId: string, rule: Tunnel): Promise<Forward>
   stopForward(id: string): Promise<void>
   knownHosts(): Promise<KnownHost[]>
   forgetKnownHost(host: string): Promise<KnownHost[]>

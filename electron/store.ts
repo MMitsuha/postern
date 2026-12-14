@@ -291,7 +291,7 @@ export class Store {
   private syncDocument(): SyncDocument {
     const { hosts, settings, snippets, identities, cloud } = this.workspace
     const parsed = syncDocumentSchema.safeParse({
-      hosts, settings, snippets,
+      hosts, settings, snippets, ...(this.workspace.tunnels?.length && { tunnels: this.workspace.tunnels }),
       knownHosts: Object.fromEntries(Object.entries(this.knownHosts).map(([key, pin]) => [key, pin || this.unverifiedPins[key] || ''])),
       identities: identities.map(identity => ({ ...identity, secret: this.secrets[identity.id] ?? {} })),
       cloud: { endpoint: cloud.endpoint, username: cloud.username, lastBackup: cloud.lastBackup, password: this.cloudPassword }
@@ -305,7 +305,7 @@ export class Store {
     if (cloud.endpoint) cloudUrl(cloud.endpoint)
     const { password, ...cloudConfig } = cloud
     this.workspace = {
-      version: 1, hosts, snippets, settings,
+      version: 1, hosts, snippets, settings, ...(document.tunnels?.length && { tunnels: document.tunnels }),
       identities: identities.map(({ secret, ...identity }) => identity),
       cloud: { ...cloudConfig, hasPassword: !!password }
     }
@@ -374,7 +374,7 @@ export class Store {
         const conflicts = [...paths].map(path => {
           const [group, field] = path.split('.')
           if (group === 'settings' && Object.hasOwn(current.settings, field)) return 'settings.' + field
-          return ['settings', 'hosts', 'snippets', 'identities', 'cloud', 'knownHosts'].includes(group) ? group : 'workspace'
+          return ['settings', 'hosts', 'snippets', 'tunnels', 'identities', 'cloud', 'knownHosts'].includes(group) ? group : 'workspace'
         })
         return { outcome: { workspace, status: this.syncStatus(), conflicts }, pending: this.pendingSync, revision: result.revision }
       })

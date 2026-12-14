@@ -250,6 +250,23 @@ describe('real SSH transport against a loopback server', () => {
       expect(shellRequests).toBe(before)
     } finally { service.closeAll() }
   })
+  it('pins a saved tunnel to its host and restarts it after stop without persisting live ids', async () => {
+    const { service, input, store } = harness()
+    const localPort = await freePort()
+    const rule = { id: 't', name: 'Echo', favorite: true, hostId: input.hostId, route: { kind: 'local' as const, localPort, remoteHost: '127.0.0.1', remotePort: echoPort } }
+    store.workspace.tunnels = [rule]
+    try {
+      await service.connect({ ...input, transportOnly: true })
+      await expect(service.startTunnel(input.sessionId, { ...rule, hostId: 'different' })).rejects.toThrow()
+      const running = await service.startTunnel(input.sessionId, rule)
+      expect(running.ruleId).toBe(rule.id)
+      await expect(service.startTunnel(input.sessionId, rule)).rejects.toThrow()
+      await service.stopForward(running.id)
+      const restarted = await service.startTunnel(input.sessionId, rule)
+      expect(restarted.id).not.toBe(running.id)
+      expect(store.workspace.tunnels).toEqual([rule])
+    } finally { service.closeAll() }
+  })
   it('reads a remote directory through SFTP', async () => {
     const { service, input } = harness()
     try { await service.connect(input); const files = await service.listFiles(input.sessionId, '/'); expect(files).toEqual([{ name: 'fixture.txt', size: 42, isDirectory: false, isSymlink: false, mode: 0o600, modified: 1700000000 }]) }

@@ -8,6 +8,8 @@ import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent } from '../src/s
 import type { Store } from './store'
 import { startSocksProxy } from './socks'
 import { quickHost } from '../src/shared/quick-connect'
+import type { Tunnel } from '../src/shared/schema'
+import { sameTunnelTarget } from '../src/shared/tunnels'
 
 type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJS.Timeout }
 type Session = {
@@ -23,7 +25,7 @@ type Session = {
 }
 type ForwardEntry =
   | { info: Forward; kind: 'local'; close: () => void }
-  | { info: Forward; kind: 'remote'; close: () => void }
+  | { info: Forward; kind: 'remote'; close: () => Promise<void> }
   | { info: Forward; kind: 'dynamic'; close: () => void }
 type Auth = { username: string; password?: string; privateKey?: string; passphrase?: string; agent?: string; agentForward?: boolean }
 type ChainHost = { host: Host; auth: Auth }
@@ -36,6 +38,7 @@ const fingerprintsFor = (value: string | undefined): string[] => value ? value.s
 export class SSHService {
   private sessions = new Map<string, Session>()
   private forwards = new Map<string, ForwardEntry>()
+  private starting = new Set<string>()
   constructor(private store: Store, private emit: (event: SessionEvent) => void, private confirmHost: (host: string, fingerprint: string, label?: string) => Promise<boolean>) {}
   get activeCount(): number { return this.sessions.size }
 
@@ -363,10 +366,26 @@ export class SSHService {
     return 1
   }
 
-  async startForward(input: ForwardInput): Promise<Forward> {
+  hasTunnel(id: string) {
+    return this.starting.has(id) || [...this.forwards.values()].some(entry => entry.info.ruleId === id)
+  }
+  async startTunnel(sessionId: string, rule: Tunnel): Promise<Forward> {
+    const saved = this.store.workspace.tunnels?.find(item => item.id === rule.id)
+    if (!saved || !sameTunnelTarget(saved, rule)) throw new Error('隧道规则已更改或删除，请重新核对。')
+    const session = this.sessions.get(sessionId)
+    const host = this.store.workspace.hosts.find(item => item.id === saved.hostId)
+    if (!host || !session || session.host.id !== host.id || !sameConnectionTarget(session.host, host)) {
+      throw new Error('当前会话与规则主机不匹配，请重新连接。')
+    }
+    if (this.hasTunnel(rule.id)) throw new Error('此隧道已启动。')
+    this.starting.add(rule.id)
+    try { return await this.startForward({ ...saved.route, sessionId }, rule.id) }
+    finally { this.starting.delete(rule.id) }
+  }
+  async startForward(input: ForwardInput, ruleId?: string): Promise<Forward> {
     const session = this.sessions.get(input.sessionId)
     if (!session?.ready) throw new Error('请先连接主机，再建立隧道。')
-    const info: Forward = { id: randomUUID(), ...input }
+    const info: Forward = { id: randomUUID(), ...input, ...(ruleId && { ruleId }) }
     if (input.kind === 'local') await this.startLocalForward(info, session)
     else if (input.kind === 'remote') await this.startRemoteForward(info, session)
     else await this.startDynamicForward(info, session)
@@ -431,11 +450,13 @@ export class SSHService {
     })
     this.forwards.set(info.id, {
       info, kind: 'remote',
-      close: () => {
+      close: () => new Promise<void>(resolve => {
         client.removeListener('tcp connection', onConnection)
-        try { client.unforwardIn(info.bindAddress, info.bindPort, () => {}) } catch { /* transport already closed */ }
         for (const socket of sockets) socket.destroy()
-      }
+        const timer = setTimeout(resolve, 5000)
+        const done = () => { clearTimeout(timer); resolve() }
+        try { client.unforwardIn(info.bindAddress, info.bindPort, done) } catch { done() }
+      })
     })
   }
   private async startDynamicForward(info: Forward, session: Session): Promise<void> {
@@ -450,10 +471,10 @@ export class SSHService {
     })
     this.forwards.set(info.id, { info, kind: 'dynamic', close: proxy.close })
   }
-  stopForward(id: string): void {
+  stopForward(id: string): void | Promise<void> {
     const entry = this.forwards.get(id)
     if (!entry) return
     this.forwards.delete(id)
-    entry.close()
+    return entry.close()
   }
 }

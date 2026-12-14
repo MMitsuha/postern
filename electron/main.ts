@@ -22,6 +22,8 @@ import { parseSshConfig } from '../src/shared/ssh-config'
 import { planSshImport } from '../src/shared/ssh-import'
 import { parseKnownHosts } from '../src/shared/known-hosts'
 import { applyHostEdit, applySnippetEdit, sameIdentity } from '../src/shared/edit'
+import { editTunnel, removeTunnel, sameTunnelTarget } from '../src/shared/tunnels'
+import { tunnelSchema } from '../src/shared/schema'
 import { terminalInputLimit } from '../src/shared/terminal-input'
 import { maxFileSelection, hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
 import type { KnownHost } from '../src/shared/api'
@@ -259,6 +261,7 @@ function registerIpc(): void {
   handle('host:save', z.object({ host: hostSchema, original: hostSchema.optional() }), ({ host, original }) =>
     store.transaction(() => applyHostEdit(store.workspace, host, original)))
   handle('host:delete', idSchema, id => store.transaction(() => {
+    if (store.workspace.tunnels?.some(rule => rule.hostId === id)) throw new Error('请先移除或修改关联的隧道规则。')
     const dependents = store.workspace.hosts.filter(host => host.proxyJumpId === id)
     if (dependents.length) throw new Error(`此主机正被 ${dependents.length} 台主机用作跳板机，请先修改这些主机。`)
     store.workspace.hosts = store.workspace.hosts.filter(host => host.id !== id)
@@ -408,6 +411,16 @@ function registerIpc(): void {
   handle('sftp:remove', removeInput, input => ssh.remove(input.sessionId, input.paths))
   handle('sftp:cancel-transfer', idSchema, id => transfers.cancel(id))
   handle('forward:start', forwardSchema, input => ssh.startForward(input))
+  handle('tunnel:save', z.object({ rule: tunnelSchema, original: tunnelSchema.optional() }), ({ rule, original }) =>
+    store.transaction(() => {
+      if (original && !sameTunnelTarget(original, rule) && ssh.hasTunnel(rule.id)) throw new Error('请先停止隧道再修改转发设置。')
+      editTunnel(store.workspace, rule, original)
+    }))
+  handle('tunnel:delete', tunnelSchema, rule => store.transaction(() => {
+    if (ssh.hasTunnel(rule.id)) throw new Error('请先停止隧道再删除。')
+    removeTunnel(store.workspace, rule)
+  }))
+  handle('tunnel:start', z.object({ sessionId: idSchema, rule: tunnelSchema }), ({ sessionId, rule }) => ssh.startTunnel(sessionId, rule))
   handle('forward:stop', idSchema, id => ssh.stopForward(id))
   handle('known-hosts:list', z.undefined(), () => knownHostList())
   handle('known-hosts:forget', z.string().min(1).max(400), host => store.transaction(() => { delete store.knownHosts[host] }).then(() => knownHostList()))

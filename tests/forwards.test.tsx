@@ -6,6 +6,8 @@ import { ForwardsPage } from '../src/renderer/pages/Forwards'
 import { api } from '../src/renderer/api'
 import type { Forward } from '../src/shared/api'
 import type { Session } from '../src/renderer/types'
+import { createWorkspace } from '../src/shared/defaults'
+import type { Tunnel } from '../src/shared/schema'
 
 afterEach(() => { cleanup(); vi.restoreAllMocks() })
 const session: Session = {
@@ -16,12 +18,45 @@ const initial: Forward[] = [
   { id: 'forward-a', kind: 'local', sessionId: session.id, localPort: 10001, remoteHost: '127.0.0.1', remotePort: 8001 },
   { id: 'forward-b', kind: 'local', sessionId: session.id, localPort: 10002, remoteHost: '127.0.0.1', remotePort: 8002 }
 ]
-function Harness() {
-  const [forwards, setForwards] = useState(initial)
-  return <ForwardsPage session={session} sessions={[session]} forwards={forwards} setForwards={setForwards} notify={vi.fn()} />
+function Harness({ rules = [], live = initial }: { rules?: Tunnel[]; live?: Forward[] }) {
+  const [forwards, setForwards] = useState(live)
+  const [workspace, update] = useState({ ...createWorkspace(), hosts: [session.host], tunnels: rules })
+  return <ForwardsPage workspace={workspace} update={next => update({ ...next, tunnels: next.tunnels ?? [] })}
+    onConnect={vi.fn()} session={session} sessions={[session]} forwards={forwards} setForwards={setForwards} notify={vi.fn()} />
 }
 
 describe('forwarding UI state', () => {
+  const rule: Tunnel = { id: 'r', hostId: session.host.id, favorite: false, name: 'Docs', route: { kind: 'dynamic', localPort: 1080 } }
+  it('keeps saved rules visible after stop and allows restart on the matching session', async () => {
+    const active = { id: 'live', sessionId: session.id, ruleId: rule.id, ...rule.route }
+    const start = vi.spyOn(api, 'startTunnel').mockResolvedValue({ ...active, id: 'next' })
+    vi.spyOn(api, 'stopForward').mockResolvedValue(undefined)
+    render(<Harness rules={[rule]} live={[active]} />)
+    fireEvent.click(screen.getByRole('button', { name: '停止' }))
+    fireEvent.click(await screen.findByRole('button', { name: '启动' }))
+    expect(await screen.findByRole('button', { name: '停止' })).toBeTruthy()
+    expect(start).toHaveBeenCalledWith(session.id, rule)
+    expect(screen.getAllByText('Docs')).toHaveLength(1)
+  })
+  it('preserves a stopped rule if restart fails and exposes a retry', async () => {
+    const active = { id: 'live', sessionId: session.id, ruleId: rule.id, ...rule.route }
+    vi.spyOn(api, 'stopForward').mockResolvedValue(undefined)
+    vi.spyOn(api, 'startTunnel').mockRejectedValue(new Error('端口已占用'))
+    render(<Harness rules={[rule]} live={[active]} />)
+    fireEvent.click(screen.getByRole('button', { name: '重新启动' }))
+    expect(await screen.findByText('端口已占用')).toBeTruthy()
+    expect(screen.getByRole('button', { name: '启动' })).toBeTruthy()
+  })
+  it('filters and persists favorite changes independently of connections', async () => {
+    vi.spyOn(api, 'saveTunnel').mockImplementation(async draft => ({ ...createWorkspace(), hosts: [session.host], tunnels: [draft] }))
+    render(<Harness rules={[rule]} live={[]} />)
+    fireEvent.click(screen.getByRole('button', { name: '加入收藏' }))
+    await screen.findByRole('button', { name: '取消收藏' })
+    fireEvent.click(screen.getByRole('button', { name: '收藏' }))
+    expect(screen.getByText('Docs')).toBeTruthy()
+    fireEvent.click(screen.getByRole('button', { name: '取消收藏' }))
+    await waitFor(() => expect(screen.queryByText('Docs')).toBeNull())
+  })
   it('keeps both concurrent stops removed regardless of response order', async () => {
     const completions = new Map<string, () => void>()
     vi.spyOn(api, 'stopForward').mockImplementation(id => new Promise<void>(resolve => completions.set(id, resolve)))

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, ArrowUpRight, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
+  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
   Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
 } from 'lucide-react'
 import { sameConnectionTarget, type Workspace, type Host } from '../shared/schema'
@@ -12,6 +12,7 @@ import type { Session, Tool, View } from './types'
 import { Button, Field, IconButton, Modal, Presence, Toast } from './components/ui'
 import { HostSidebar, type HostMenuAnchor } from './components/HostSidebar'
 import { HostForm } from './components/HostForm'
+import { PasswordDialog } from './components/PasswordDialog'
 import { QuickConnect } from './components/QuickConnect'
 import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
@@ -251,7 +252,7 @@ export function App() {
       setSessions(list => list.map(s => s.id === retry && (s.status === 'closed' || s.status === 'error' || s.status === 'restored')
         ? { ...s, host, password, attempt: (s.attempt ?? 0) + 1, status: 'connecting', error: undefined } : s))
       focusSession(retry)
-      return
+      return retry
     }
     if (sessions.length >= 20) { notify('最多打开 20 个会话，请先关闭一个会话。', 'error'); return }
     if (split && !sessions.some(session => session.id === split.sessionId)) { notify('分屏的原会话已关闭。', 'error'); return }
@@ -262,6 +263,13 @@ export function App() {
     if (tool) show(tool)
     else if (split) placeBeside(split, id)
     else navigate('workspace', id)
+    return id
+  }
+  function connectTunnel(host: Host, password?: string) {
+    if (!isDesktop) { notify('请在桌面应用中建立隧道。', 'error'); return }
+    const idle = sessions.find(s => s.tool === 'forwards' && s.host.id === host.id &&
+      sameConnectionTarget(s.host, host) && ['restored', 'closed', 'error'].includes(s.status))
+    return createSession(host, password, undefined, 'forwards', idle?.id)
   }
   function connect(host: Session['host'], split?: SplitAnchor, tool?: Tool, retry?: string) {
     if (!isDesktop) { notify('请在桌面应用中连接 SSH 主机。', 'error'); return }
@@ -556,8 +564,8 @@ export function App() {
             {currentSession.status === 'connecting' ? '正在连接…' : <><span>{currentSession.error || '会话已结束。'}</span>
               <Button onClick={() => reconnect(currentSession)}><RotateCw size={14} />重新连接</Button></>}
           </div>}
-          {currentSession?.status === 'restored' ? <RestoredPane session={currentSession} visible onReconnect={() => reconnect(currentSession)} />
-            : tool === 'files' ? <FilesPage session={currentSession} notify={notify} onConnect={() => show('workspace')} /> : <ForwardsPage session={currentSession} sessions={sessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
+          {tool === 'files' && currentSession?.status === 'restored' ? <RestoredPane session={currentSession} visible onReconnect={() => reconnect(currentSession)} />
+            : tool === 'files' ? <FilesPage session={currentSession} notify={notify} onConnect={() => show('workspace')} /> : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={connectTunnel} session={currentSession} sessions={sessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
         </PagePanel>)}
       </main>
     </div>
@@ -614,12 +622,6 @@ function ToolConnection({ session, onStatus }: { session: Session; onStatus: (id
     return () => { alive = false; off() }
   }, [session.id, session.attempt, onStatus])
   return null
-}
-
-function PasswordDialog({ host, onClose, onConnect }: { host: Host; onClose: () => void; onConnect: (password: string) => void }) {
-  const [password, setPassword] = useState('')
-  function submit(event: FormEvent) { event.preventDefault(); onConnect(password); setPassword('') }
-  return <Modal title={`连接 ${host.name}`} subtitle={`${host.username}@${host.address}:${host.port}`} onClose={onClose}><form className="form-body" onSubmit={submit}><Field label="本次连接密码" hint="此密码仅用于本次连接，不写入磁盘或备份。"><input autoFocus type="password" autoComplete="off" required value={password} onChange={event => setPassword(event.target.value)} /></Field><div className="modal-actions"><Button type="button" onClick={onClose}>取消</Button><Button type="submit" variant="primary">连接主机<ArrowUpRight size={15} /></Button></div></form></Modal>
 }
 
 function KeyboardPromptDialog({ request, onClose }: { request: PromptRequest; onClose: () => void }) {

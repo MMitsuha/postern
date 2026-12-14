@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { cloudUrl } from './cloud-url'
-import { cloudSchema, hostSchema, identitySchema, invalidProxyJumps, secretSchema, settingsSchema, snippetSchema } from './schema'
+import { cloudSchema, hostSchema, identitySchema, invalidProxyJumps, secretSchema, settingsSchema, snippetSchema, tunnelsSchema, validTunnelHosts } from './schema'
 
 // Defaults are appropriate for migrating local files. On the wire, an omitted
 // field must not turn into an edit that resets a setting on every other device.
@@ -38,6 +38,7 @@ const syncCloudSchema = cloudSchema.omit({ hasPassword: true }).extend({
 export const syncVaultSchema = z.string().min(40).max(20 * 1024 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/)
 export const syncDocumentSchema = z.strictObject({
   vault: syncVaultSchema.optional(),
+  tunnels: tunnelsSchema,
   settings: syncSettingsSchema,
   hosts: z.array(hostSchema.strict()).max(5000),
   identities: z.array(syncIdentitySchema).max(1000),
@@ -45,7 +46,8 @@ export const syncDocumentSchema = z.strictObject({
   knownHosts: z.record(z.string().min(1).max(400), z.string().max(20000).transform(normalizeKnownHostPins)),
   cloud: syncCloudSchema
 }).superRefine((doc, ctx) => {
-  if (doc.vault && (doc.hosts.length || doc.identities.length || doc.snippets.length || Object.keys(doc.knownHosts).length ||
+  if (!validTunnelHosts(doc)) ctx.addIssue({ code: 'custom', path: ['tunnels'], message: '隧道引用的主机不存在。' })
+  if (doc.vault && (doc.tunnels?.length || doc.hosts.length || doc.identities.length || doc.snippets.length || Object.keys(doc.knownHosts).length ||
       doc.cloud.password || doc.cloud.endpoint || doc.cloud.username || doc.cloud.lastBackup)) {
     ctx.addIssue({ code: 'custom', message: '加密工作区不能同时包含明文记录。' })
   }

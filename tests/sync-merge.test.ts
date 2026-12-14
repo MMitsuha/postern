@@ -36,6 +36,17 @@ describe('sync wire validation', () => {
 })
 
 describe('server three-way merge', () => {
+  it('merges tunnel favorites independently of route edits and drops orphaned rules', () => {
+    const base = document()
+    base.tunnels = [{ id: 't', name: 'web', hostId: 'h', favorite: false, route: { kind: 'dynamic', localPort: 1080 } }]
+    const local = structuredClone(base), remote = structuredClone(base)
+    local.tunnels![0].favorite = true
+    remote.tunnels![0].route = { kind: 'dynamic', localPort: 1081 }
+    expect(mergeDocuments(base, local, remote).document.tunnels).toEqual([{ ...remote.tunnels![0], favorite: true }])
+    remote.hosts = []
+    delete remote.tunnels
+    expect(mergeDocuments(base, local, remote).document.tunnels ?? []).toEqual([])
+  })
   it('never splices a startup command onto another device’s destination', () => {
     const base = document(), a = document(), b = document()
     a.hosts[0].startupCommand = 'pwd'

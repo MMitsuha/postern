@@ -8,7 +8,7 @@ import { api, errorMessage } from '../api'
 import { Button, Field } from '../components/ui'
 
 const conflictLabels: Record<string, string> = {
-  hosts: '主机', snippets: '命令片段', identities: '身份与凭据', cloud: 'WebDAV 配置',
+  hosts: '主机', snippets: '命令片段', tunnels: '隧道规则', identities: '身份与凭据', cloud: 'WebDAV 配置',
   knownHosts: '主机信任记录（下次连接需核对指纹）', settings: '偏好设置',
   'settings.fontSize': '终端字号', 'settings.terminalTheme': '终端主题',
   'settings.cursorStyle': '光标样式', 'settings.keepaliveInterval': '心跳间隔', 'settings.confirmClose': '关闭连接确认'

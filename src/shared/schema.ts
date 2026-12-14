@@ -68,10 +68,30 @@ export function invalidProxyJumps(hosts: ReadonlyArray<{ id: string; proxyJumpId
   return { missing, cycles }
 }
 
+const localRoute = z.strictObject({ kind: z.literal('local'), localPort, remoteHost: address, remotePort: servicePort })
+const remoteRoute = z.strictObject({
+  kind: z.literal('remote'), bindAddress: address.default('127.0.0.1'), bindPort: servicePort,
+  targetHost: address.default('127.0.0.1'), targetPort: servicePort
+})
+const dynamicRoute = z.strictObject({ kind: z.literal('dynamic'), localPort })
+export const tunnelRouteSchema = z.discriminatedUnion('kind', [localRoute, remoteRoute, dynamicRoute])
+export const tunnelSchema = z.strictObject({
+  id, hostId: id, name: z.string().trim().min(1).max(100), favorite: z.boolean(), route: tunnelRouteSchema
+})
+export type Tunnel = z.infer<typeof tunnelSchema>
+export const tunnelsSchema = z.array(tunnelSchema).max(2000).refine(
+  rules => new Set(rules.map(item => item.id)).size === rules.length, '隧道标识重复。'
+).optional()
+export function validTunnelHosts(data: { hosts: { id: string }[]; tunnels?: Tunnel[] }) {
+  const hosts = new Set(data.hosts.map(item => item.id))
+  return data.tunnels?.every(rule => hosts.has(rule.hostId)) ?? true
+}
+
 export const workspaceSchema = z.preprocess(removeLegacyExamples, z.object({
   version: z.literal(1), hosts: z.array(hostSchema).max(5000), identities: z.array(identitySchema).max(1000),
-  snippets: z.array(snippetSchema).max(2000), settings: settingsSchema, cloud: cloudSchema
+  snippets: z.array(snippetSchema).max(2000), settings: settingsSchema, cloud: cloudSchema, tunnels: tunnelsSchema
 }).superRefine((workspace, context) => {
+  if (!validTunnelHosts(workspace)) context.addIssue({ code: 'custom', path: ['tunnels'], message: '隧道引用的主机不存在。' })
   for (const key of ['hosts', 'identities', 'snippets'] as const) {
     const ids = workspace[key].map(item => item.id)
     if (new Set(ids).size !== ids.length) context.addIssue({ code: 'custom', path: [key], message: '工作区中存在重复标识。' })
@@ -126,13 +146,7 @@ export const connectSchema = z.union([
   z.strictObject({ ...sessionFields, quickTarget: quickTargetSchema })
 ])
 export const forwardSchema = z.discriminatedUnion('kind', [
-  z.object({ kind: z.literal('local'), sessionId: id, localPort, remoteHost: address, remotePort: servicePort }),
-  z.object({
-    kind: z.literal('remote'), sessionId: id,
-    bindAddress: address.default('127.0.0.1'), bindPort: servicePort,
-    targetHost: address.default('127.0.0.1'), targetPort: servicePort
-  }),
-  z.object({ kind: z.literal('dynamic'), sessionId: id, localPort })
+  localRoute.extend({ sessionId: id }), remoteRoute.extend({ sessionId: id }), dynamicRoute.extend({ sessionId: id })
 ])
 export type Host = z.infer<typeof hostSchema>
 export type Identity = z.infer<typeof identitySchema>
