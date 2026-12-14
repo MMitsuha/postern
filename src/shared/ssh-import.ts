@@ -1,12 +1,9 @@
-import { hostSchema, type Host } from './schema'
+import { maxChainLength, hostSchema, type Host } from './schema'
 import type { OpenSshHost } from './ssh-config'
 
 export type ImportPlan = { hosts: Host[]; warnings: string[]; skipped: number }
 
-function jumpTarget(value: string, warnings: string[], alias: string): { host: string; username: string; port: number | undefined } | null {
-  const segments = value.split(',').map(segment => segment.trim()).filter(Boolean)
-  if (segments.length > 1) warnings.push(`主机“${alias}”的 ProxyJump 包含多段跳转，只导入了第一段。`)
-  const first = segments[0]
+function jumpTarget(first: string): { host: string; username: string; port: number | undefined } | null {
   if (!first) return null
   let username = '', rest = first
   const at = rest.lastIndexOf('@')
@@ -16,6 +13,7 @@ function jumpTarget(value: string, warnings: string[], alias: string): { host: s
     const end = rest.indexOf(']')
     if (end < 0) return null
     host = rest.slice(1, end)
+    if (rest.length > end + 1 && rest[end + 1] !== ':') return null
     if (rest[end + 1] === ':') port = Number(rest.slice(end + 2))
   } else {
     const colon = rest.lastIndexOf(':')
@@ -25,15 +23,17 @@ function jumpTarget(value: string, warnings: string[], alias: string): { host: s
   return { host, username, port }
 }
 
-// Converts parsed OpenSSH entries into Postern hosts, resolving ProxyJump
-// aliases against both newly imported and existing hosts. Unresolvable jumps
-// are dropped with a warning rather than silently changing the route.
 export function planSshImport(entries: OpenSshHost[], existing: Host[], idFactory: () => string): ImportPlan {
   const warnings: string[] = []
   const hosts: Host[] = []
   const imported: { host: Host; source: OpenSshHost }[] = []
   let skipped = 0
   for (const entry of entries) {
+    if (entry.unsupportedProxy) {
+      warnings.push(`已跳过主机“${entry.alias}”：不支持 ProxyCommand。`)
+      skipped++
+      continue
+    }
     if (existing.some(host => host.name === entry.alias && host.address === entry.address && host.port === entry.port)) { skipped++; continue }
     const host: Host = {
       id: idFactory(),
@@ -66,35 +66,63 @@ export function planSshImport(entries: OpenSshHost[], existing: Host[], idFactor
     if (matches) matches.push(host)
     else aliases.set(key, [host])
   }
-  for (const { host, source } of imported) {
-    if (!source.proxyJump) continue
-    const target = jumpTarget(source.proxyJump, warnings, source.alias)
-    if (!target) { warnings.push(`主机“${source.alias}”的 ProxyJump “${source.proxyJump}”无法解析，已忽略跳板设置，连接时将直连目标主机。`); continue }
-    const named = aliases.get(target.host.toLowerCase())
-    // A bare alias inherits its configured port; a literal address defaults to 22.
-    const port = named ? target.port : target.port ?? 22
-    const match = (named ?? candidates).find(candidate =>
-      (named || candidate.address === target.host) &&
-      (port === undefined || candidate.port === port) &&
-      (!target.username || candidate.username === target.username))
-    if (!match) { warnings.push(`主机“${source.alias}”的 ProxyJump “${source.proxyJump}”未匹配到跳板机，连接时将直连目标主机。`); continue }
-    if (match.id === host.id) { warnings.push(`主机“${source.alias}”的跳板机指向自身，已忽略。`); continue }
-    host.proxyJumpId = match.id
-  }
+  const routes = new Map(imported.map(({ host, source }) => [host.id, source.proxyJump]))
   const byId = new Map(candidates.map(host => [host.id, host]))
-  for (const host of hosts) {
-    if (!host.proxyJumpId) continue
-    const seen = new Set([host.id])
-    let cursor: Host | undefined = byId.get(host.proxyJumpId)
-    while (cursor) {
-      if (seen.has(cursor.id)) {
-        warnings.push(`主机“${host.name}”的跳板链路形成循环，已忽略此跳板设置。`)
-        host.proxyJumpId = ''
-        break
-      }
-      seen.add(cursor.id)
-      cursor = cursor.proxyJumpId ? byId.get(cursor.proxyJumpId) : undefined
-    }
+  const intermediate = new Map<string, Host>()
+  const accepted: Host[] = []
+
+  function resolve(segment: string) {
+    const target = jumpTarget(segment.trim())
+    if (!target) return
+    const named = aliases.get(target.host.toLowerCase())
+    const port = named ? target.port : target.port ?? 22
+    const matches = (named ?? candidates).filter(candidate =>
+      (named || candidate.address === target.host) && (port === undefined || candidate.port === port) &&
+      (!target.username || candidate.username === target.username))
+    if (matches.length === 1) return matches[0]
   }
-  return { hosts, warnings, skipped }
+
+  // Resolve the route before creating any derived hosts. A failed dependency
+  // invalidates the whole route, never just the missing link.
+  for (const { host, source } of imported) {
+    const seen = new Set([host.id])
+    const hops: { host: Host; explicitParent: boolean }[] = []
+    let cursor: Host | undefined = host
+    let error = ''
+    while (cursor && !error) {
+      const jump = routes.get(cursor.id)
+      const next: Array<Host | undefined> = jump ? jump.split(',').map(resolve)
+        : cursor.proxyJumpId ? [byId.get(cursor.proxyJumpId)] : []
+      if (!next.length) break
+      for (const [index, hop] of next.reverse().entries()) {
+        if (!hop) { error = '无法唯一匹配跳板机'; break }
+        if (seen.has(hop.id)) { error = '跳板链路形成循环'; break }
+        if (seen.size >= maxChainLength) { error = '超过跳板层数限制'; break }
+        seen.add(hop.id)
+        hops.push({ host: hop, explicitParent: index < next.length - 1 })
+      }
+      cursor = next.at(-1)
+    }
+    if (error) {
+      warnings.push(`已跳过主机“${host.name}”：ProxyJump “${source.proxyJump}”${error}。`)
+      skipped++
+      continue
+    }
+    let previous: Host | undefined
+    for (const { host: hop, explicitParent } of hops.reverse()) {
+      // Keep standalone gateway profiles intact when a route requires a different parent.
+      if (explicitParent && previous && hop.proxyJumpId !== previous.id) {
+        const key = JSON.stringify([hop.id, previous.id])
+        let via = intermediate.get(key)
+        if (!via) {
+          via = { ...hop, id: idFactory(), name: `${hop.name} (via ${previous.name})`.slice(0, 100), proxyJumpId: previous.id }
+          intermediate.set(key, via)
+        }
+        previous = via
+      } else previous = hop
+    }
+    host.proxyJumpId = previous?.id ?? ''
+    accepted.push(host)
+  }
+  return { hosts: [...accepted, ...intermediate.values()], warnings, skipped }
 }

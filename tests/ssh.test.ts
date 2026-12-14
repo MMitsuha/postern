@@ -12,6 +12,7 @@ let server: Server, echo: NetServer, port = 0, echoPort = 0
 let dimensions = { cols: 0, rows: 0 }
 let latestConnection: Connection | undefined
 let remoteForwardCancels = 0
+let shellRequests = 0
 beforeAll(async () => {
   const key = utils.generateKeyPairSync('ed25519')
   echo = createServer(socket => socket.pipe(socket))
@@ -41,6 +42,7 @@ beforeAll(async () => {
         session.on('pty', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('window-change', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('shell', accept => {
+          shellRequests++
           const stream = accept(); stream.write('real-ssh-ready\r\n')
           stream.on('data', (data: Buffer) => {
             if (data.toString().includes('bye')) { stream.write('goodbye\r\n'); stream.end(); return }
@@ -142,6 +144,23 @@ describe('real SSH transport against a loopback server', () => {
     }
     expect(service.activeCount).toBe(0)
   })
+  it('opens a quick terminal and SFTP with no saved host, but still pins and checks the server', async () => {
+    const { service, store, input, events } = harness()
+    store.workspace.hosts = []
+    const target = { address: '127.0.0.1', port, username: 'tester', identityId: '' }
+    const quick = { sessionId: input.sessionId, cols: 80, rows: 24, password: input.password, quickTarget: target }
+    try {
+      await service.connect(quick)
+      await until(() => events.some(event => event.type === 'data' && event.data?.includes('real-ssh-ready')))
+      expect(await service.listFiles(input.sessionId, '/')).toMatchObject([{ name: 'fixture.txt' }])
+      expect(store.workspace.hosts).toEqual([])
+      expect(store.secrets).toEqual({})
+      expect(store.knownHosts[`[127.0.0.1]:${port}`]).toMatch(/^SHA256:/)
+      service.disconnect(input.sessionId)
+      store.knownHosts[`[127.0.0.1]:${port}`] = 'SHA256:' + 'a'.repeat(43)
+      await expect(service.connect(quick)).rejects.toThrow('指纹发生变化')
+    } finally { service.closeAll() }
+  })
   it('verifies, pins and connects, receives output, sends input and resizes a PTY', async () => {
     let prompts = 0
     const { service, store, events, input } = harness(async () => { prompts++; return true })
@@ -217,6 +236,18 @@ describe('real SSH transport against a loopback server', () => {
       answer(true)
       await expect(pending).rejects.toThrow('主机信任配置已更新')
       expect(store.knownHosts[address]).toBe('')
+    } finally { service.closeAll() }
+  })
+  it('uses SFTP and forwarding without requesting an interactive shell', async () => {
+    const { service, input, store } = harness()
+    const before = shellRequests
+    store.workspace.hosts[0].startupCommand = 'pwd'
+    try {
+      await service.connect({ ...input, transportOnly: true })
+      expect(await service.listFiles(input.sessionId, '/')).toMatchObject([{ name: 'fixture.txt' }])
+      const tunnel = await service.startForward({ kind: 'local', sessionId: input.sessionId, localPort: await freePort(), remoteHost: '127.0.0.1', remotePort: echoPort })
+      service.stopForward(tunnel.id)
+      expect(shellRequests).toBe(before)
     } finally { service.closeAll() }
   })
   it('reads a remote directory through SFTP', async () => {

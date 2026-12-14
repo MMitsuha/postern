@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowUp, ArrowUpFromLine, Download, File, Folder, FolderOpen, FolderPlus, Pencil, RefreshCw, Server, Trash2, X } from 'lucide-react'
+import { maxFileSelection } from '../../shared/schema'
 import type { RemoteFile, TransferEvent } from '../../shared/api'
 import { useListMotion } from '../motion'
 import type { Notify, Session } from '../types'
@@ -29,7 +30,8 @@ function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
   const connected = !!session
   const sessionId = session?.id
   const selectedFiles = files.filter(file => selected.includes(file.name))
-  const canDownload = selectedFiles.length > 0 && selectedFiles.every(file => !file.isDirectory)
+  const tooMany = selectedFiles.length > maxFileSelection
+  const canDownload = !tooMany && selectedFiles.length > 0 && selectedFiles.every(file => !file.isDirectory)
 
   async function load(nextPath: string, backgroundRefresh = false) {
     const current = listing.current
@@ -147,7 +149,7 @@ function SessionFiles({ session, notify, onConnect }: FilesPageProps) {
     }
   }
   return <div className="page files-page">
-    <PageHeader title="SFTP 文件" action={<div className="header-actions">{selected.length > 0 ? <><span className="selection-count">已选择 {selected.length} 项</span><Button disabled={!canDownload} title={canDownload ? undefined : '文件夹暂不支持批量下载'} onClick={() => void download(selectedFiles)}><Download size={14} />下载</Button>{selected.length === 1 && <Button onClick={() => setRenaming(selectedFiles[0])}><Pencil size={14} />重命名</Button>}<Button variant="danger" onClick={() => setDeleting(selectedFiles)}><Trash2 size={14} />删除</Button></> : <><Button onClick={() => setCreating({ path })} disabled={!connected}><FolderPlus size={15} />新建文件夹</Button><Button variant="primary" disabled={!connected} onClick={() => void upload()}><ArrowUpFromLine size={15} />上传文件</Button></>}</div>} />
+    <PageHeader title="SFTP 文件" action={<div className="header-actions">{selected.length > 0 ? <><span className="selection-count">{tooMany ? `单次最多 ${maxFileSelection} 项` : `已选择 ${selected.length} 项`}</span><Button disabled={!canDownload} title={canDownload || tooMany ? undefined : '文件夹暂不支持批量下载'} onClick={() => void download(selectedFiles)}><Download size={14} />下载</Button>{selected.length === 1 && <Button onClick={() => setRenaming(selectedFiles[0])}><Pencil size={14} />重命名</Button>}<Button variant="danger" disabled={tooMany} onClick={() => setDeleting(selectedFiles)}><Trash2 size={14} />删除</Button></> : <><Button onClick={() => setCreating({ path })} disabled={!connected}><FolderPlus size={15} />新建文件夹</Button><Button variant="primary" disabled={!connected} onClick={() => void upload()}><ArrowUpFromLine size={15} />上传文件</Button></>}</div>} />
     {!connected ? <Empty icon={<FolderOpen size={33} strokeWidth={1} />} title="尚未连接主机" description="连接后即可浏览远程目录、上传和下载文件。" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} /> : <>
       <div className="file-toolbar">
         <IconButton label="上级目录" disabled={path === '/'} onClick={() => void load(path.split('/').slice(0, -1).join('/') || '/')}><ArrowUp size={16} /></IconButton>

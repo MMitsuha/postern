@@ -42,7 +42,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   const [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
   const [menu, setMenu] = useState<ContextMenuAnchor | null>(null), [pendingPaste, setPendingPaste] = useState<string | null>(null)
   const [logPath, setLogPath] = useState(''), [hasSelection, setHasSelection] = useState(false), [confirmLog, setConfirmLog] = useState(false)
-  const initial = useRef({ session, settings })
+  const initial = useRef({ id: session.id, settings })
   const theme = useMemo(() => resolveTerminalTheme(settings), [settings.terminalTheme, settings.terminalColors])
 
   function paste(text: string) {
@@ -77,7 +77,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   }
 
   useEffect(() => {
-    const { session: s, settings: prefs } = initial.current
+    const s = initial.current, prefs = s.settings
     const family = terminalFonts[prefs.fontFamily].stack
     const term = new Terminal({
       theme: resolveTerminalTheme(prefs), minimumContrastRatio: prefs.terminalTheme === 'paper' ? 4.5 : 1,
@@ -92,7 +92,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     registerPaste(s.id, text => { term.paste(text); term.focus() })
     const resize = new ResizeObserver(() => { if (container.current?.offsetWidth) addon.fit() })
     resize.observe(container.current!)
-    let alive = true, copiedTimer: ReturnType<typeof setTimeout> | null = null
+    let copiedTimer: ReturnType<typeof setTimeout> | null = null
     const disposables: IDisposable[] = []
     const off = api.onSession(event => {
       if (event.sessionId !== s.id) return
@@ -135,12 +135,6 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       event.preventDefault(); event.stopImmediatePropagation(); setPendingPaste(text)
     }
     containerElement.addEventListener('paste', onPasteCapture, true)
-    term.writeln(`正在连接 ${s.host.username}@${s.host.address}:${s.host.port} …\r\n`)
-    const { address, port, username, identityId, proxyJumpId, startupCommand, agentForward } = s.host
-    const expectedTarget = { address, port, username, identityId, proxyJumpId, startupCommand, agentForward }
-    void api.connect({ sessionId: s.id, hostId: s.host.id, expectedTarget, password: s.password, cols: term.cols, rows: term.rows }).catch(error => {
-      if (alive) { const message = errorMessage(error); term.writeln(`\r\n\x1b[31m${message}\x1b[0m`); onStatus(s.id, 'error', message) }
-    })
     term.attachCustomKeyEventHandler(event => {
       if (event.type !== 'keydown') return true
       const mac = platform === 'darwin'
@@ -153,7 +147,6 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       return true
     })
     return () => {
-      alive = false
       off(); addon && resize.disconnect(); disposables.forEach(disposable => disposable.dispose())
       containerElement.removeEventListener('paste', onPasteCapture, true)
       if (copiedTimer) clearTimeout(copiedTimer)
@@ -163,6 +156,28 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       void api.disconnect(s.id)
     }
   }, [onStatus, registerPaste])
+
+  // The pane owns scrollback and layout; only the transport restarts on retry.
+  useEffect(() => {
+    const term = terminal.current!
+    let alive = true
+    const { host, id, password } = session
+    if (session.attempt) {
+      term.write('\x1b[?1049l\x1b[0m\r\n')
+      setPendingPaste(null)
+    }
+    term.writeln(`正在连接 ${host.username}@${host.address}:${host.port} …\r\n`)
+    const { address, port, username, identityId } = host
+    const source = host.temporary ? { quickTarget: { address, port, username, identityId } } : { hostId: host.id, expectedTarget: host }
+    void api.connect({ sessionId: id, ...source, password, cols: term.cols, rows: term.rows }).catch(error => {
+      if (alive) {
+        const message = errorMessage(error)
+        term.writeln(`\r\n\x1b[31m${message}\x1b[0m`)
+        onStatus(id, 'error', message)
+      }
+    })
+    return () => { alive = false }
+  }, [session.id, session.attempt, onStatus])
 
   const logPathRef = useRef(logPath)
   logPathRef.current = logPath
@@ -230,7 +245,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: () => { terminal.current?.clear(); terminal.current?.focus() } },
     { id: 'log', label: logPath ? '停止记录会话日志' : '记录会话日志', icon: <ScrollText size={14} />, onSelect: () => void toggleLog() },
     { id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: onFiles },
-    ...(!connected ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
+    ...(!connected && session.status !== 'connecting' ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
   ]
   return <section className={`terminal-pane theme-${settings.terminalTheme} ${visible && splitOrder ? 'split-pane' : ''}`} hidden={!visible} aria-label={`${session.host.name} 终端`} style={splitOrder ? { order: splitOrder } : undefined} onFocusCapture={onFocus} onPointerDown={onFocus}>
     <div className="terminal-toolbar">

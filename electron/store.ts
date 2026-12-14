@@ -9,10 +9,10 @@ import { z } from 'zod'
 import { createWorkspace } from '../src/shared/defaults'
 import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
 import { cloudUrl, uploadBackup, type CloudCredentials } from './cloud'
-import { encryptBackup } from './crypto'
-import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
+import { deriveSyncKey, encryptedDocument, encryptBackup, openWorkspace, sealWorkspace } from './crypto'
+import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, syncVaultSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
 import type { SyncEvent, SyncLogin, SyncOutcome, SyncStatus } from '../src/shared/api'
-import { authenticateSync, exchange, logoutSync, pullRevision, syncEndpoint, SyncRejected, SyncUnauthorized, watchRevision, type SyncAuthAction } from './sync'
+import { RevisionConflict, authenticateSync, exchange, logoutSync, pullRevision, syncEndpoint, SyncRejected, SyncUnauthorized, watchRevision, type SyncAuthAction } from './sync'
 import { workspaceIdSchema } from '../src/shared/sync-protocol'
 import { RevisionStream } from './sync-events'
 import { RealtimeSync } from './realtime-sync'
@@ -28,7 +28,11 @@ const diskSchema = z.object({
   syncAccount: accountSchema.optional(), deviceId: z.string().uuid().optional(),
   pendingPublicSync: persistedSyncDocumentSchema.optional(), unverifiedPins: z.record(z.string(), z.string()).optional()
 })
+const vaultState = z.object({
+  key: z.string().regex(/^[a-f0-9]{64}$/), base: syncDocumentSchema.optional(), pending: syncVaultSchema.optional()
+})
 const privateSchema = z.object({
+  vault: vaultState.optional(),
   identities: z.record(z.string(), secretSchema), cloudPassword: z.string(), syncToken: z.string().default(''),
   pendingSync: persistedSyncDocumentSchema.optional()
 })
@@ -42,6 +46,7 @@ export class Store {
   cloudPassword = ''
   secureStorage = false
   private syncAccount: z.infer<typeof accountSchema> = { endpoint: '', username: '', revision: null, lastSynced: '' }
+  private vault?: z.infer<typeof vaultState>
   private syncToken = ''
   private syncListener?: (event: SyncEvent) => void
   private realtime?: RealtimeSync
@@ -56,7 +61,7 @@ export class Store {
   private file: string
   constructor(directory = app.getPath('userData')) { this.file = join(directory, 'workspace.json') }
 
-  async load(): Promise<void> {
+  async load(requireEncryptedSync = false): Promise<void> {
     this.secureStorage = await safeStorage.isAsyncEncryptionAvailable()
     // Reject Linux's plaintext fallback even when an encryption API is available.
     if (process.platform === 'linux' && safeStorage.getSelectedStorageBackend() === 'basic_text') this.secureStorage = false
@@ -78,7 +83,8 @@ export class Store {
       const privateData = privateSchema.parse(JSON.parse(result.result))
       this.secrets = privateData.identities
       this.cloudPassword = privateData.cloudPassword
-      this.syncToken = privateData.syncToken
+      this.vault = privateData.vault
+      this.syncToken = requireEncryptedSync && !this.vault ? '' : privateData.syncToken
       this.pendingSync = privateData.pendingSync ?? this.pendingSync
     }
     if (!isDeepStrictEqual(stored.workspace, this.workspace)) {
@@ -97,7 +103,7 @@ export class Store {
     const previous = {
       workspace: this.snapshot(), secrets: structuredClone(this.secrets), knownHosts: { ...this.knownHosts },
       cloudPassword: this.cloudPassword, syncAccount: { ...this.syncAccount }, syncToken: this.syncToken,
-      pendingSync: this.pendingSync, unverifiedPins: this.unverifiedPins
+      vault: this.vault, pendingSync: this.pendingSync, unverifiedPins: this.unverifiedPins
     }
     try { await action(); await this.persist(); return this.snapshot() }
     catch (error) { Object.assign(this, previous); throw error }
@@ -119,8 +125,8 @@ export class Store {
     const pending = this.pendingSync
     const pendingSecrets = pending?.cloud.password || pending?.identities.some(({ secret }) => secret.password || secret.privateKey || secret.passphrase)
     if ((hasSecrets || pendingSecrets) && !this.secureStorage) throw new Error('系统密钥库不可用。请启用 Keychain、凭据管理器或 Secret Service 后保存凭据。')
-    const sealed = this.secureStorage && (hasSecrets || this.syncToken || pending)
-      ? (await safeStorage.encryptStringAsync(JSON.stringify({ identities: this.secrets, cloudPassword: this.cloudPassword, syncToken: this.syncToken, pendingSync: pending }))).toString('base64') : ''
+    const sealed = this.secureStorage && (hasSecrets || this.syncToken || pending || this.vault)
+      ? (await safeStorage.encryptStringAsync(JSON.stringify({ identities: this.secrets, cloudPassword: this.cloudPassword, syncToken: this.syncToken, pendingSync: pending, vault: this.vault }))).toString('base64') : ''
     await mkdir(join(this.file, '..'), { recursive: true })
     await atomicWriteFile(this.file, JSON.stringify({
       workspace: this.workspace, knownHosts: this.knownHosts, syncAccount: this.syncAccount, deviceId: this.deviceId, sealed,
@@ -192,6 +198,10 @@ export class Store {
 
   private async syncAuthenticate(action: SyncAuthAction, input: SyncLogin, choose?: ChooseWorkspace): Promise<SyncStatus> {
     const endpoint = syncEndpoint(input.endpoint)
+    if (input.passphrase !== undefined) {
+      if (!this.secureStorage) throw new Error('请先解锁系统密钥库，再启用加密同步。')
+      if (input.passphrase.length < 12 || input.passphrase === input.password) throw new Error('同步口令至少 12 个字符，且不能与账号密码相同。')
+    }
     const choice = async () => {
       if (isDeepStrictEqual(this.workspace, createWorkspace()) && !Object.keys(this.knownHosts).length &&
           !this.cloudPassword && !Object.keys(this.secrets).length) return
@@ -204,28 +214,49 @@ export class Store {
     const registeredChoice = action === 'register' ? await this.serialize(choice) : undefined
     const session = await authenticateSync(action, endpoint, input.username, input.password, this.deviceName)
     try {
+      if (input.passphrase && (!session.workspaceId || !session.vault)) throw new Error('请先升级同步服务器以支持加密工作区。')
+      const key = input.passphrase && session.workspaceId ? await deriveSyncKey(input.passphrase, session.workspaceId) : undefined
       return await this.serialize(async () => {
         if (this.syncAccount !== before) throw new Error('工作区已切换，请重新登录。')
         const replaced = before.workspaceId && session.workspaceId !== before.workspaceId
         const fresh = action === 'register' || replaced || endpoint !== before.endpoint || input.username !== before.username
-        const separate = fresh && (registeredChoice ?? await choice()) === 'separate'
-        const remote = separate ? await this.loadSeparateWorkspace(endpoint, session) : undefined
-        if (separate) await copyFile(this.file, this.file + '.before-switch-' + randomUUID())
+        const selection = fresh ? registeredChoice ?? await choice() : undefined
+        const remote = (selection === 'separate' || key) ? await this.loadSeparateWorkspace(endpoint, session) : undefined
+        if (!key && (remote?.document.vault || (!fresh && this.vault))) throw new Error('请输入同步口令。')
+        if (key && !fresh && this.vault && !remote?.document.vault && before.revision) throw new Error('服务器未返回加密工作区，无法重新登录。')
+        const decoded = remote?.document.vault ? openWorkspace(remote.document, key!) : remote?.document
+        if (!fresh && before.revision && (remote?.revision ?? 0) < before.revision && key) throw new Error('服务器版本早于本机同步基准。')
+        const migrating = !!key && !fresh && !this.vault && !!before.revision
+        const stale = migrating && before.revision !== remote?.revision
+        const separate = selection === 'separate' || (stale && await choice() === 'separate')
+        if (separate || migrating) await copyFile(this.file, this.file + '.before-switch-' + randomUUID())
         const workspace = await this.commit(async () => {
           if (fresh) {
             this.syncAccount = { endpoint, username: input.username, revision: null, lastSynced: '' }
             this.pendingSync = undefined
             this.unverifiedPins = {}
+            this.vault = undefined
+          }
+          if (key && (!this.vault || this.vault.key !== key)) {
+            // Never replay a legacy journal as plaintext.
+            this.pendingSync = undefined
+            this.vault = { key }
+            if (remote && decoded) {
+              if (!separate && (fresh || !before.revision || stale)) this.applySync(mergeDocuments(null, this.syncDocument(), decoded).document)
+              this.vault.base = structuredClone(decoded)
+              this.syncAccount.revision = remote.revision
+            }
+            this.syncAccount.clean = false
           }
           if (separate) {
             this.workspace = createWorkspace()
             this.secrets = {}
             this.cloudPassword = ''
             this.knownHosts = {}
-            if (remote) {
-              this.applySync(remote.document)
+            if (remote && decoded) {
+              this.applySync(decoded)
               this.syncAccount.revision = remote.revision
-              this.syncAccount.clean = true
+              this.syncAccount.clean = !key || !!remote.document.vault
               this.syncAccount.lastSynced = new Date().toISOString()
             }
           }
@@ -305,6 +336,13 @@ export class Store {
     const checkSession = () => {
       if (signal.aborted || this.syncToken !== token) throw new Error('同步会话已结束。')
     }
+    if (this.vault) {
+      try { return await this.syncVault(token, signal, checkSession) }
+      catch (error) {
+        if (!signal.aborted && error instanceof SyncUnauthorized) await this.clearSyncError(token, error)
+        throw error
+      }
+    }
     const prepared = await this.serialize(async () => {
       checkSession()
       const { endpoint, username, revision, clean } = this.syncAccount
@@ -364,6 +402,71 @@ export class Store {
       if (!signal.aborted && (error instanceof SyncUnauthorized || error instanceof SyncRejected)) await this.clearSyncError(token, error)
       throw error
     }
+  }
+
+  private async syncVault(token: string, signal: AbortSignal, checkSession: () => void): Promise<SyncOutcome> {
+    const { endpoint } = this.syncAccount
+    const conflicts = new Set<string>()
+    for (let attempt = 0; attempt < 4; attempt++) {
+      const { revision, pending, key } = await this.serialize(async () => {
+        checkSession()
+        return { revision: this.syncAccount.revision, ...this.vault! }
+      })
+      // A pending write may already have been accepted. Replay it byte for byte
+      // before pulling later edits, so a lost acknowledgement can't revive a deletion.
+      const remote = pending ? undefined : await pullRevision(endpoint, token, revision ?? 0, signal)
+      const prepared = await this.serialize(async () => {
+        checkSession()
+        const current = this.syncDocument()
+        const base = this.vault!.base
+        const received = remote && openWorkspace(remote.document, key)
+        const merged = received ? mergeDocuments(base ?? null, current, received) : { document: current, conflicts: [] }
+        for (const path of merged.conflicts) conflicts.add(path.split('.')[0])
+        const clean = !pending && (received ? isDeepStrictEqual(merged.document, received) : this.syncAccount.clean)
+        const payload = clean ? undefined : pending ?? sealWorkspace(merged.document, key)
+        if (payload && !syncVaultSchema.safeParse(payload).success) throw new Error('加密工作区超过 20 MB 限制。')
+        const workspace = await this.commit(() => {
+          if (received && remote) {
+            this.applySync(merged.document)
+            this.syncAccount.revision = remote.revision
+          }
+          this.vault = { key, base: received ?? base, pending: payload }
+          this.syncAccount.clean = !!clean
+          if (clean) this.syncAccount.lastSynced = new Date().toISOString()
+        })
+        return { workspace, status: this.syncStatus(), payload }
+      })
+      if (!prepared.payload) return { workspace: prepared.workspace, status: prepared.status, conflicts: [...conflicts] }
+      const { payload } = prepared
+      const requestId = createHash('sha256').update(payload).digest('hex')
+      let result: SyncResult
+      try {
+        result = await exchange(endpoint, token, prepared.status.revision, encryptedDocument(payload), requestId, 2, signal)
+      } catch (error) {
+        if (!(error instanceof RevisionConflict || error instanceof SyncRejected)) throw error
+        await this.serialize(async () => {
+          checkSession()
+          await this.commit(() => { this.vault = { ...this.vault!, pending: undefined } })
+        })
+        if (error instanceof RevisionConflict) continue
+        throw error
+      }
+      if (result.document.vault !== payload) throw new Error('服务器没有确认加密工作区。')
+      const saved = await this.serialize(async () => {
+        checkSession()
+        const base = openWorkspace(result.document, key)
+        const clean = isDeepStrictEqual(base, this.syncDocument())
+        const workspace = await this.commit(() => {
+          this.vault = { key, base }
+          this.syncAccount.revision = result.revision
+          this.syncAccount.clean = clean
+          this.syncAccount.lastSynced = new Date().toISOString()
+        })
+        return { clean, workspace, status: this.syncStatus() }
+      })
+      if (saved.clean && !pending) return { workspace: saved.workspace, status: saved.status, conflicts: [...conflicts] }
+    }
+    throw new Error('工作区仍在变化，请稍后重试。')
   }
 
   private clearSyncError(token: string, error: SyncUnauthorized | SyncRejected) {

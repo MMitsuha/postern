@@ -6,19 +6,23 @@ import { deviceSessionSchema, documentLimit, revisionQuerySchema, syncInfoSchema
 
 export type SyncAuthAction = 'login' | 'register'
 export const endpointSchema = z.string().trim().min(1).max(2000)
-export const syncLoginSchema = syncCredentialsSchema.extend({ endpoint: endpointSchema })
-export const syncRegisterSchema = syncRegistrationSchema.extend({ endpoint: endpointSchema })
+const vaultFields = { endpoint: endpointSchema, passphrase: z.string().min(12, '同步口令至少 12 个字符。').max(1024) }
+export const syncLoginSchema = syncCredentialsSchema.extend(vaultFields)
+export const syncRegisterSchema = syncRegistrationSchema.extend(vaultFields)
 
 export function syncEndpoint(endpoint: string): string {
   let url: URL
   try { url = new URL(endpoint) } catch { throw new Error('请输入有效的同步服务器地址。') }
-  if (url.protocol !== 'https:' && url.protocol !== 'http:') throw new Error('同步服务器地址需要使用 HTTP 或 HTTPS。')
+  if (url.protocol !== 'https:' && !(url.protocol === 'http:' && ['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname))) {
+    throw new Error('非本机同步服务器必须使用 HTTPS。')
+  }
   if (url.username || url.password || url.href.includes('?') || url.href.includes('#')) throw new Error('同步服务器地址不能包含账号、密码、查询参数或片段。')
   return url.href.replace(/\/+$/, '')
 }
 
 export class SyncUnauthorized extends Error {}
 export class SyncRejected extends Error {}
+export class RevisionConflict extends Error {}
 class Unsupported extends Error {}
 type Options = { body?: unknown; token?: string; signal?: AbortSignal; deviceName?: string }
 
@@ -48,7 +52,7 @@ async function request(endpoint: string, path: string, { body, token, signal, de
     if (response.status === 401) throw new SyncUnauthorized(path === '/v1/login' ? '用户名或密码错误，或账号已停用。' : '登录已失效，请重新登录。')
     if (response.status === 400 || response.status === 422) throw new SyncRejected('同步服务器拒绝了请求数据，请检查配置。')
     if (response.status === 413) throw new SyncRejected('同步配置超过服务器的大小限制。')
-    if (response.status === 409) throw new Error('服务器无法合并当前版本，请检查服务器数据和版本。')
+    if (response.status === 409) throw new RevisionConflict('服务器无法合并当前版本，请检查服务器数据和版本。')
     throw new Error('同步服务器请求失败（HTTP ' + response.status + '）。')
   }
   if (path.endsWith('/logout') || (path === '/v2/pull' && response.status === 204)) { await response.body?.cancel(); return }
@@ -82,7 +86,7 @@ export async function inspectSyncServer(endpoint: string): Promise<SyncServerInf
 }
 
 const legacySession = z.object({ token: z.string().min(1).max(2048).regex(/^[A-Za-z0-9._~-]+$/), protocol: z.undefined().optional() })
-export async function authenticateSync(action: SyncAuthAction, endpoint: string, username: string, password: string, deviceName: string): Promise<{ token: string; workspaceId?: string }> {
+export async function authenticateSync(action: SyncAuthAction, endpoint: string, username: string, password: string, deviceName: string): Promise<{ token: string; workspaceId?: string; vault?: true }> {
   const data = await request(endpoint, '/v1/' + action, { body: { username, password }, deviceName })
   const result = z.union([deviceSessionSchema, legacySession]).safeParse(data)
   if (!result.success) throw new Error('同步服务器返回了无效的登录会话。')

@@ -35,7 +35,7 @@ export function createSyncServer(directory: string, { secureCookies = false } = 
           const session = { kind: 'desktop', label: device === undefined ? '旧版客户端' : deviceNameSchema.parse(device) } as const
           const register = path === '/v1/register'
           const issued = register ? await accounts.create(username, password, { session }) : await accounts.login(username, password, session)
-          send(response, register ? 201 : 200, device === undefined ? { token: issued.token } : { protocol: 2, ...issued })
+          send(response, register ? 201 : 200, device === undefined ? { token: issued.token } : { protocol: 2, vault: true, ...issued })
         })
       }
       case '/v2/push': case '/v1/sync': {

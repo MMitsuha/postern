@@ -1,6 +1,6 @@
 import { isDeepStrictEqual as equal } from 'node:util'
 import { createWorkspace } from './defaults'
-import { invalidProxyJumps } from './schema'
+import { invalidProxyJumps, sameConnectionTarget, type Host } from './schema'
 import { normalizeKnownHostPins, syncDocumentSchema, type SyncDocument, type SyncResult } from './sync'
 
 type Conflicts = Set<string>
@@ -18,6 +18,16 @@ function mergeFields<T extends object>(base: T, local: T, remote: T, path: strin
     result[key] = chooseValue(base[key], local[key], remote[key], path + '.' + key, conflicts)
   }
   return result
+}
+
+// A host's route, credentials and startup command must come from one device.
+function mergeHost(base: Host, local: Host, remote: Host, path: string, conflicts: Conflicts): Host {
+  const target = sameConnectionTarget(remote, base) ? local : remote
+  if (!sameConnectionTarget(local, base) && !sameConnectionTarget(remote, base) && !sameConnectionTarget(local, remote)) {
+    conflicts.add(path + '.connection')
+  }
+  const metadata = ({ name, group, note, favorite }: Host) => ({ name, group, note, favorite })
+  return { ...target, ...mergeFields(metadata(base), metadata(local), metadata(remote), path, conflicts) }
 }
 
 function mergeRows<T extends { id: string }>(
@@ -69,7 +79,7 @@ function mergePins(base: SyncDocument['knownHosts'], local: SyncDocument['knownH
 export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, remote: SyncDocument | null): Omit<SyncResult, 'revision'> {
   if (!remote) return { document: syncDocumentSchema.parse(local), conflicts: [] }
   const conflicts: Conflicts = new Set()
-  const hosts = mergeRows(base?.hosts ?? [], local.hosts, remote.hosts, 'hosts', conflicts, mergeFields)
+  const hosts = mergeRows(base?.hosts ?? [], local.hosts, remote.hosts, 'hosts', conflicts, mergeHost)
   const identities = mergeRows(base?.identities ?? [], local.identities, remote.identities, 'identities', conflicts, chooseValue)
   const snippets = mergeRows(base?.snippets ?? [], local.snippets, remote.snippets, 'snippets', conflicts, mergeFields)
   const identityIds = new Set(identities.map(identity => identity.id))

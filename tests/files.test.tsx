@@ -18,6 +18,18 @@ function remoteFile(name: string): RemoteFile {
 }
 
 describe('SFTP transfer context', () => {
+  it('blocks oversized downloads and deletions before submitting them', async () => {
+    vi.spyOn(api, 'listFiles').mockResolvedValue(Array.from({ length: 101 }, (_, i) => remoteFile('file-' + i)))
+    render(<FilesPage session={session('sftp', 'A')} notify={vi.fn()} onConnect={vi.fn()} />)
+    await screen.findByText('file-100')
+    fireEvent.click(screen.getByLabelText('全选文件'))
+    const download = screen.getByText('下载').closest('button')!
+    const remove = screen.getByText('删除').closest('button')!
+    expect(download.disabled && remove.disabled).toBe(true)
+    expect(screen.getByText(/最多.*100/)).toBeTruthy()
+    fireEvent.click(screen.getByLabelText('选择 file-100'))
+    expect(download.disabled || remove.disabled).toBe(false)
+  })
   it('updates transfer progress without reformatting the directory rows', async () => {
     const files = Array.from({ length: 32 }, (_, i) => remoteFile(`file-${i}`))
     vi.spyOn(api, 'listFiles').mockResolvedValue(files)

@@ -3,10 +3,11 @@ import { createHash, randomUUID } from 'node:crypto'
 import { connect as connectSocket, createServer, type Server, type Socket } from 'node:net'
 import { posix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { sameConnectionTarget, type ConnectInput, type ForwardInput, type Host, type Secret } from '../src/shared/schema'
+import { maxChainLength as MAX_CHAIN, sameConnectionTarget, type ConnectInput, type ForwardInput, type Host, type Secret } from '../src/shared/schema'
 import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent } from '../src/shared/api'
 import type { Store } from './store'
 import { startSocksProxy } from './socks'
+import { quickHost } from '../src/shared/quick-connect'
 
 type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJS.Timeout }
 type Session = {
@@ -28,7 +29,6 @@ type Auth = { username: string; password?: string; privateKey?: string; passphra
 type ChainHost = { host: Host; auth: Auth }
 
 const PROMPT_TIMEOUT = 180000
-const MAX_CHAIN = 6
 const TRUST_CHANGED = '主机信任配置已更新，请重新连接。'
 const knownHostAddress = (host: Host): string => `[${host.address}]:${host.port}`
 const fingerprintsFor = (value: string | undefined): string[] => value ? value.split('\n').filter(Boolean) : []
@@ -42,9 +42,11 @@ export class SSHService {
   async connect(input: ConnectInput): Promise<void> {
     if (this.sessions.has(input.sessionId)) throw new Error('此会话已经打开。')
     if (this.sessions.size >= 20) throw new Error('最多同时打开 20 个连接。')
-    const host = this.store.workspace.hosts.find(h => h.id === input.hostId)
+    const host = 'quickTarget' in input ? quickHost(input.sessionId, input.quickTarget)
+      : this.store.workspace.hosts.find(h => h.id === input.hostId)
     if (!host) throw new Error('此主机不存在，请重新选择。')
-    if (input.expectedTarget && !sameConnectionTarget(host, input.expectedTarget)) throw new Error('主机连接配置已更改，请核对后重新连接。')
+    if ('expectedTarget' in input && input.expectedTarget && !sameConnectionTarget(host, input.expectedTarget)) throw new Error('主机连接配置已更改，请核对后重新连接。')
+    if (host.identityId && !this.store.workspace.identities.some(identity => identity.id === host.identityId)) throw new Error('身份凭据已移除，请重新选择。')
     const chain = this.chainFor(host)
     const hosts: ChainHost[] = chain.map((entry, index) => ({
       host: entry,
@@ -175,6 +177,12 @@ export class SSHService {
       client.on('ready', () => {
         if (!this.isCurrent(input.sessionId, session)) { client.end(); finish(new Error('连接已取消。')); return }
         if (!target) { finish(); return }
+        if ('transportOnly' in input && input.transportOnly) {
+          session.ready = true
+          this.emit({ sessionId: input.sessionId, type: 'ready' })
+          finish()
+          return
+        }
         client.shell({ term: 'xterm-256color', cols: input.cols, rows: input.rows }, (error, stream) => {
           if (error) {
             this.emit({ sessionId: input.sessionId, type: 'error', data: error.message })

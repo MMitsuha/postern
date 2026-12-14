@@ -50,9 +50,10 @@ it('lets a user log in, explicitly sync the full workspace, see conflicts and lo
   const update = vi.fn()
   render(<SettingsPage workspace={workspace} update={update} notify={vi.fn()} secureStorage platform="win32" version="1.0.0" active />)
   fireEvent.change(await screen.findByLabelText('账号密码'), { target: { value: 'test-login' } })
+  fireEvent.change(screen.getByLabelText('同步口令'), { target: { value: 'example-vault' } })
   fireEvent.click(screen.getByRole('button', { name: '登录同步服务器' }))
   const sync = await screen.findByRole('button', { name: '立即同步' })
-  expect(api.syncLogin).toHaveBeenCalledWith({ endpoint: account.endpoint, username: 'alice', password: 'test-login' })
+  expect(api.syncLogin).toHaveBeenCalledWith({ endpoint: account.endpoint, username: 'alice', password: 'test-login', passphrase: 'example-vault' })
   expect(api.syncRun).not.toHaveBeenCalled()
   fireEvent.click(sync)
   await screen.findByText(/已处理 1 项冲突/)
@@ -61,15 +62,16 @@ it('lets a user log in, explicitly sync the full workspace, see conflicts and lo
   expect(await screen.findByLabelText('账号密码')).toHaveProperty('value', '')
 })
 
-it('warns before submitting over HTTP, registers a new account and keeps the warning visible for sync', async () => {
-  const account = { endpoint: 'http://sync.example:8787', username: 'alice', revision: null, lastSynced: '', loggedIn: false }
+it('blocks remote HTTP and registers with an independent vault passphrase', async () => {
+  const account = { endpoint: 'https://sync.example:8787', username: 'alice', revision: null, lastSynced: '', loggedIn: false }
   vi.mocked(api.syncStatus).mockResolvedValue({ ...account, endpoint: '', username: '' })
   vi.mocked(api.syncRegister).mockRejectedValueOnce(new Error('该用户名已存在。')).mockResolvedValueOnce({ ...account, loggedIn: true })
   render(<SettingsPage workspace={createWorkspace()} update={vi.fn()} notify={vi.fn()} secureStorage platform="win32" version="1.0.0" active />)
 
   const address = await screen.findByLabelText('同步服务器地址')
-  fireEvent.change(address, { target: { value: account.endpoint } })
-  expect(screen.getByRole('alert').textContent).toMatch(/HTTP 明文传输.*SSH 私钥/)
+  fireEvent.change(address, { target: { value: 'http://sync.example' } })
+  expect(screen.getByRole('alert').textContent).toMatch(/HTTPS/)
+  expect(screen.getByRole('button', { name: '登录同步服务器' })).toHaveProperty('disabled', true)
   fireEvent.change(address, { target: { value: 'https://sync.example' } })
   expect(screen.queryByRole('alert')).toBeNull()
   fireEvent.change(address, { target: { value: account.endpoint } })
@@ -78,6 +80,7 @@ it('warns before submitting over HTTP, registers a new account and keeps the war
   expect(password).toHaveProperty('autocomplete', 'new-password')
   expect(password).toHaveProperty('minLength', 12)
   fireEvent.change(password, { target: { value: 'registration-fixture' } })
+  fireEvent.change(screen.getByLabelText('同步口令'), { target: { value: 'example-vault' } })
   fireEvent.change(screen.getByLabelText('用户名'), { target: { value: 'existing' } })
   fireEvent.click(screen.getByRole('button', { name: '注册并登录' }))
   await screen.findByText(/该用户名已存在/)
@@ -85,8 +88,8 @@ it('warns before submitting over HTTP, registers a new account and keeps the war
   fireEvent.change(screen.getByLabelText('用户名'), { target: { value: account.username } })
   fireEvent.click(screen.getByRole('button', { name: '注册并登录' }))
   await screen.findByRole('button', { name: '立即同步' })
-  expect(screen.getByRole('alert').textContent).toMatch(/HTTP 明文传输/)
-  expect(api.syncRegister).toHaveBeenLastCalledWith({ endpoint: account.endpoint, username: account.username, password: 'registration-fixture' })
+  expect(screen.queryByRole('alert')).toBeNull()
+  expect(api.syncRegister).toHaveBeenLastCalledWith({ endpoint: account.endpoint, username: account.username, password: 'registration-fixture', passphrase: 'example-vault' })
   expect(api.syncLogin).not.toHaveBeenCalled()
   expect(api.syncRun).not.toHaveBeenCalled()
 })

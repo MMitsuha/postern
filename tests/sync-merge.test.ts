@@ -36,6 +36,17 @@ describe('sync wire validation', () => {
 })
 
 describe('server three-way merge', () => {
+  it('never splices a startup command onto another device’s destination', () => {
+    const base = document(), a = document(), b = document()
+    a.hosts[0].startupCommand = 'pwd'
+    a.hosts[0].favorite = true
+    b.hosts[0].address = 'new.example'
+    for (const [local, remote] of [[a, b], [b, a]]) {
+      const result = mergeDocuments(base, local, remote)
+      expect(result.document.hosts[0]).toEqual({ ...remote.hosts[0], favorite: true })
+      expect(result.conflicts).toEqual(['hosts.h.connection'])
+    }
+  })
   it('round-trips terminal preferences, merges edits to separate colors, and canonicalizes imported pin sets', () => {
     const base = document()
     base.settings.terminalTheme = 'custom'
@@ -92,7 +103,7 @@ describe('server three-way merge', () => {
     const merged = mergeDocuments(base, local, remote)
     expect(merged.document.hosts[0]).toMatchObject({ favorite: true, note: 'new note', port: 1234 })
     expect(merged.document.settings.fontSize).toBe(15)
-    expect(merged.conflicts.sort()).toEqual(['hosts.h.port', 'settings.fontSize'])
+    expect(merged.conflicts.sort()).toEqual(['hosts.h.connection', 'settings.fontSize'])
     expect(mergeDocuments(base, local, merged.document).document).toEqual(merged.document)
   })
   it('deletes edited records and clears host references after identity deletion', () => {

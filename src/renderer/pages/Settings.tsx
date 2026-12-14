@@ -12,7 +12,7 @@ import type { Notify } from '../types'
 import { api, errorMessage, isDesktop } from '../api'
 import { Button, Field, PageHeader, Presence, Modal, formatBytes } from '../components/ui'
 
-export function SettingsPage({ workspace, update, notify, secureStorage, version, platform, active }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify; secureStorage: boolean; version: string; platform: string; active: boolean }) {
+export function SettingsPage({ workspace, update, notify, secureStorage, version, platform, active, rememberTabs, onRememberTabs }: { rememberTabs?: boolean; onRememberTabs?: (enabled: boolean) => void; workspace: Workspace; update: (w: Workspace) => void; notify: Notify; secureStorage: boolean; version: string; platform: string; active: boolean }) {
   const mac = platform === 'darwin'
   const [draft, setDraft] = useState<Partial<Workspace['settings']>>({})
   const [busy, setBusy] = useState(false), [syncBusy, setSyncBusy] = useState(false)
@@ -124,6 +124,7 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       <Field label="终端右键"><select value={settings.rightClickAction} onChange={e => setSettings({ ...settings, rightClickAction: e.target.value as typeof settings.rightClickAction })}><option value="menu">打开操作菜单</option><option value="paste">直接粘贴剪贴板</option></select></Field>
     </div></section>
     <section className="settings-section"><div className="settings-label"><SlidersHorizontal size={19} /><div><h3>连接与会话</h3></div></div><div className="settings-content">
+      {isDesktop && onRememberTabs && <label className="setting-toggle"><span><strong>启动时恢复会话布局</strong><small>仅在本机保留已保存主机的标签与分屏，不自动连接。</small></span><input type="checkbox" checked={rememberTabs} onChange={e => onRememberTabs(e.target.checked)} /></label>}
       <Field label="心跳间隔" hint="新连接生效。"><select value={settings.keepaliveInterval} onChange={e => setSettings({ ...settings, keepaliveInterval: Number(e.target.value) })}><option value={15}>15 秒</option><option value={30}>30 秒</option><option value={60}>60 秒</option><option value={120}>120 秒</option></select></Field>
       <label className="setting-toggle"><span><strong>关闭连接前确认</strong><small>关闭活动会话或退出应用时提示。</small></span><input type="checkbox" checked={settings.confirmClose} onChange={e => setSettings({ ...settings, confirmClose: e.target.checked })} /></label>
     </div></section>

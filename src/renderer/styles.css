@@ -212,6 +212,12 @@ kbd { font-family: var(--utility); font-size: 10px; font-weight: 400; color: var
 .boot-screen p { color: var(--muted); }
 
 .terminals { height: 100%; min-height: 0; }
+.restored-pane { min-height: 0; flex: 1; overflow: auto; }
+.restore-content { max-width: 100%; margin: auto; padding: 24px; text-align: center; overflow-wrap: anywhere; }
+.restore-content > svg { color: var(--brass); margin-bottom: 12px; }
+.restore-content h3 { font: 600 18px/1.4 var(--heading); }
+.restore-content p { color: var(--muted); margin: 8px 0 18px; font-size: 12px; }
+.restore-content .restore-warning { max-width: 420px; max-height: 85px; overflow: auto; white-space: pre-wrap; }
 .terminal-pane { height: 100%; position: relative; display: flex; flex-direction: column; background: var(--paper); }
 .terminal-toolbar { height: 53px; padding: 0 20px; flex: none; display: flex; align-items: center; justify-content: space-between; gap: 16px; border-bottom: 1px solid var(--line); }
 .connection-crumb { overflow: hidden; display: flex; gap: 10px; align-items: center; font-family: var(--mono); font-size: 10px; min-width: 0; }

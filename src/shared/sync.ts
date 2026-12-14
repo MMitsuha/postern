@@ -35,7 +35,9 @@ const syncCloudSchema = cloudSchema.omit({ hasPassword: true }).extend({
   password: z.string().max(10000)
 }).strict()
 
+export const syncVaultSchema = z.string().min(40).max(20 * 1024 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/)
 export const syncDocumentSchema = z.strictObject({
+  vault: syncVaultSchema.optional(),
   settings: syncSettingsSchema,
   hosts: z.array(hostSchema.strict()).max(5000),
   identities: z.array(syncIdentitySchema).max(1000),
@@ -43,6 +45,10 @@ export const syncDocumentSchema = z.strictObject({
   knownHosts: z.record(z.string().min(1).max(400), z.string().max(20000).transform(normalizeKnownHostPins)),
   cloud: syncCloudSchema
 }).superRefine((doc, ctx) => {
+  if (doc.vault && (doc.hosts.length || doc.identities.length || doc.snippets.length || Object.keys(doc.knownHosts).length ||
+      doc.cloud.password || doc.cloud.endpoint || doc.cloud.username || doc.cloud.lastBackup)) {
+    ctx.addIssue({ code: 'custom', message: '加密工作区不能同时包含明文记录。' })
+  }
   for (const key of ['hosts', 'identities', 'snippets'] as const) {
     if (new Set(doc[key].map(row => row.id)).size !== doc[key].length) {
       ctx.addIssue({ code: 'custom', path: [key], message: '同步数据中存在重复标识。' })

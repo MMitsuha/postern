@@ -26,6 +26,7 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
 }) {
   const [status, setStatus] = useState<SyncStatus | null>(null)
   const [endpoint, setEndpoint] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState('')
+  const [passphrase, setPassphrase] = useState('')
   const [authMode, setAuthMode] = useState<'login' | 'register'>('login')
   const [busy, setBusy] = useState(false), [error, setError] = useState(''), [message, setMessage] = useState('')
   const [checked, setChecked] = useState<{ endpoint: string; info: SyncServerInfo } | null>(null)
@@ -33,7 +34,8 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
   const hasConsole = info?.protocol === 2 || (status?.protocol === 2 && status.endpoint === endpoint.trim())
   const registrationClosed = info?.protocol === 2 && !info.registrationOpen
   const registering = authMode === 'register'
-  const usesHttp = URL.canParse(endpoint) && new URL(endpoint).protocol === 'http:'
+  const url = URL.canParse(endpoint) ? new URL(endpoint) : undefined
+  const insecure = url?.protocol === 'http:' && !['localhost', '127.0.0.1', '[::1]'].includes(url.hostname)
 
   function showAccount(next: SyncStatus) {
     setStatus(next)
@@ -69,9 +71,10 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
     setMessage('')
     try {
       if (operation === 'login' || operation === 'register') {
-        const credentials = { endpoint: endpoint.trim(), username: username.trim(), password }
+        const credentials = { endpoint: endpoint.trim(), username: username.trim(), password, passphrase }
         showAccount(operation === 'register' ? await api.syncRegister(credentials) : await api.syncLogin(credentials))
         setPassword('')
+        setPassphrase('')
         setAuthMode('login')
         if (operation === 'register') setMessage('账号已创建并登录。')
       } else if (operation === 'logout') {
@@ -113,10 +116,13 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
 
   function submitAccount(event: FormEvent) {
     event.preventDefault()
+    if (insecure) return
+    if (password === passphrase) { setError('同步口令不能与账号密码相同。'); return }
     void perform(authMode)
   }
 
   function switchAuthMode() {
+    setPassphrase('')
     setAuthMode(registering ? 'login' : 'register')
     setPassword('')
     setError('')
@@ -126,8 +132,8 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
   return <section className="settings-section" aria-labelledby="sync-heading">
     <div className="settings-label"><RefreshCw size={19} /><h3 id="sync-heading">配置同步</h3></div>
     <div className="settings-content sync-settings">
-      <p>登录后，主机、身份、已保存的私钥与密码、信任指纹、命令片段、偏好和 WebDAV 配置会自动同步。保存更改后，同账号的在线设备会立即更新。服务器会解密并合并这些数据，请使用你信任的服务器。</p>
-      {usesHttp && <p className="form-error" role="alert"><strong>HTTP 明文传输。</strong>网络中的其他人可能读取你的账号密码、登录令牌和 SSH 私钥，也可能篡改同步数据。建议使用 HTTPS。</p>}
+      <p>工作区在本机加密后同步，包含私钥、密码和信任指纹。升级前的历史版本仍由原服务器密钥保护。</p>
+      {insecure && <p className="form-error" role="alert">非本机同步服务器必须使用 HTTPS。</p>}
       {status?.loggedIn ? <>
         <div className="sync-account"><strong>{status.username}</strong><span>{status.endpoint}</span>{status.deviceName && <span>本机设备 · {status.deviceName}</span>}</div>
         <p>{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '正在进行首次同步…'}</p>
@@ -139,16 +145,19 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
         {unsaved && <p>请先保存上方已修改的偏好设置。</p>}
       </> : status && <form onSubmit={submitAccount}>
         <Field label="同步服务器地址"><input type="url" placeholder="https://sync.example.com" required maxLength={2000} value={endpoint} disabled={busy} onChange={e => { setEndpoint(e.target.value); setChecked(null); setMessage(''); setError('') }} /></Field>
-        <div className="sync-actions"><Button type="button" disabled={busy || !endpoint.trim()} onClick={() => void inspect()}>检查服务器</Button>{consoleButton}</div>
-        {info && <p role="status">{info.protocol === 1 ? '未检测到 Web 控制台。如果这是旧版同步服务，仍可尝试登录。' : registrationClosed ? '已连接，公开注册已关闭。请使用已有账号登录。' : '已连接，服务器允许注册新账号。'}</p>}
+        <div className="sync-actions"><Button type="button" disabled={busy || insecure || !endpoint.trim()} onClick={() => void inspect()}>检查服务器</Button>{consoleButton}</div>
+        {info && <p role="status">{info.protocol === 1 ? '此服务需要升级后才能使用加密同步。' : registrationClosed ? '已连接，公开注册已关闭。请使用已有账号登录。' : '已连接，服务器允许注册新账号。'}</p>}
         <div className="form-grid">
           <Field label="用户名"><input required maxLength={syncUsernameLimit} autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
           <Field label="账号密码" hint={registering ? `注册密码至少需要 ${syncRegistrationPasswordMin} 个字符。` : undefined}>
             <input required type="password" minLength={registering ? syncRegistrationPasswordMin : undefined} maxLength={syncPasswordLimit} autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} />
           </Field>
         </div>
+        <Field label="同步口令" hint="至少 12 个字符，须与账号密码不同。首次使用时设定，各设备共用，遗失无法找回。">
+          <input required type="password" minLength={12} maxLength={syncPasswordLimit} autoComplete="off" value={passphrase} onChange={e => setPassphrase(e.target.value)} />
+        </Field>
         <div className="sync-actions">
-          <Button type="submit" busy={busy}>{registering ? '注册并登录' : '登录同步服务器'}</Button>
+          <Button type="submit" disabled={insecure} busy={busy}>{registering ? '注册并登录' : '登录同步服务器'}</Button>
           <Button type="button" variant="ghost" disabled={busy || registrationClosed} onClick={switchAuthMode}>{registering ? '返回登录' : '注册新账号'}</Button>
         </div>
       </form>}

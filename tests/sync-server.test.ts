@@ -58,6 +58,15 @@ describe('authenticated sync service', () => {
   })
   afterEach(async () => { await stop(); rmSync(directory, { recursive: true, force: true }) })
 
+  it('rejects stale encrypted writes, plaintext downgrades and plaintext restores', async () => {
+    await sync(null, document())
+    const encrypted = { ...document(), vault: 'a'.repeat(80) }
+    expect((await sync(1, encrypted)).revision).toBe(2)
+    expect((await post('sync', { baseRevision: 1, document: encrypted }, token)).status).toBe(409)
+    expect((await post('sync', { baseRevision: 2, document: document() }, token)).status).toBe(409)
+    expect(() => service!.store.restore(1, 1, 2)).toThrow(/加密/)
+  })
+
   it('answers unauthenticated health probes without returning sync data', async () => {
     const response = await fetch(url + '/healthz')
     expect(response.status).toBe(204)

@@ -13,7 +13,7 @@ import ssh2 from 'ssh2'
 
 const scratch = await mkdtemp(join(tmpdir(), 'postern-sync-smoke-'))
 const password = () => randomBytes(24).toString('hex')
-const accountPassword = password(), sshPassword = password(), passphrase = password(), davPassword = password()
+const vaultPassphrase = password(), accountPassword = password(), sshPassword = password(), passphrase = password(), davPassword = password()
 const profileA = join(scratch, 'device-a'), profileB = join(scratch, 'device-b')
 const cli = '.cache/sync-server/sync.mjs'
 const serviceEnv = { ...process.env, MYSSH_SYNC_DIR: join(scratch, 'server'), MYSSH_SYNC_PORT: '0' }
@@ -76,12 +76,15 @@ async function desktop(profile, allowTrust) {
 async function authenticate(page, endpoint, action) {
   await page.getByRole('link', { name: '偏好设置', exact: true }).click()
   if (action === 'register') await page.getByRole('button', { name: '注册新账号' }).click()
-  await page.getByLabel('同步服务器地址', { exact: true }).fill(endpoint)
-  await page.getByText('HTTP 明文传输。', { exact: true }).waitFor()
+  const address = page.getByLabel('同步服务器地址', { exact: true })
+  await address.fill('http://sync.example')
+  assert.ok(await page.getByRole('button', { name: '检查服务器' }).isDisabled())
+  await address.fill(endpoint)
   await page.getByRole('button', { name: '检查服务器' }).click()
   await page.getByRole('button', { name: '打开 Web 控制台' }).waitFor()
   await page.getByLabel('用户名', { exact: true }).fill('sync-test')
   await page.getByLabel('账号密码', { exact: true }).fill(accountPassword)
+  await page.getByLabel('同步口令', { exact: true }).fill(vaultPassphrase)
   await page.getByRole('button', { name: action === 'register' ? '注册并登录' : '登录同步服务器' }).click()
   await page.getByRole('button', { name: '立即同步' }).waitFor()
 }
@@ -245,7 +248,7 @@ try {
       response: options?.title === '选择同步工作区' ? 1 : 0, checkboxChecked: false
     })
   })
-  await page.evaluate(input => window.postern.syncRegister(input), { endpoint, username: 'separate', password: accountPassword })
+  await page.evaluate(input => window.postern.syncRegister(input), { endpoint, username: 'separate', password: accountPassword, passphrase: vaultPassphrase })
   await expect.poll(() => page.evaluate(async () => (await window.postern.syncStatus()).revision)).toBe(1)
   const isolated = await page.evaluate(async () => (await window.postern.initialize()).workspace)
   assert.deepEqual(isolated.hosts, [])

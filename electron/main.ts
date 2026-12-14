@@ -23,7 +23,7 @@ import { planSshImport } from '../src/shared/ssh-import'
 import { parseKnownHosts } from '../src/shared/known-hosts'
 import { applyHostEdit, applySnippetEdit, sameIdentity } from '../src/shared/edit'
 import { terminalInputLimit } from '../src/shared/terminal-input'
-import { hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
+import { maxFileSelection, hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
 import type { KnownHost } from '../src/shared/api'
 
 declare const __POSTERN_UPDATE_URL__: string
@@ -62,8 +62,8 @@ const idSchema = z.string().min(1).max(100)
 const remotePath = z.string().min(1).max(4096).refine(value => !value.includes('\0'))
 const pathInput = z.object({ sessionId: idSchema, path: remotePath })
 const renameInput = z.object({ sessionId: idSchema, from: remotePath, to: remotePath })
-const removeInput = z.object({ sessionId: idSchema, paths: z.array(remotePath).min(1).max(100) })
-const downloadInput = z.object({ sessionId: idSchema, paths: z.array(remotePath).min(1).max(100) })
+const removeInput = z.object({ sessionId: idSchema, paths: z.array(remotePath).min(1).max(maxFileSelection) })
+const downloadInput = z.object({ sessionId: idSchema, paths: z.array(remotePath).min(1).max(maxFileSelection) })
 const promptInput = z.object({ sessionId: idSchema, requestId: idSchema, responses: z.array(z.string().max(10000)).max(16) })
 const backupInput = z.object({ passphrase: z.string().min(12).max(1024), target: z.enum(['cloud', 'file']) })
 const restoreInput = z.object({ passphrase: z.string().min(1).max(1024), source: z.enum(['cloud', 'file']) })
@@ -152,6 +152,7 @@ function buildMenu(): Menu {
     label: '文件',
     submenu: [
       { label: '新建主机', accelerator: isMac ? 'Cmd+N' : 'Ctrl+Shift+N', click: () => sendCommand('new-host') },
+      { label: '快速连接', accelerator: isMac ? 'Cmd+T' : 'Ctrl+Shift+T', click: () => sendCommand('quick-connect') },
       { label: '导入 OpenSSH 配置…', click: () => sendCommand('import-ssh-config') },
       { label: '导入 known_hosts…', click: () => sendCommand('import-known-hosts') },
       { type: 'separator' },
@@ -512,7 +513,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback(webContents === win?.webContents && permission === 'clipboard-sanitized-write'))
   session.defaultSession.setPermissionCheckHandler((webContents, permission) => webContents === win?.webContents && permission === 'clipboard-sanitized-write')
   store = new Store()
-  await store.load()
+  await store.load(true)
   store.startAutoSync(event => {
     if (event.type === 'switched') {
       transfers.cancelAll()

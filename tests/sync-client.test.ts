@@ -93,6 +93,76 @@ it('keeps credentials out of the renderer and persists merged secret material wi
     for (const sensitive of [login.password, token, 'ssh-only-fixture', 'dav-only-fixture']) expect(view).not.toContain(sensitive)
 })
 
+it('encrypts the entire wire document, reopens it on another device and rejects wrong passphrases', async () => {
+  const credentials = { ...login, passphrase: 'independent-vault-phrase' }
+  const session = { token: 'a'.repeat(64), protocol: 2, workspaceId: 'b'.repeat(32), vault: true }
+  let revision = 0, document: any
+  request.mockImplementation(async (url, init) => {
+    const path = new URL(String(url)).pathname
+    const body = JSON.parse(String(init!.body))
+    if (path.endsWith('/logout')) return new Response(null, { status: 204 })
+    if (path.endsWith('/login')) return Response.json(session)
+    if (path.endsWith('/pull') && body.revision === revision) return new Response(null, { status: 204 })
+    if (path.endsWith('/push')) {
+      if (body.baseRevision !== (revision || null)) return new Response(null, { status: 409 })
+      document = body.document
+      revision++
+    }
+    return Response.json({ revision, document, conflicts: [] })
+  })
+  await store.syncLogin(credentials)
+  await store.createIdentity({ kind: 'password', name: 'secret-label', username: 'u', password: 'fixture-sensitive', keyType: 'ed25519' })
+  await store.syncRun()
+  expect(JSON.stringify(request.mock.calls)).not.toMatch(/secret-label|fixture-sensitive|independent-vault-phrase/)
+  expect(document.vault).toBeTruthy()
+  const second = new Store(join(dir, 'second'))
+  await second.load()
+  await expect(second.syncLogin({ ...credentials, passphrase: 'wrong-passphrase' })).rejects.toThrow(/口令/)
+  expect(second.syncStatus().loggedIn).toBe(false)
+  await second.syncLogin(credentials)
+  await second.syncRun()
+  expect(second.secrets[second.workspace.identities[0].id].password).toBe('fixture-sensitive')
+  const reloaded = new Store(dir)
+  await reloaded.load()
+  await reloaded.transaction(() => { reloaded.workspace.settings.fontSize = 21 })
+  await second.transaction(() => { second.workspace.settings.lineHeight = 1.9 })
+  await second.syncRun()
+  await reloaded.syncRun()
+  await second.syncRun()
+  expect(second.workspace.settings).toMatchObject({ fontSize: 21, lineHeight: 1.9 })
+  expect(JSON.stringify(request.mock.calls)).not.toMatch(/secret-label|fixture-sensitive|independent-vault-phrase/)
+})
+
+it('migrates a stale legacy device with a recovery copy and only retries ciphertext', async () => {
+  await signIn()
+  await store.transaction(() => { store.workspace.snippets.push({ id: 's', group: '', name: 'retired', command: 'fixture-old' }) })
+  request.mockImplementationOnce(async (_url, init) => Response.json({ revision: 1, conflicts: [], document: JSON.parse(String(init!.body)).document }))
+  await store.syncRun()
+  const upgraded = new Store(dir)
+  await upgraded.load(true)
+  expect(upgraded.syncStatus().loggedIn).toBe(false)
+  request.mockReset()
+  const latest = { snippets: [], hosts: [], settings: createWorkspace().settings, identities: [], knownHosts: {}, cloud: { endpoint: '', username: '', password: '', lastBackup: '' } }
+  request.mockResolvedValueOnce(Response.json({ ...v2Session, vault: true }))
+    .mockResolvedValueOnce(Response.json({ revision: 2, conflicts: [], document: latest }))
+  await upgraded.syncLogin({ ...login, passphrase: 'independent-vault-phrase' }, async () => 'separate')
+  expect(upgraded.workspace.snippets).toEqual([])
+  expect((await readdir(dir)).some(name => name.startsWith('workspace.json.before-switch-'))).toBe(true)
+  await upgraded.transaction(() => { upgraded.workspace.snippets.push({ id: 'new', group: '', name: 'private', command: 'fixture-new' }) })
+  request.mockResolvedValueOnce(new Response(null, { status: 204 })).mockRejectedValueOnce(new Error('lost acknowledgement'))
+  await expect(upgraded.syncRun()).rejects.toThrow()
+  const lost = String(request.mock.calls.at(-1)![1]!.body)
+  expect(JSON.parse(lost).document.vault).toBeTruthy()
+  expect(lost).not.toContain('fixture-new')
+  const restarted = new Store(dir)
+  await restarted.load(true)
+  request.mockResolvedValueOnce(Response.json({ revision: 3, document: JSON.parse(lost).document, conflicts: [] }))
+    .mockResolvedValueOnce(new Response(null, { status: 204 }))
+  await restarted.syncRun()
+  expect(request.mock.calls.at(-2)![1]!.body).toBe(lost)
+  expect(restarted.syncStatus().revision).toBe(3)
+})
+
 it('clears expired tokens on disk without discarding the prior revision', async () => {
   await signIn()
   request.mockImplementationOnce(async (_url, init) => Response.json({ document: JSON.parse(init!.body as string).document, revision: 2, conflicts: [] }))
@@ -104,8 +174,8 @@ it('clears expired tokens on disk without discarding the prior revision', async 
   expect(reloaded.syncStatus()).toMatchObject({ loggedIn: false, revision: 2 })
 })
 
-it.each([['syncLogin', 'login', 200], ['syncRegister', 'register', 201]] as const)('allows remote HTTP for %s and keeps the session token private', async (method, route, status) => {
-  const endpoint = 'http://sync.example.org:8787/path'
+it.each([['syncLogin', 'login', 200], ['syncRegister', 'register', 201]] as const)('uses HTTPS for %s and keeps the session token private', async (method, route, status) => {
+  const endpoint = 'https://sync.example.org:8787/path'
   request.mockResolvedValueOnce(Response.json({ token }, { status }))
   const account = await store[method]({ ...login, endpoint: endpoint + '/' })
   expect(request).toHaveBeenCalledWith(endpoint + '/v1/' + route, expect.objectContaining({
@@ -117,7 +187,7 @@ it.each([['syncLogin', 'login', 200], ['syncRegister', 'register', 201]] as cons
   expect(reloaded.syncStatus()).toEqual(account)
 })
 
-it.each(['ftp://example.org', 'not a URL', 'http://user:pass@example.org', 'http://example.org/?token=secret', 'https://example.org/#fragment'])('rejects unsafe sync URL %s before sending credentials', async endpoint => {
+it.each(['http://sync.example.org:8787/path', 'http://localhost.example.org', 'ftp://example.org', 'not a URL', 'http://user:pass@example.org', 'http://example.org/?token=secret', 'https://example.org/#fragment'])('rejects unsafe sync URL %s before sending credentials', async endpoint => {
   await expect(store.syncLogin({ ...login, endpoint })).rejects.toThrow()
   await expect(store.syncRegister({ ...login, endpoint })).rejects.toThrow()
   expect(request).not.toHaveBeenCalled()

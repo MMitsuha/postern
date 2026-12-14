@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { planSshImport } from '../src/shared/ssh-import'
-import type { OpenSshHost } from '../src/shared/ssh-config'
+import { parseSshConfig, type OpenSshHost } from '../src/shared/ssh-config'
 import type { Host } from '../src/shared/schema'
 
 const entry = (alias: string, overrides: Partial<OpenSshHost> = {}): OpenSshHost => ({
@@ -34,10 +34,11 @@ describe('OpenSSH import planning', () => {
       entry('wrong-port', { proxyJump: 'jump:22' }),
       entry('wrong-both', { proxyJump: 'other@jump:2222' })
     ], [], factory())
-    expect(plan.hosts.map(host => host.proxyJumpId)).toEqual(['', '', '', ''])
+    expect(plan.hosts.map(host => host.name)).toEqual(['jump'])
+    expect(plan.skipped).toBe(3)
     expect(plan.warnings).toHaveLength(3)
     for (const requested of ['admin@jump', 'jump:22', 'other@jump:2222']) {
-      expect(plan.warnings.some(line => line.includes(requested) && line.includes('直连'))).toBe(true)
+      expect(plan.warnings.some(line => line.includes(requested) && line.includes('跳过'))).toBe(true)
     }
   })
   it('resolves matching aliases across imported and existing hosts using only explicit constraints', () => {
@@ -60,7 +61,8 @@ describe('OpenSSH import planning', () => {
       entry('missing', { proxyJump: 'nowhere' }),
       entry('self', { proxyJump: 'self' })
     ], [], factory())
-    expect(plan.hosts.map(host => host.proxyJumpId)).toEqual(['', ''])
+    expect(plan.hosts).toEqual([])
+    expect(plan.skipped).toBe(2)
     expect(plan.warnings).toHaveLength(2)
   })
   it('breaks a cycle introduced by imported hosts', () => {
@@ -68,18 +70,35 @@ describe('OpenSSH import planning', () => {
       entry('a', { proxyJump: 'b' }),
       entry('b', { proxyJump: 'a' })
     ], [], factory())
-    const byName = Object.fromEntries(plan.hosts.map(host => [host.name, host]))
-    expect(byName.a.proxyJumpId).toBe('')
-    expect(byName.b.proxyJumpId).toBe(byName.a.id)
+    expect(plan.hosts).toEqual([])
     expect(plan.warnings.some(line => line.includes('循环'))).toBe(true)
   })
-  it('warns about multi-hop ProxyJump and keeps only the first segment', () => {
+  it('does not replace an explicitly requested path with the intermediate host’s own route', () => {
+    const plan = planSshImport([entry('app', { proxyJump: 'jump,edge' }), entry('jump'), entry('edge', { proxyJump: 'other' }), entry('other')], [], factory())
+    const byName = Object.fromEntries(plan.hosts.map(host => [host.name, host]))
+    expect(byName.edge.proxyJumpId).toBe(byName.other.id)
+    expect(plan.hosts.find(h => h.id === byName.app.proxyJumpId)?.proxyJumpId).toBe(byName.jump.id)
+  })
+  it('skips unsupported ProxyCommand routes instead of connecting directly', () => {
+    const parsed = parseSshConfig('Host app\n ProxyCommand example %h\nHost safe\n ProxyCommand none')
+    const result = planSshImport(parsed.hosts, [], factory())
+    expect(result.hosts.map(h => h.name)).toEqual(['safe'])
+    expect(result.skipped).toBe(1)
+  })
+  it('preserves all hops without changing the standalone gateway', () => {
     const plan = planSshImport([
       entry('jump'), entry('edge'),
       entry('app', { proxyJump: 'jump,edge' })
     ], [], factory())
     const byName = Object.fromEntries(plan.hosts.map(host => [host.name, host]))
-    expect(byName.app.proxyJumpId).toBe(byName.jump.id)
-    expect(plan.warnings.some(line => line.includes('多段'))).toBe(true)
+    expect(byName.edge.proxyJumpId).toBe('')
+    expect(plan.hosts.find(h => h.id === byName.app.proxyJumpId)).toMatchObject({
+      address: 'edge.example.com', proxyJumpId: byName.jump.id
+    })
+  })
+  it('does not fall back to direct connections through an unresolved gateway', () => {
+    const plan = planSshImport([entry('app', { proxyJump: 'edge' }), entry('edge', { proxyJump: 'missing' })], [], factory())
+    expect(plan.hosts).toEqual([])
+    expect(plan.skipped).toBe(2)
   })
 })

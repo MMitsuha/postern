@@ -1,6 +1,8 @@
 import { z } from 'zod'
 import { removeLegacyExamples } from './migrations'
 
+export const maxFileSelection = 100
+export const maxChainLength = 6
 const id = z.string().min(1).max(100)
 export const addressPattern = /^[a-zA-Z0-9.:%_\-]+$/
 const address = z.string().trim().min(1).max(253).regex(addressPattern, '请输入主机名或 IP 地址')
@@ -104,7 +106,25 @@ export function sameConnectionTarget(a: ConnectionTarget, b: ConnectionTarget) {
   return a.address === b.address && a.port === b.port && a.username === b.username && a.identityId === b.identityId &&
     a.proxyJumpId === b.proxyJumpId && a.agentForward === b.agentForward && a.startupCommand === b.startupCommand
 }
-export const connectSchema = z.object({ sessionId: id, hostId: id, expectedTarget: targetSchema.optional(), password: z.string().max(10000).optional(), cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) })
+const hostname = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i
+const ipv4 = z.ipv4(), ipv6 = z.ipv6()
+export const quickTargetSchema = z.strictObject({
+  address: address.refine(value => {
+    if (value.includes(':')) return ipv6.safeParse(value).success
+    if (/^[\d.]+$/.test(value)) return ipv4.safeParse(value).success
+    return value.replace(/\.$/, '').split('.').every(label => hostname.test(label))
+  }, '请输入有效的主机名或 IP 地址。'),
+  port: servicePort, username: hostSchema.shape.username, identityId: hostSchema.shape.identityId
+})
+export type QuickTarget = z.infer<typeof quickTargetSchema>
+const sessionFields = {
+  sessionId: id, password: z.string().max(10000).optional(),
+  cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300)
+}
+export const connectSchema = z.union([
+  z.strictObject({ ...sessionFields, hostId: id, transportOnly: z.boolean().optional(), expectedTarget: targetSchema.optional() }),
+  z.strictObject({ ...sessionFields, quickTarget: quickTargetSchema })
+])
 export const forwardSchema = z.discriminatedUnion('kind', [
   z.object({ kind: z.literal('local'), sessionId: id, localPort, remoteHost: address, remotePort: servicePort }),
   z.object({

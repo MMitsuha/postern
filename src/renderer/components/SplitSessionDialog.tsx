@@ -5,6 +5,7 @@ import { Button, Field, Modal } from './ui'
 export type SplitPair = [string, string]
 
 const statusLabel: Record<Session['status'], string> = {
+  restored: '待连接',
   connected: '已连接',
   connecting: '连接中',
   closed: '已断开',

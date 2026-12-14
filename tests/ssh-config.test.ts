@@ -2,6 +2,10 @@ import { describe, expect, it } from 'vitest'
 import { parseSshConfig } from '../src/shared/ssh-config'
 
 describe('OpenSSH config parsing', () => {
+  it('takes the first matching value even within a block and fills later defaults', () => {
+    const parsed = parseSshConfig('Host *\n User shared\nHost app\n User deploy\n Port 2200\n Port 2201\nHost *\n ProxyJump gateway')
+    expect(parsed.hosts[0]).toMatchObject({ username: 'shared', port: 2200, proxyJump: 'gateway' })
+  })
   it('reads aliases, wildcard defaults, quoting, key=value and ProxyJump', () => {
     const parsed = parseSshConfig(`
 # Global wildcard defaults
@@ -35,13 +39,13 @@ Match host internal
   User skipped
 `, { defaultUsername: 'fallback' })
     const byAlias = Object.fromEntries(parsed.hosts.map(host => [host.alias, host]))
-    expect(byAlias.web).toEqual({ alias: 'web', address: '10.0.0.10', port: 2222, username: 'admin', identityFile: '~/.ssh/id_ed25519', proxyJump: 'bastion' })
+    expect(byAlias.web).toEqual({ alias: 'web', address: '10.0.0.10', port: 2222, username: 'deploy', identityFile: '~/.ssh/id_ed25519', proxyJump: 'bastion' })
     expect(byAlias.db.address).toBe('10.0.0.10')
-    expect(byAlias.bastion).toEqual({ alias: 'bastion', address: 'jump.example.com', port: 2200, username: 'jumper', identityFile: '', proxyJump: '' })
+    expect(byAlias.bastion).toEqual({ alias: 'bastion', address: 'jump.example.com', port: 2222, username: 'deploy', identityFile: '', proxyJump: '' })
     expect(byAlias.quoted.address).toBe('example.org')
     expect(byAlias.quoted.identityFile).toBe('/path/with space/key')
     expect(byAlias.equals.address).toBe('equal.example.com')
-    expect(byAlias.equals.port).toBe(2201)
+    expect(byAlias.equals.port).toBe(2222)
     expect(byAlias.equals.username).toBe('deploy')
     expect(parsed.warnings.some(line => line.includes('通配主机'))).toBe(true)
     expect(parsed.warnings.some(line => line.includes('Match'))).toBe(true)

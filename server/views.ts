@@ -58,7 +58,7 @@ export function signInView(register: boolean, open: boolean, csrf: string, state
       <h2>连接桌面客户端</h2>
       <p>打开 Postern 的「偏好设置 → 配置同步」，填写本服务的地址，再使用同一账号登录。</p>
       <p>登录后可以在这里查看工作区版本、恢复历史记录，或撤销设备的访问权限。</p>
-      ${state.secure ? '' : '<p class="warning">当前使用 HTTP，密码与同步凭据将以明文传输。</p>'}
+      ${state.secure ? '' : '<p class="warning">当前使用 HTTP，账号密码和登录令牌将以明文传输。</p>'}
     </aside></div>`, undefined, '', undefined, state.notice)
 }
 export function overviewView(revision: number, sessions: number, latest?: HistoryRow) {

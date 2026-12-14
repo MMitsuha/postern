@@ -14,6 +14,7 @@ interface CollectionProps {
   selected: string
   select: (id: string) => void
   connect: (host: Host) => void
+  quickConnect?: () => void
   add: () => void
   importConfig?: () => void
   edit: (host: Host) => void
@@ -40,7 +41,7 @@ function visibleHosts(hosts: Host[], favoritesOnly: boolean, group: string, quer
   return sortByName ? matches.sort((a, b) => a.name.localeCompare(b.name)) : matches
 }
 
-export function Collection({ workspace, shell, selected, select, connect, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu }: CollectionProps) {
+export function Collection({ workspace, shell, selected, select, connect, quickConnect, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu }: CollectionProps) {
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [group, setGroup] = useState('')
   const [query, setQuery] = useState('')
@@ -90,7 +91,10 @@ export function Collection({ workspace, shell, selected, select, connect, add, i
             <span><Cable size={14} />{connectedCount} 台已连接</span>
           </div>
         </div>
-        {(workspace.hosts.length > 0 || filtering) && <Button variant="primary" onClick={add}><Plus size={16} />添加主机</Button>}
+        <div className="header-actions">
+          {quickConnect && <Button onClick={quickConnect}><TerminalSquare size={16} />快速连接</Button>}
+          {(workspace.hosts.length > 0 || filtering) && <Button variant="primary" onClick={add}><Plus size={16} />添加主机</Button>}
+        </div>
       </header>
       <div className="host-inventory">
         <div className="collection-tools">

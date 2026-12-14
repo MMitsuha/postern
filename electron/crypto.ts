@@ -1,6 +1,8 @@
 import { createCipheriv, createDecipheriv, randomBytes, scrypt } from 'node:crypto'
 import { z } from 'zod'
 import { backupSchema, type Backup } from '../src/shared/schema'
+import { syncDocumentSchema, type SyncDocument } from '../src/shared/sync'
+import { createWorkspace } from '../src/shared/defaults'
 
 const MAX_BACKUP_BYTES = 20 * 1024 * 1024
 const aad = Buffer.from('postern-vault:1:scrypt:aes-256-gcm')
@@ -11,6 +13,42 @@ const envelopeSchema = z.object({
 })
 function deriveKey(passphrase: string, salt: Buffer): Promise<Buffer> {
   return new Promise((resolve, reject) => scrypt(passphrase, salt, 32, { N: 32768, r: 8, p: 1, maxmem: 64 * 1024 * 1024 }, (error, key) => error ? reject(error) : resolve(key)))
+}
+
+const syncContext = Buffer.from('postern-sync:1:scrypt:aes-256-gcm')
+export async function deriveSyncKey(passphrase: string, workspaceId: string) {
+  const key = await deriveKey(passphrase, Buffer.concat([syncContext, Buffer.from(workspaceId, 'hex')]))
+  try { return key.toString('hex') } finally { key.fill(0) }
+}
+
+// Only a neutral envelope travels through the existing revision protocol.
+export function encryptedDocument(vault: string): SyncDocument {
+  return {
+    vault, hosts: [], identities: [], snippets: [], settings: createWorkspace().settings,
+    knownHosts: {}, cloud: { endpoint: '', username: '', password: '', lastBackup: '' }
+  }
+}
+
+export function sealWorkspace(document: SyncDocument, key: string): string {
+  const iv = randomBytes(12)
+  const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)
+  cipher.setAAD(syncContext)
+  const contents = cipher.update(JSON.stringify(document), 'utf8')
+  return Buffer.concat([iv, contents, cipher.final(), cipher.getAuthTag()]).toString('base64')
+}
+
+export function openWorkspace(document: SyncDocument, key: string): SyncDocument {
+  if (!document.vault) throw new Error('服务器未返回加密的工作区，已停止同步。')
+  const data = Buffer.from(document.vault, 'base64')
+  try {
+    const decipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), data.subarray(0, 12))
+    decipher.setAAD(syncContext)
+    decipher.setAuthTag(data.subarray(-16))
+    const plaintext = Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()])
+    const result = syncDocumentSchema.parse(JSON.parse(plaintext.toString('utf8')))
+    if (!result.vault) return result
+  } catch { /* Do not expose decrypted values or parser diagnostics. */ }
+  throw new Error('同步口令错误，或加密的工作区已损坏。')
 }
 export async function encryptBackup(payload: Backup, passphrase: string): Promise<string> {
   if (passphrase.length < 12 || passphrase.length > 1024) throw new Error('备份口令需要 12–1024 个字符。')

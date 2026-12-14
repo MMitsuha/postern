@@ -8,11 +8,12 @@ export type OpenSshHost = {
   username: string
   identityFile: string
   proxyJump: string
+  unsupportedProxy?: boolean
 }
 
 export type OpenSshConfig = { hosts: OpenSshHost[]; warnings: string[] }
 
-type Directives = { hostName?: string; port?: number; user?: string; identityFile?: string; proxyJump?: string }
+type Directives = { hostName?: string; port?: number; user?: string; identityFile?: string; proxyJump?: string; unsupportedProxy?: boolean }
 
 function tokens(line: string): string[] {
   const result: string[] = []
@@ -59,9 +60,8 @@ function isConcrete(alias: string): boolean {
 export function parseSshConfig(text: string, options: { defaultUsername?: string } = {}): OpenSshConfig {
   const warnings: string[] = []
   const defaults: Directives = {}
-  const wildcardDefaults: Directives = {}
-  const blocks: { aliases: string[]; directives: Directives }[] = []
-  let target: Directives | null = defaults
+  const aliases = new Map<string, { alias: string; directives: Directives }>()
+  let targets: Directives[] = [defaults]
 
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = stripComment(raw).trim()
@@ -71,23 +71,33 @@ export function parseSshConfig(text: string, options: { defaultUsername?: string
     const keyword = prefix[1].toLowerCase()
     const parts = tokens(line.slice(prefix[0].length))
     if (keyword === 'host') {
-      const aliases = parts.filter(isConcrete)
-      const wildcards = parts.filter(alias => !isConcrete(alias))
-      const universal = wildcards.length === 1 && wildcards[0] === '*'
-      if (wildcards.length && !universal) warnings.push(`第 ${index + 1} 行的通配主机“${wildcards.join(', ')}”不会被导入。`)
-      if (aliases.length) {
-        target = {}
-        blocks.push({ aliases, directives: target })
-      } else {
-        target = universal ? wildcardDefaults : null
+      const patterns = parts.filter(alias => !isConcrete(alias) && alias !== '*')
+      if (patterns.length) warnings.push(`第 ${index + 1} 行的通配主机“${patterns.join(', ')}”不会被导入。`)
+      targets = []
+      for (const alias of parts.filter(isConcrete)) {
+        const key = alias.toLowerCase()
+        if (aliases.has(key)) warnings.push(`主机别名“${alias}”重复出现，仅补充未指定的字段。`)
+        else aliases.set(key, { alias, directives: { ...defaults } })
+        targets.push(aliases.get(key)!.directives)
+      }
+      if (parts.includes('*') && !patterns.length) targets = [defaults, ...Array.from(aliases.values(), entry => entry.directives)]
+      return
+    }
+    if (keyword === 'match') { targets = []; warnings.push(`第 ${index + 1} 行的 Match 条件块不会被导入。`); return }
+    if (!targets.length) return
+    if (keyword === 'include') { warnings.push(`第 ${index + 1} 行的 Include 未被展开，请单独导入该文件。`); return }
+    if (keyword === 'proxycommand') {
+      const unsupported = parts.join(' ').toLowerCase() !== 'none'
+      if (unsupported) warnings.push(`第 ${index + 1} 行的 ProxyCommand 不受支持，相关主机将跳过。`)
+      for (const target of targets) {
+        if (target.proxyJump !== undefined) continue
+        target.proxyJump = ''
+        target.unsupportedProxy = unsupported
       }
       return
     }
-    if (keyword === 'match') { target = null; warnings.push(`第 ${index + 1} 行的 Match 条件块不会被导入。`); return }
-    if (!target) return
-    if (keyword === 'include') { warnings.push(`第 ${index + 1} 行的 Include 未被展开，请单独导入该文件。`); return }
-    if (keyword === 'proxycommand') { warnings.push(`第 ${index + 1} 行的 ProxyCommand 不受支持，导入后需要手动设置跳板机。`); return }
     const value = parts.join(' ')
+    const target: Directives = {}
     if (keyword === 'hostname' && value) target.hostName = value
     else if (keyword === 'user' && value) target.user = value
     else if (keyword === 'identityfile' && value) target.identityFile = value
@@ -96,25 +106,18 @@ export function parseSshConfig(text: string, options: { defaultUsername?: string
       const port = parsePort(value, warnings, index + 1)
       if (port !== undefined) target.port = port
     }
+    // OpenSSH uses the first matching value, including globals before a Host block.
+    for (const destination of targets) {
+      Object.assign(destination, { ...target, ...destination })
+    }
   })
 
-  const hosts: OpenSshHost[] = []
-  const seen = new Set<string>()
-  for (const block of blocks) {
-    for (const alias of block.aliases) {
-      if (seen.has(alias.toLowerCase())) { warnings.push(`主机别名“${alias}”重复出现，只保留第一条。`); continue }
-      seen.add(alias.toLowerCase())
-      const merged = { ...defaults, ...wildcardDefaults, ...block.directives }
-      hosts.push({
-        alias,
-        address: merged.hostName || alias,
-        port: merged.port ?? 22,
-        username: merged.user || options.defaultUsername || 'root',
-        identityFile: merged.identityFile ?? '',
-        proxyJump: merged.proxyJump ?? ''
-      })
-    }
-  }
+  const hosts = Array.from(aliases.values(), ({ alias, directives }) => ({
+    alias, address: directives.hostName || alias, port: directives.port ?? 22,
+    username: directives.user || options.defaultUsername || 'root',
+    identityFile: directives.identityFile ?? '', proxyJump: directives.proxyJump ?? '',
+    ...(directives.unsupportedProxy && { unsupportedProxy: true })
+  }))
   if (defaults.identityFile) warnings.push('IdentityFile 不会自动导入；请随后在“身份管理”中添加私钥。')
   else if (hosts.some(host => host.identityFile)) warnings.push('部分主机引用了 IdentityFile；私钥需要单独导入。')
   return { hosts, warnings }

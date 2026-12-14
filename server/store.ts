@@ -113,6 +113,7 @@ export class SyncStore {
       const head = this.revision(user)
       if (head !== expected || from >= head) throw new RequestError(409, '当前版本已变更，请刷新版本历史后重试。')
       const document = this.loadRevision(user, from)
+      if (!document.vault && this.loadRevision(user, head).vault) throw new RequestError(409, '不能将加密工作区恢复为旧版未加密数据。')
       this.saveRevision(user, head + 1, encodeDocument(document), `网页恢复 · 版本 ${from}`)
       return head + 1
     })
@@ -137,7 +138,10 @@ export class SyncStore {
     let revision = this.revision(user)
     const remote = revision ? this.loadRevision(user, revision) : null
     const base = baseRevision === null ? null : baseRevision === revision ? remote : this.loadRevision(user, baseRevision)
-    const merged = mergeDocuments(base, upgradeSyncDocument(document, base), remote)
+    const current = upgradeSyncDocument(document, base)
+    if (remote?.vault && !current.vault) throw new RequestError(409, '工作区已加密，请升级并重新登录。')
+    if (current.vault && (baseRevision ?? 0) !== revision) throw new RequestError(409, '工作区已更新，请重新合并。')
+    const merged = current.vault ? { document: current, conflicts: [] } : mergeDocuments(base, current, remote)
     const encoded = encodeDocument(merged.document)
     const changed = !remote || encoded !== JSON.stringify(remote)
     if (changed) revision++
