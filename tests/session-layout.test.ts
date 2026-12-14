@@ -2,6 +2,7 @@ import { expect, it } from 'vitest'
 import { captureLayout, restoreLayout, canResumeTogether } from '../src/renderer/session-layout'
 import type { Session } from '../src/renderer/types'
 import type { Host } from '../src/shared/schema'
+import { insertPane, paneIds, resizeSplit } from '../src/renderer/split-layout'
 
 const host: Host = {
   id: 'h', name: 'example', address: 'private.example', username: 'private-user', port: 22, note: '', group: '',
@@ -12,20 +13,20 @@ const second: Session = { ...first, id: 'two' }
 const temporary: Session = { ...first, id: 'temp', host: { ...host, temporary: true } }
 
 it('restores duplicate tabs, focus, split order and orientation without retaining credentials or quick connections', async () => {
-  const snapshot = await captureLayout([first, temporary, second], [host], 'two', { ids: ['two', 'one'], direction: 'rows' })
+  const snapshot = await captureLayout([first, temporary, second], [host], 'two', insertPane(null, 'two', 'one', 'bottom'))
   expect(snapshot).not.toMatch(/private|one-off|temp|identity/)
   const result = await restoreLayout(snapshot, [host])
   expect(result.sessions.map(s => s.status)).toEqual(['restored', 'restored'])
   const [a, b] = result.sessions
   expect(a.id).not.toBe(b.id)
   expect(result.active).toBe(b.id)
-  expect(result.split).toEqual({ ids: [b.id, a.id], direction: 'rows' })
+  expect(result.split).toEqual({ first: b.id, second: a.id, direction: 'rows', ratio: 0.5 })
   expect(a.password).toBeUndefined()
 })
 
 it('drops deleted or changed targets, repairs dangling splits and ignores display name changes', async () => {
   const other = { ...host, id: 'other' }
-  const snapshot = await captureLayout([first, { ...second, host: other }], [host, other], first.id, { ids: ['one', 'two'] })
+  const snapshot = await captureLayout([first, { ...second, host: other }], [host, other], first.id, insertPane(null, 'one', 'two', 'right'))
   const renamed = { ...other, name: 'renamed' }
   for (const hosts of [[renamed], [renamed, { ...host, port: 23 }], [renamed, { ...host, startupCommand: 'changed' }]]) {
     const result = await restoreLayout(snapshot, hosts)
@@ -34,6 +35,19 @@ it('drops deleted or changed targets, repairs dangling splits and ignores displa
     expect(result.split).toBeNull()
     expect(result.active).toBe(result.sessions[0].id)
   }
+})
+
+it('restores nested ratios, prunes quick tabs and migrates legacy pairs', async () => {
+  const third = { ...first, id: 'three' }
+  const split = insertPane(null, 'one', 'two', 'right')
+  const nested = resizeSplit(insertPane(split, 'two', 'three', 'top'), '1', 0.35)
+  const snapshot = await captureLayout([first, second, temporary, third], [host], 'three', insertPane(nested, 'one', 'temp', 'left'))
+  const { sessions: [a, b, c], split: restored } = await restoreLayout(snapshot, [host])
+  expect(paneIds(restored!)).toEqual([a.id, c.id, b.id])
+  expect(restored?.second).toMatchObject({ direction: 'rows', ratio: 0.35 })
+  const legacy = { ...JSON.parse(snapshot!), version: 1, split: { ids: [1, 0] } }
+  const migrated = await restoreLayout(JSON.stringify(legacy), [host])
+  expect(migrated.split).toEqual({ direction: 'columns', ratio: 0.5, first: migrated.sessions[1].id, second: migrated.sessions[0].id })
 })
 
 it('discards stale jump chains and restores standalone tool modes', async () => {

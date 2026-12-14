@@ -1,8 +1,11 @@
-import { Columns2 } from 'lucide-react'
+import { useState } from 'react'
+import { Columns2, Rows2 } from 'lucide-react'
+import type { SplitEdge } from '../split-drop'
 import type { Session } from '../types'
 import { Button, Field, Modal } from './ui'
 
 export type SplitPair = [string, string]
+export const duplicatePane = 'new-session'
 
 const statusLabel: Record<Session['status'], string> = {
   restored: '待连接',
@@ -12,42 +15,52 @@ const statusLabel: Record<Session['status'], string> = {
   error: '连接失败'
 }
 
-export function SplitSessionDialog({ sessions, pair, onChange, onConfirm, onClose }: {
+export function SplitSessionDialog({ sessions, anchors, pair, onChange, onConfirm, onClose }: {
   sessions: Session[]
+  anchors?: string[]
   pair: SplitPair
   onChange: (pair: SplitPair) => void
-  onConfirm: () => void
+  onConfirm: (edge: SplitEdge) => void
   onClose: () => void
 }) {
   const selected = pair.map(id => sessions.find(session => session.id === id))
-  const ready = selected.every(Boolean) && pair[0] !== pair[1]
+  const [edge, setEdge] = useState<SplitEdge>('right')
+  const ready = selected[0] && (selected[1] || pair[1] === duplicatePane) && pair[0] !== pair[1]
 
   function choose(pane: 0 | 1, id: string) {
     const other = pane === 0 ? 1 : 0
     const next: SplitPair = [...pair]
-    if (id && id === pair[other]) next[other] = pair[pane]
+    if (id && id === pair[other]) next[other] = pair[pane] === duplicatePane || (other === 0 && anchors && !anchors.includes(pair[pane])) ? '' : pair[pane]
     next[pane] = id
     onChange(next)
   }
 
-  return <Modal title="选择分屏会话" subtitle={sessions.length < 2
-    ? '分屏需要两个会话。请先打开另一个 SSH 会话。'
-    : '从已打开的 SSH 会话中，为两个窗格分别选择终端。'} wide onClose={onClose}>
-    <form className="form-body" onSubmit={event => { event.preventDefault(); if (ready) onConfirm() }}>
+  return <Modal title="选择分屏会话" wide onClose={onClose}>
+    <form className="form-body" onSubmit={event => { event.preventDefault(); if (ready) onConfirm(edge) }}>
       <div className="form-grid split-picker">
         {([0, 1] as const).map(pane => {
           const session = selected[pane]
           return <Field key={pane} label={`窗格 ${pane + 1}`}
             hint={session && `${session.host.username}@${session.host.address}:${session.host.port}`}>
-            <select value={session?.id ?? ''} autoFocus={pane === (pair[1] ? 0 : 1)}
+            <select value={pair[pane]} autoFocus={pane === (pair[1] ? 0 : 1)}
               onChange={event => choose(pane, event.target.value)}>
               <option value="">选择会话…</option>
-              {sessions.map((item, index) => <option key={item.id} value={item.id}>
+              {pane === 1 && <option value={duplicatePane}>在同一主机新开会话</option>}
+              {sessions.map((item, index) => <option key={item.id} value={item.id} disabled={pane === 0 && anchors && !anchors.includes(item.id)}>
                 {String(index + 1).padStart(2, '0')} · {item.host.name} · {statusLabel[item.status]}
               </option>)}
             </select>
           </Field>
         })}
+      </div>
+      <div className="field"><span className="field-label">窗格 2 的位置</span>
+      <div className="split-edges" role="group" aria-label="窗格 2 的位置">
+        {(['left', 'right', 'top', 'bottom'] as const).map(side => <button key={side} type="button"
+          aria-pressed={side === edge} onClick={() => setEdge(side)}>
+          {side === 'left' || side === 'right' ? <Columns2 size={15} /> : <Rows2 size={15} />}
+          {{ left: '左侧', right: '右侧', top: '上方', bottom: '下方' }[side]}
+        </button>)}
+      </div>
       </div>
       <div className="modal-actions">
         <Button type="button" onClick={onClose}>取消</Button>

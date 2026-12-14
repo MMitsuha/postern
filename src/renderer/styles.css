@@ -399,8 +399,8 @@ kbd { font-family: var(--utility); font-size: 10px; font-weight: 400; color: var
 @media (prefers-reduced-motion: reduce) { *, *:before, *:after { animation-duration: .01ms !important; transition-duration: .01ms !important; scroll-behavior: auto !important; } }
 
 /* Platform chrome: macOS uses native traffic lights in the hidden inset title bar. */
-.platform-darwin .titlebar { padding-left: 74px; background: linear-gradient(to right, var(--nav-background) 74px, var(--white) 74px); }
-.platform-darwin .titlebar-start { width: calc(var(--sidebar) - 74px); padding-inline: 3px 6px; }
+.platform-darwin .titlebar { --window-inset: 90px; padding-left: var(--window-inset); background: linear-gradient(to right, var(--nav-background) var(--window-inset), var(--white) var(--window-inset)); }
+.platform-darwin .titlebar-start { width: calc(var(--sidebar) - var(--window-inset)); min-width: max-content; padding-inline: 3px 6px; }
 .platform-darwin .window-controls { display: none; }
 @media (min-width: 761px) {
   .platform-darwin .titlebar-brand .brand-mark { display: none; }
@@ -473,9 +473,25 @@ kbd { font-family: var(--utility); font-size: 10px; font-weight: 400; color: var
 .crash-detail { max-width: 680px; width: 100%; text-align: left; max-height: 220px; overflow: auto; white-space: pre-wrap; }
 .crash-actions { display: flex; gap: 10px; }
 
-.terminals.split { display: flex; gap: 1px; background: var(--line); }
-.terminals.split[data-direction="columns"] { flex-direction: row; }
-.terminals.split[data-direction="rows"] { flex-direction: column; }
+.terminal-surface, .terminal-cell { height: 100%; min-height: 0; }
+.terminal-surface { position: relative; }
+.terminals.split { background: var(--line); overflow: auto; }
+.terminals.split .terminal-cell { position: absolute; overflow: hidden; }
+.terminals.split .terminal-cell.is-active .terminal-toolbar { box-shadow: inset 0 2px var(--brass); }
+.split-divider {
+  position: absolute; display: grid; place-items: center; touch-action: none; user-select: none;
+  background: var(--line); transition: background-color 100ms ease;
+}
+.split-divider[aria-orientation="vertical"] { cursor: col-resize; }
+.split-divider[aria-orientation="horizontal"] { cursor: row-resize; }
+.split-divider::before { content: ''; width: 2px; height: 24px; border-radius: 2px; background: var(--muted); opacity: .55; }
+.split-divider[aria-orientation="horizontal"]::before { width: 24px; height: 2px; }
+.split-divider:is(:hover,:active,:focus-visible) { background: var(--brass); }
+.split-divider:is(:hover,:active,:focus-visible)::before { background: white; opacity: 1; }
+.split-edges { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; border: 1px solid var(--line); padding: 3px; border-radius: var(--radius); }
+.split-edges button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 8px 2px; font-size: 13px; border-radius: var(--small-radius); }
+.split-edges button:hover { background: var(--line); }
+.split-edges button[aria-pressed="true"] { background: var(--primary-fill); color: white; }
 .terminals.split .terminal-pane { container-type: inline-size; flex: 1 1 0; min-width: 0; min-height: 0; }
 .terminals.split .terminal-pane.split-pane { border: 0; }
 .terminals.split .terminal-toolbar { padding-inline: 14px; gap: 8px; }
@@ -511,7 +527,7 @@ kbd { font-family: var(--utility); font-size: 10px; font-weight: 400; color: var
   border-radius: var(--small-radius);
   font: 550 12px/1.5 var(--utility);
 }
-@container (max-width: 310px) {
+@container (max-width: 375px) {
   .terminals.split .terminal-toolbar { height: auto; flex-direction: column; align-items: stretch; gap: 2px; padding: 5px 6px; }
   .terminals.split .toolbar-actions { flex-wrap: wrap; gap: 0; }
   .terminal-search { top: 5px; right: 4px; max-width: calc(100% - 8px); }
@@ -557,8 +573,6 @@ kbd { font-family: var(--utility); font-size: 10px; font-weight: 400; color: var
   .workspace-tab { flex-basis: auto; padding-inline: 10px; gap: 5px; white-space: nowrap; }
   .navigation-history .icon-btn { width: 22px; }
   .new-tab-button { width: 28px; }
-  .terminals.split { flex-direction: column; }
-  .terminals.split .terminal-pane { min-height: 0; }
   .terminal-toolbar { padding-inline: 8px; gap: 4px; }
   .toolbar-actions { gap: 0; }
   .terminal-search { max-width: calc(100% - 16px); right: 8px; }

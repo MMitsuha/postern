@@ -182,7 +182,7 @@ function buildMenu(): Menu {
       { label: '命令面板', accelerator: 'CmdOrCtrl+Shift+P', click: () => sendCommand('command-palette') },
       { label: '搜索终端内容', accelerator: isMac ? 'Cmd+F' : 'Ctrl+Shift+F', click: () => sendCommand('search-terminal') },
       { label: '重新连接当前会话', accelerator: isMac ? 'Cmd+Shift+R' : 'Ctrl+Shift+R', click: () => sendCommand('reconnect-session') },
-      { label: '分屏显示 / 退出分屏', accelerator: isMac ? 'Cmd+Shift+D' : 'Ctrl+Shift+D', click: () => sendCommand('toggle-split') },
+      { label: '拆分当前窗格', accelerator: isMac ? 'Cmd+Shift+D' : 'Ctrl+Shift+D', click: () => sendCommand('toggle-split') },
       { type: 'separator' },
       { label: '记录会话日志', click: () => sendCommand('toggle-session-log') },
       { type: 'separator' },

@@ -16,12 +16,14 @@ import { QuickConnect } from './components/QuickConnect'
 import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
 import { TerminalPane } from './components/TerminalPane'
-import { SplitSessionDialog, type SplitPair } from './components/SplitSessionDialog'
+import { duplicatePane, SplitSessionDialog, type SplitPair } from './components/SplitSessionDialog'
+import { SplitSurface } from './components/SplitSurface'
+import { insertPane, paneIds, siblingPane, withoutPane, type SplitLayout } from './split-layout'
 import { SESSION_DRAG_TYPE, type SplitEdge } from './split-drop'
 import { PagePanel } from './components/PagePanel'
 import { useListMotion } from './motion'
 import { useNavigation } from './navigation'
-import { canResumeTogether, captureLayout, layoutKey, restoreLayout, restorePreference, type SplitLayout } from './session-layout'
+import { canResumeTogether, captureLayout, layoutKey, restoreLayout, restorePreference } from './session-layout'
 import { RestoredPane } from './components/RestoredPane'
 import { normalizeSnippet, requiresMultilineConfirmation } from './snippet'
 import { formatSshCommand } from '../shared/ssh-command'
@@ -60,7 +62,7 @@ export function App() {
   })
   const [layoutReady, setLayoutReady] = useState(false)
   const [resumeGroup, setResumeGroup] = useState<Session[] | null>(null)
-  const splitIds = splitLayout?.ids
+  const splitIds = useMemo(() => splitLayout ? paneIds(splitLayout) : undefined, [splitLayout])
   const [draggedSessionId, setDraggedSessionId] = useState<string | null>(null)
   const [splitDraft, setSplitDraft] = useState<SplitPair | null>(null)
   const [compact, setCompact] = useState(compactSidebar.matches)
@@ -221,9 +223,6 @@ export function App() {
     const session = sessions.find(item => item.id === active)
     document.title = view === 'workspace' && session ? `${session.host.name} — Postern` : 'Postern'
   }, [active, sessions, view])
-  useEffect(() => {
-    if (splitIds && splitIds.some(id => !sessions.some(session => session.id === id))) setSplitLayout(null)
-  }, [sessions, splitIds])
   function pasteSnippet(command: string) {
     if (!currentSession) return
     const payload = normalizeSnippet(command)
@@ -237,13 +236,9 @@ export function App() {
     setSplitLayout(layout)
     navigate('workspace', focusId)
   }
-  function placeBeside(anchor: SplitAnchor, incomingId: string) {
+  function placeBeside(anchor: SplitAnchor, incomingId: string, focusId = incomingId) {
     const { sessionId, edge } = anchor
-    const first = edge === 'left' || edge === 'top'
-    showSplit({
-      ids: first ? [incomingId, sessionId] : [sessionId, incomingId],
-      direction: edge === 'left' || edge === 'right' ? 'columns' : 'rows'
-    }, incomingId)
+    showSplit(insertPane(splitLayout, sessionId, incomingId, edge), focusId)
   }
   function openQuickConnect() {
     if (!isDesktop) { notify('请在桌面应用中连接 SSH 主机。', 'error'); return }
@@ -275,12 +270,15 @@ export function App() {
   }
   function dropOnTerminal(target: Session, edge: SplitEdge) {
     setDraggedSessionId(null)
-    if (!draggedSessionId || !sessions.some(session => session.id === draggedSessionId)) return
+    if (!draggedSessionId || !sessions.some(session => session.id === draggedSessionId && !session.tool)) return
     const anchor = { sessionId: target.id, edge }
     if (draggedSessionId !== target.id) {
       placeBeside(anchor, draggedSessionId)
       return
     }
+    duplicateBeside(target, anchor)
+  }
+  function duplicateBeside(target: Session, anchor: SplitAnchor) {
     const host = target.host.temporary ? target.host : workspace?.hosts.find(host => host.id === target.host.id)
     if (!host || !sameConnectionTarget(host, target.host)) {
       notify('原会话的连接配置已更改或移除，请从主机列表重新连接。', 'error')
@@ -291,29 +289,34 @@ export function App() {
   function focusSession(id: string) {
     const tool = sessions.find(s => s.id === id)?.tool
     if (tool) { setToolSessionId(id); show(tool); return }
-    if (splitIds && !splitIds.includes(id)) setSplitLayout(null)
     if (view !== 'workspace' || active !== id) navigate('workspace', id)
   }
-  function toggleSplit() {
-    if (splitActive) { setSplitLayout(null); notify('已退出分屏'); return }
-    if (!focusedSession) { notify('请先打开一个 SSH 会话。', 'error'); return }
-    setSplitDraft([focusedSession.id, ''])
+  function openSplit(target = focusedSession) {
+    if (!target) { notify('请先打开一个 SSH 会话。', 'error'); return }
+    setSplitDraft([target.id, ''])
   }
-  function confirmSplit() {
-    if (!splitDraft || splitDraft[0] === splitDraft[1] || !splitDraft.every(id => sessions.some(session => session.id === id))) return
+  function confirmSplit(edge: SplitEdge) {
+    if (!splitDraft) return
+    const [anchorId, incoming] = splitDraft
+    const target = sessions.find(s => s.id === anchorId && !s.tool)
+    if (!target || anchorId === incoming) return
     setSplitDraft(null)
-    showSplit({ ids: splitDraft }, splitDraft[0])
+    const anchor = { sessionId: anchorId, edge }
+    if (incoming === duplicatePane) duplicateBeside(target, anchor)
+    else if (sessions.some(s => s.id === incoming && !s.tool)) placeBeside(anchor, incoming, anchorId)
+  }
+  function detachPane(id: string) {
+    const next = splitLayout && siblingPane(splitLayout, id)
+    setSplitLayout(layout => withoutPane(layout, id))
+    if (id === active && next) navigate('workspace', next, true)
   }
   function removeSession(session: Session, navigateAway = true) {
-    const partner = splitIds?.find(id => id !== session.id)
-    const wasSplit = !!splitIds?.includes(session.id)
-    if (wasSplit) setSplitLayout(null)
+    const partner = splitLayout && siblingPane(splitLayout, session.id)
+    setSplitLayout(layout => withoutPane(layout, session.id))
     void api.disconnect(session.id).catch(e => notify(errorMessage(e), 'error'))
     setSessions(list => list.filter(item => item.id !== session.id)); setForwards(list => list.filter(tunnel => tunnel.sessionId !== session.id))
     if (navigateAway && active === session.id) {
-      const fallback = wasSplit ? sessions.find(item => item.id === partner) : undefined
-      if (fallback) navigate('workspace', fallback.id, true)
-      else navigate('workspace', undefined, true)
+      navigate('workspace', partner ?? undefined, true)
     }
     if (toolSessionId === session.id) setToolSessionId('')
     setCloseSession(null)
@@ -380,13 +383,22 @@ export function App() {
       case 'toggle-session-log': if (view === 'workspace' && current) window.dispatchEvent(new Event('postern:toggle-session-log')); break
       case 'next-session': cycleSession(1); break
       case 'previous-session': cycleSession(-1); break
-      case 'toggle-split': toggleSplit(); break
+      case 'toggle-split': openSplit(); break
       case 'import-ssh-config': void importConfig(); break
       case 'import-known-hosts': void importKnownHosts(); break
     }
   }
   useEffect(() => window.posternCommands?.onCommand(command => commandRef.current(command)), [])
   const tabsRef = useListMotion<HTMLDivElement>(sessions.map(session => session.id).join('|'))
+  useLayoutEffect(() => {
+    const tabs = tabsRef.current
+    if (!tabs || !splitActive) return
+    const reveal = () => tabs.querySelector('.session-tab.active')?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
+    const observer = new ResizeObserver(reveal)
+    observer.observe(tabs)
+    reveal()
+    return () => observer.disconnect()
+  }, [active, splitActive, tabsRef])
   const selectedTab = (session: Session) => session.tool ? view === session.tool && currentSession?.id === session.id : view === 'workspace' && active === session.id
   const connectedSessions = useMemo(() => sessions.filter(session => session.status === 'connected'), [sessions])
   const connectedHostIds = useMemo(() => new Set(connectedSessions.map(session => session.host.id)), [connectedSessions])
@@ -412,7 +424,10 @@ export function App() {
     ...(tabMenu.session.status === 'error' || tabMenu.session.status === 'closed' || tabMenu.session.status === 'restored' ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, onSelect: () => reconnect(tabMenu.session) }] : []),
     { id: 'duplicate', label: '在此主机上新开会话', icon: <Plus size={14} />, onSelect: () => connect(tabMenu.session.host, undefined, tabMenu.session.tool) },
     ...(!tabMenu.session.tool && focusedSession && focusedSession.id !== tabMenu.session.id ? [{ id: 'split-with', label: '在分屏中打开', icon: <Columns2 size={14} />, onSelect: () => setSplitDraft([focusedSession.id, tabMenu.session.id]) }] : []),
-    ...(splitIds ? [{ id: 'exit-split', label: '退出分屏', icon: <Columns2 size={14} />, onSelect: () => setSplitLayout(null) }] : []),
+    ...(splitIds?.includes(tabMenu.session.id) ? [
+      { id: 'detach', label: '移出分屏', icon: <SquareTerminal size={14} />, onSelect: () => detachPane(tabMenu.session.id) },
+      { id: 'exit-split', label: '退出分屏', icon: <Columns2 size={14} />, onSelect: () => setSplitLayout(null) }
+    ] : []),
     { id: 'close', label: '关闭会话', icon: <X size={14} />, separatorBefore: true, onSelect: () => requestClose(tabMenu.session) },
     ...(sessions.length > 1 ? [{ id: 'close-others', label: '关闭其他会话', icon: <X size={14} />, onSelect: () => setBulkClose(sessions.filter(session => session.id !== tabMenu.session.id)) }] : []),
     { id: 'close-all', label: '关闭全部会话', icon: <X size={14} />, danger: true, onSelect: () => setBulkClose([...sessions]) }
@@ -430,7 +445,8 @@ export function App() {
     { id: 'action-new-host', label: '添加主机', group: '操作', icon: <Plus size={15} />, run: () => setHostForm('new') },
     { id: 'action-import-config', label: '导入 OpenSSH 配置', group: '操作', icon: <Download size={15} />, run: () => void importConfig() },
     { id: 'action-import-hosts', label: '导入 known_hosts', group: '操作', icon: <FileKey size={15} />, run: () => void importKnownHosts() },
-    ...(focusedSession ? [{ id: 'action-split', label: splitActive ? '退出分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: toggleSplit }] : []),
+    ...(focusedSession ? [{ id: 'action-split', label: splitActive ? '继续分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: () => openSplit() }] : []),
+    ...(splitActive ? [{ id: 'action-exit-split', label: '退出分屏', group: '当前会话', icon: <SquareTerminal size={15} />, run: () => setSplitLayout(null) }] : []),
     ...(currentSession && !currentSession.tool ? [
       { id: 'action-search', label: '搜索当前终端', group: '当前会话', icon: <Search size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:terminal-search')), 80) } },
       { id: 'action-log', label: '记录会话日志', group: '当前会话', icon: <ScrollText size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:toggle-session-log')), 80) } }
@@ -517,21 +533,19 @@ export function App() {
       />
       <main className="main-content" inert={drawerOpen}>
         <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection quickConnect={openQuickConnect} importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
-        <div className={`terminals ${splitActive ? 'split' : ''} theme-${workspace.settings.terminalTheme}`}
-          data-direction={splitActive ? splitLayout?.direction : undefined} hidden={view !== 'workspace' || active === 'home'}>
-          {sessions.map(session => session.status === 'restored' ? (!session.tool && <RestoredPane key={session.id} session={session}
-            visible={splitActive ? !!splitIds?.includes(session.id) : view === 'workspace' && active === session.id}
-            order={splitActive && splitIds ? splitIds.indexOf(session.id) + 1 : undefined}
-            onFocus={() => focusSession(session.id)} onReconnect={() => reconnect(session)} />)
-            : session.tool ? <ToolConnection key={session.id} session={session} onStatus={onStatus} /> : <TerminalPane key={session.id} session={session} platform={platform}
+        <SplitSurface sessions={sessions} layout={splitActive ? splitLayout : null} onChange={setSplitLayout}
+          theme={workspace.settings.terminalTheme} active={view === 'workspace' && active !== 'home' ? active : ''}>
+          {(session, visible, order) => session.status === 'restored' ? (!session.tool && <RestoredPane session={session}
+            visible={visible} order={order} onFocus={() => focusSession(session.id)} onReconnect={() => reconnect(session)}
+            draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)} />)
+            : session.tool ? <ToolConnection session={session} onStatus={onStatus} /> : <TerminalPane session={session} platform={platform}
             active={view === 'workspace' && active === session.id}
-            visible={splitActive ? !!splitIds?.includes(session.id) : view === 'workspace' && active === session.id}
-            splitOrder={splitActive && splitIds ? splitIds.indexOf(session.id) + 1 : undefined}
+            visible={visible} splitOrder={order}
             draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
             settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste}
-            onFocus={() => focusSession(session.id)} onToggleSplit={toggleSplit}
-            onReconnect={session => reconnect(session)} onFiles={() => show('files')} />)}
-        </div>
+            onFocus={() => focusSession(session.id)} onToggleSplit={() => openSplit(session)}
+            onReconnect={session => reconnect(session)} onFiles={() => show('files')} />}
+        </SplitSurface>
         <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
         <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
         <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && !currentSession.tool && currentSession.status === 'connected'} onInsert={command => { if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command)); else pasteSnippet(command) }} /></PagePanel>
@@ -554,7 +568,7 @@ export function App() {
     <Presence>{hostForm && <HostForm key={hostForm === 'new' ? 'new' : `edit:${hostForm.id}`} host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={next => { setWorkspace(next); if (hostForm === 'new') setSelected(next.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除。远程 SSH 主机上的文件会保留。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
     <Presence>{passwordRequest && <PasswordDialog host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={password => { createSession(passwordRequest.host, password, passwordRequest.split, passwordRequest.tool, passwordRequest.retry); setPasswordRequest(null) }} />}</Presence>
-    {splitDraft && <SplitSessionDialog sessions={sessions.filter(s => !s.tool)} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
+    {splitDraft && <SplitSessionDialog sessions={sessions.filter(s => !s.tool)} anchors={splitActive ? splitIds : undefined} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
     <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={`${closeSession.host.name} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
     <Presence>{bulkClose && bulkClose.length > 0 && <Modal title="关闭这些会话？" subtitle={`${bulkClose.length} 个会话及关联隧道将断开。`} onClose={() => setBulkClose(null)}><div className="modal-actions"><Button onClick={() => setBulkClose(null)}>继续工作</Button><Button variant="danger" onClick={() => closeMany(bulkClose)}>关闭 {bulkClose.length} 个会话</Button></div></Modal>}</Presence>
     <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="多行命令在粘贴时可能立即执行，请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="form-body command-preview"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
