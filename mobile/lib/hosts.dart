@@ -1,0 +1,136 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:pointycastle/export.dart';
+
+class Host {
+  final String name, address, username, group;
+  final int port;
+  final bool favorite;
+  const Host._(
+    this.name,
+    this.address,
+    this.port,
+    this.username,
+    this.group,
+    this.favorite,
+  );
+  String get key => jsonEncode([address.toLowerCase(), port, username]);
+  String get pinKey => '[${address.toLowerCase()}]:$port';
+  String get endpoint =>
+      '$username@${address.contains(':') ? '[$address]' : address}:$port';
+
+  factory Host.fromMap(Map<String, dynamic> map) {
+    String field(String k, int limit) {
+      final text = (map[k] as String? ?? '').trim();
+      if (text.length > limit || RegExp(r'[\x00-\x1f\x7f]').hasMatch(text)) {
+        throw const FormatException('主机字段无效');
+      }
+      return text;
+    }
+
+    final address = field('address', 253);
+    final port = map['port'] ?? 22;
+    final username = field('username', 100);
+    if (port is! int ||
+        port < 1 ||
+        port > 65535 ||
+        username.isEmpty ||
+        address.isEmpty ||
+        (InternetAddress.tryParse(address) == null &&
+            !RegExp(r'^[A-Za-z0-9_-]+(?:\.[A-Za-z0-9_-]+)*\.?$')
+                .hasMatch(address))) {
+      throw const FormatException('请检查主机地址、用户名和端口');
+    }
+    final name = field('name', map['name'] == address ? 253 : 100);
+    return Host._(
+      name.isEmpty ? address : name,
+      address,
+      port,
+      username,
+      field('group', 60),
+      map['favorite'] == true,
+    );
+  }
+  Map<String, dynamic> toMap() => {
+    'name': name,
+    'address': address,
+    'port': port,
+    'username': username,
+    'group': group,
+    'favorite': favorite,
+  };
+}
+
+typedef Imported = ({List<Host> hosts, int skipped});
+
+Uint8List _hex(String value, int length) {
+  if (value.length != length * 2 || !RegExp(r'^[a-f0-9]+$').hasMatch(value)) {
+    throw const FormatException();
+  }
+  return Uint8List.fromList([
+    for (int i = 0; i < value.length; i += 2)
+      int.parse(value.substring(i, i + 2), radix: 16),
+  ]);
+}
+
+// Keep the KDF, associated data and authentication tag compatible with electron/crypto.ts.
+Imported importBackup(String text, String phrase) {
+  try {
+    if (text.length > 20 * 1024 * 1024 ||
+        phrase.isEmpty ||
+        phrase.length > 1024) {
+      throw const FormatException();
+    }
+    final box = jsonDecode(text) as Map<String, dynamic>;
+    if (box['format'] != 'postern-encrypted' ||
+        box['version'] != 1 ||
+        box['kdf'] != 'scrypt') {
+      throw const FormatException();
+    }
+    final salt = _hex(box['salt'], 16),
+        iv = _hex(box['iv'], 12),
+        tag = _hex(box['tag'], 16);
+    final data = base64Decode(box['data']);
+    final kdf = Scrypt()..init(ScryptParameters(32768, 8, 1, 32, salt));
+    final key = kdf.process(utf8.encode(phrase));
+    try {
+      final cipher = GCMBlockCipher(AESEngine())
+        ..init(
+          false,
+          AEADParameters(
+            KeyParameter(key),
+            128,
+            iv,
+            utf8.encode('postern-vault:1:scrypt:aes-256-gcm'),
+          ),
+        );
+      final bytes = Uint8List(data.length + tag.length)
+        ..setAll(0, data)
+        ..setAll(data.length, tag);
+      final doc = jsonDecode(utf8.decode(cipher.process(bytes)));
+      if (doc['format'] != 'postern-vault' || doc['version'] != 1) {
+        throw const FormatException();
+      }
+      final rows = doc['workspace']['hosts'] as List;
+      if (rows.length > 5000) throw const FormatException();
+      final hosts = <String, Host>{};
+      for (final row in rows) {
+        if (row is! Map<String, dynamic> || (row['proxyJumpId'] ?? '') != '') {
+          continue;
+        }
+        final host = Host.fromMap(row);
+        hosts.putIfAbsent(host.key, () => host);
+      }
+      return (
+        hosts: hosts.values.toList(),
+        skipped: rows.length - hosts.length,
+      );
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+  } catch (_) {
+    throw const FormatException('无法解密，请检查备份文件和口令。');
+  }
+}

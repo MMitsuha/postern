@@ -17,9 +17,9 @@ export function RestoredPane({ session: { id, host, tool }, visible, order, onFo
     <div className="restore-content">
       <Icon size={30} strokeWidth={1.6} />
       <h3>{host.name}</h3>
-      <p className="mono">{mode} · {host.username}@{host.address.includes(':') ? `[${host.address}]` : host.address}:{host.port}</p>
+      <p className="mono">{host.local ? '本地终端' : `${mode} · ${host.username}@${host.address.includes(':') ? '[' + host.address + ']' : host.address}:${host.port}`}</p>
       {!tool && host.startupCommand.trim() && <p className="restore-warning">连接后将执行启动命令：<code>{host.startupCommand}</code></p>}
-      <Button variant="primary" onClick={onReconnect}><RotateCw size={15} />重新连接</Button>
+      <Button variant="primary" onClick={onReconnect}><RotateCw size={15} />{host.local ? '启动终端' : '重新连接'}</Button>
     </div>
     {visible && draggedSessionId && onSplitDrop && <SplitDropTarget draggedSessionId={draggedSessionId} sameSession={draggedSessionId === id} onDrop={onSplitDrop} />}
   </section>

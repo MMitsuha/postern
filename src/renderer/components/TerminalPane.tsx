@@ -7,7 +7,7 @@ import { Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, Clipb
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
 import { isUserInput, type Broadcast, type Paste } from '../broadcast'
-import type { Notify, Session } from '../types'
+import { sessionEndpoint, type Notify, type Session } from '../types'
 import type { Settings } from '../../shared/schema'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { resolveTerminalTheme } from '../../shared/terminal-theme'
@@ -123,7 +123,7 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
       if (event.type === 'data') term.write(event.data ?? '')
       else if (event.type === 'ready') { onStatus(s.id, 'connected'); addon.fit(); api.resize(s.id, term.cols, term.rows) }
       else if (event.type === 'error') { term.writeln(`\r\n\x1b[31m${event.data}\x1b[0m`); onStatus(s.id, 'error', event.data); setLogPath('') }
-      else if (event.type === 'closed') { term.writeln('\r\n\x1b[90m连接已关闭。\x1b[0m'); onStatus(s.id, 'closed'); setLogPath('') }
+      else if (event.type === 'closed') { term.writeln(event.exitCode === undefined ? '\r\n\x1b[90m连接已关闭。\x1b[0m' : `\r\n本地进程已退出，退出码 ${event.exitCode}。`); onStatus(s.id, 'closed'); setLogPath('') }
     })
     let key: string | undefined
     disposables.push(term.onKey(event => { key = event.key }))
@@ -199,10 +199,14 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
       term.write('\x1b[?1049l\x1b[0m\r\n')
       setPendingPaste(null)
     }
-    term.writeln(`正在连接 ${host.username}@${host.address}:${host.port} …\r\n`)
+    if (!host.local) term.writeln(`正在连接 ${host.username}@${host.address}:${host.port} …\r\n`)
     const { address, port, username, identityId } = host
     const source = host.temporary ? { quickTarget: { address, port, username, identityId } } : { hostId: host.id, expectedTarget: host }
-    void api.connect({ sessionId: id, ...source, password, cols: term.cols, rows: term.rows }).catch(error => {
+    const dimensions = { sessionId: id, cols: term.cols, rows: term.rows }
+    const opening = host.local
+      ? api.openLocal({ ...dimensions, profileId: host.local.id })
+      : api.connect({ ...dimensions, ...source, password })
+    void opening.catch(error => {
       if (alive) {
         const message = errorMessage(error)
         term.writeln(`\r\n\x1b[31m${message}\x1b[0m`)
@@ -270,6 +274,8 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
   }, [active, logPath])
   function closeSearch() { setSearchOpen(false); terminal.current?.focus() }
   const connected = session.status === 'connected'
+  const local = !!session.host.local
+  const retryLabel = local ? '重新启动' : '重新连接'
   const menuItems: ContextMenuItem[] = [
     { id: 'copy', label: '复制选区', icon: <Copy size={14} />, disabled: !hasSelection, onSelect: () => void copySelection() },
     { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={14} />, onSelect: () => void pasteFromClipboard() },
@@ -277,20 +283,20 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
     { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: true, onSelect: () => setSearchOpen(true) },
     { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: () => { terminal.current?.clear(); terminal.current?.focus() } },
     { id: 'log', label: logPath ? '停止记录会话日志' : '记录会话日志', icon: <ScrollText size={14} />, onSelect: () => void toggleLog() },
-    { id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: onFiles },
-    ...(!connected && session.status !== 'connecting' ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
+    ...(!local ? [{ id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: onFiles }] : []),
+    ...(!connected && session.status !== 'connecting' ? [{ id: 'reconnect', label: retryLabel, icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
   ]
   return <section className={`terminal-pane theme-${settings.terminalTheme} ${visible && splitOrder ? 'split-pane' : ''}`} hidden={!visible} aria-label={`${session.host.name} 终端`} style={splitOrder ? { order: splitOrder } : undefined} onFocusCapture={onFocus} onPointerDown={onFocus}>
     <div className="terminal-toolbar">
-      <div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.username}@{session.host.address}</span><span className="tag" role="status">{connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span>{logPath && <span className="tag log-active" title={logPath}><ScrollText size={11} />记录中</span>}</div>
+      <div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{local ? '本地终端' : `${session.host.username}@${session.host.address}`}</span><span className="tag" role="status">{local ? (connected ? '运行中' : session.status === 'connecting' ? '启动中' : '已退出') : connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span>{logPath && <span className="tag log-active" title={logPath}><ScrollText size={11} />记录中</span>}</div>
       <div className="toolbar-actions">
-        <IconButton label={broadcast ? '停止输入广播' : '广播输入'} disabled={!connected} aria-pressed={!!broadcast}
-          className={broadcast ? 'broadcast-mark' : ''} onClick={onBroadcast}><Radio size={16} /></IconButton>
+        {!local && <IconButton label={broadcast ? '停止输入广播' : '广播输入'} disabled={!connected} aria-pressed={!!broadcast}
+          className={broadcast ? 'broadcast-mark' : ''} onClick={onBroadcast}><Radio size={16} /></IconButton>}
         <IconButton label={splitOrder ? '继续分屏' : '分屏显示'} onClick={onToggleSplit}><Columns2 size={15} /></IconButton>
         <IconButton label={`搜索终端 (${platform === 'darwin' ? '⌘F' : 'Ctrl+Shift+F'})`} onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton>
         <IconButton label={logPath ? '停止记录会话日志' : '记录会话日志'} aria-pressed={!!logPath} className={logPath ? 'active' : ''} onClick={() => void toggleLog()}><ScrollText size={15} /></IconButton>
         <IconButton label="清空终端" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}><Eraser size={15} /></IconButton>
-        <IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton>
+        {!local && <IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton>}
       </div>
     </div>
     <Presence>{searchOpen && <MotionSurface className="terminal-search"><Search size={15} /><input ref={searchInput} autoFocus aria-label="搜索终端内容" placeholder="查找终端内容…" value={query} onChange={e => { setQuery(e.target.value); searchAddon.current?.findNext(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') { if (e.shiftKey) searchAddon.current?.findPrevious(query); else searchAddon.current?.findNext(query) } if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }} /><IconButton label="上一个结果" onClick={() => searchAddon.current?.findPrevious(query)}><ChevronUp size={14} /></IconButton><IconButton label="下一个结果" onClick={() => searchAddon.current?.findNext(query)}><ChevronDown size={14} /></IconButton><IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton></MotionSurface>}</Presence>
@@ -301,9 +307,9 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
         setMenu({ x: event.clientX, y: event.clientY, trigger: container.current! })
       }} />
     </div>
-    {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span><Button onClick={() => onReconnect(session)}><RotateCw size={14} />重新连接</Button></div>}
+    {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span><Button onClick={() => onReconnect(session)}><RotateCw size={14} />{retryLabel}</Button></div>}
     {visible && draggedSessionId && <SplitDropTarget key={draggedSessionId} draggedSessionId={draggedSessionId} sameSession={draggedSessionId === session.id} onDrop={onSplitDrop} />}
-    <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={`${session.host.username}@${session.host.address}`} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
+    <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={sessionEndpoint(session)} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
     <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>
     <Presence>{pendingPaste !== null && <Modal title={pasteGroup.current ? `广播粘贴到 ${pasteGroup.current.length} 个终端？` : '粘贴多行内容？'} subtitle={pasteGroup.current ? pasteGroup.current.map(s => s.host.name).join('、') + '。内容可能立即执行。' : '终端可能立即执行粘贴内容中的命令，请先检查。'} onClose={() => { setPendingPaste(null); terminal.current?.focus() }} wide><div className="form-body"><pre className="code-block paste-preview">{pendingPaste.length > 4000 ? `${pendingPaste.slice(0, 4000)}\n…` : pendingPaste}</pre><div className="modal-actions"><Button onClick={() => { setPendingPaste(null); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={confirmPaste}>粘贴</Button></div></div></Modal>}</Presence>
   </section>

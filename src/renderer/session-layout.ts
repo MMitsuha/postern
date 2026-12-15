@@ -1,6 +1,7 @@
 import { z } from 'zod'
 import { maxChainLength, sameConnectionTarget, type Host } from '../shared/schema'
-import type { Session } from './types'
+import { localHost, type Session } from './types'
+import { profileIdSchema, type LocalProfile } from '../shared/local-terminal'
 import { paneIds, prunePanes, type SplitLayout, type SplitNode } from './split-layout'
 
 type Layout = { sessions: Session[]; active?: string; split: SplitLayout | null }
@@ -11,10 +12,10 @@ const index = z.number().int().min(0).max(19)
 const direction = z.enum(['rows', 'columns'])
 const branch = z.strictObject({ direction, ratio: z.number().gt(0).lt(1) })
 const layoutFields = {
-  tabs: z.array(z.strictObject({
+  tabs: z.array(z.union([z.strictObject({ local: profileIdSchema }), z.strictObject({
     hostId: z.string().min(1).max(100), target: z.string().regex(/^[0-9a-f]{64}$/),
     tool: z.enum(['files', 'forwards']).optional()
-  })).max(20),
+  })])).max(20),
   active: index.optional()
 }
 const layoutSchema = z.union([
@@ -67,6 +68,7 @@ async function signature(host: Host, byId: Map<string, Host>) {
 export async function captureLayout(sessions: Session[], hosts: Host[], active: string, split: SplitLayout | null) {
   const byId = new Map(hosts.map(host => [host.id, host]))
   const entries = await Promise.all(sessions.map(async session => {
+    if (session.host.local) return { id: session.id, tab: { local: session.host.local.id } }
     const host = byId.get(session.host.id)
     if (session.host.temporary || !host || !sameConnectionTarget(host, session.host)) return
     const target = await signature(host, byId)
@@ -84,7 +86,7 @@ export async function captureLayout(sessions: Session[], hosts: Host[], active: 
   })
 }
 
-export async function restoreLayout(text: string | null, hosts: Host[]): Promise<Layout> {
+export async function restoreLayout(text: string | null, hosts: Host[], profiles: LocalProfile[] = []): Promise<Layout> {
   const empty: Layout = { sessions: [], split: null }
   if (!text || text.length > 32000) return empty
   let data: unknown
@@ -94,6 +96,10 @@ export async function restoreLayout(text: string | null, hosts: Host[]): Promise
   const { tabs, active } = parsed.data
   const byId = new Map(hosts.map(host => [host.id, host]))
   const rows = await Promise.all(tabs.map(async (tab): Promise<Session | undefined> => {
+    if ('local' in tab) {
+      const profile = profiles.find(item => item.id === tab.local)
+      return profile ? { id: crypto.randomUUID(), host: localHost(profile), status: 'restored' } : undefined
+    }
     const host = byId.get(tab.hostId)
     if (!host || await signature(host, byId) !== tab.target) return
     return { id: crypto.randomUUID(), host, tool: tab.tool, status: 'restored' }

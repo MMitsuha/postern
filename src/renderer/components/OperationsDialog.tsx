@@ -34,7 +34,7 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
   const [reviewing, setReviewing] = useState(false)
   const [runs, setRuns] = useState<Run[]>([])
   const requests = useRef(new Map<string, string>())
-  const terminals = sessions.filter(s => s.status === 'connected' && !s.tool)
+  const terminals = sessions.filter(s => s.status === 'connected' && !s.tool && !s.host.local)
   const selected = new Set(selection.map(s => s.id))
   const valid = selection.every(item => terminals.some(s => s.id === item.id && s.attempt === item.attempt))
   const busy = runs.some(run => !run.result && !run.error)

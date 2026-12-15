@@ -1,0 +1,434 @@
+import 'dart:isolate';
+
+import 'package:file_selector/file_selector.dart';
+import 'package:material_ui/material_ui.dart';
+
+import 'console.dart';
+import 'dialogs.dart';
+import 'hosts.dart';
+import 'vault.dart';
+
+void main() => runApp(Postern(vault: Vault()));
+
+class Postern extends StatelessWidget {
+  final Vault vault;
+  const Postern({super.key, required this.vault});
+  @override
+  Widget build(BuildContext context) {
+    ThemeData theme(Brightness brightness) {
+      final colors = ColorScheme.fromSeed(
+        seedColor: const Color(0xff4b50ba),
+        brightness: brightness,
+      );
+      return ThemeData(
+        colorScheme: colors,
+        inputDecorationTheme: const InputDecorationTheme(
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.all(Radius.circular(8)),
+          ),
+        ),
+      );
+    }
+
+    return MaterialApp(
+      title: 'Postern',
+      debugShowCheckedModeBanner: false,
+      theme: theme(Brightness.light),
+      darkTheme: theme(Brightness.dark),
+      home: HostsPage(vault: vault),
+    );
+  }
+}
+
+class HostsPage extends StatefulWidget {
+  final Vault vault;
+  const HostsPage({super.key, required this.vault});
+  @override
+  State<HostsPage> createState() => _HostsPageState();
+}
+
+class _HostsPageState extends State<HostsPage> {
+  Vault get vault => widget.vault;
+  bool busy = true, failed = false, favorites = false;
+  final search = TextEditingController();
+  String query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    load();
+  }
+
+  @override
+  void dispose() {
+    search.dispose();
+    super.dispose();
+  }
+
+  Future<void> load() async {
+    try {
+      await vault.load();
+      failed = false;
+    } catch (_) {
+      failed = true;
+    }
+    if (mounted) setState(() => busy = false);
+  }
+
+  void message(String text) {
+    if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+    }
+  }
+
+  Future<bool> save(List<Host> hosts, [Map<String, String>? pins]) async {
+    if (busy || failed) return false;
+    setState(() => busy = true);
+    try {
+      await vault.save(hosts, pins);
+      return true;
+    } catch (_) {
+      message('无法写入本机安全存储。');
+      return false;
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> login(Host host) async {
+    final auth = await showDialog<Login>(
+      context: context,
+      builder: (_) => LoginDialog(host: host),
+    );
+    if (auth == null || !mounted) return;
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(
+        builder: (_) => Console(host, vault, auth.secret, auth.keyText),
+      ),
+    );
+    if (mounted) setState(() {});
+  }
+
+  Future<void> edit({Host? original, bool quick = false}) async {
+    final next = await Navigator.push<Host>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => HostEditor(original: original, quick: quick),
+      ),
+    );
+    if (next == null || !mounted) return;
+    if (quick) {
+      await login(next);
+      return;
+    }
+    if (vault.hosts.any((h) => h.key == next.key && h != original)) {
+      message('相同登录地址已存在。');
+      return;
+    }
+    final items = [...vault.hosts];
+    if (original == null) {
+      items.add(next);
+    } else {
+      items[items.indexOf(original)] = next;
+    }
+    if (await save(items) && mounted) {
+      search.clear();
+      setState(() {
+        query = '';
+        favorites = false;
+      });
+    }
+  }
+
+  Future<void> import() async {
+    try {
+      final file = await openFile();
+      if (file == null || !mounted) return;
+      if (await file.length() > 20 * 1024 * 1024) {
+        throw const FormatException('备份超过 20 MB。');
+      }
+      if (!mounted) return;
+      final auth = await showDialog<Login>(
+        context: context,
+        builder: (_) => const LoginDialog(),
+      );
+      if (!mounted || auth == null) return;
+      setState(() => busy = true);
+      final text = await file.readAsString();
+      final phrase = auth.secret;
+      final result = await Isolate.run(() => importBackup(text, phrase));
+      if (!mounted) return;
+      final existing = vault.hosts.map((h) => h.key).toSet();
+      final extra = result.hosts
+          .where((h) => !existing.contains(h.key))
+          .toList();
+      final skipped = result.skipped + result.hosts.length - extra.length;
+      setState(() => busy = false);
+      if (extra.isEmpty) {
+        message('没有新主机，已跳过 $skipped 项。');
+        return;
+      }
+      if (!await confirm(
+            context,
+            '导入 ${extra.length} 台主机？',
+            '已跳过 $skipped 个重复或需跳板的条目。仅导入主机资料，不导入登录凭据、指纹或启动命令。',
+            '导入',
+          ) ||
+          !mounted) {
+        return;
+      }
+      if (await save([...vault.hosts, ...extra]) && mounted) {
+        search.clear();
+        setState(() {
+          favorites = false;
+          query = '';
+        });
+        message('已导入 ${extra.length} 台主机');
+      }
+    } on FormatException catch (e) {
+      message(e.message);
+    } catch (_) {
+      message('无法读取备份文件。');
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> action(String action, Host h) async {
+    switch (action) {
+      case 'edit':
+        await edit(original: h);
+      case 'favorite':
+        await save([
+          for (final item in vault.hosts)
+            if (item == h)
+              Host.fromMap({...h.toMap(), 'favorite': !h.favorite})
+            else
+              item,
+        ]);
+      case 'delete':
+        if (await confirm(context, '移除主机？', h.endpoint, '移除') && mounted) {
+          await save([...vault.hosts]..remove(h));
+        }
+      case 'pin':
+        if (await confirm(
+              context,
+              '移除信任指纹？',
+              '${h.pinKey}\n${vault.pins[h.pinKey]}\n下次连接需要重新核对。',
+              '移除',
+            ) &&
+            mounted) {
+          await save(vault.hosts, {...vault.pins}..remove(h.pinKey));
+        }
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final colors = Theme.of(context).colorScheme;
+    final filtered =
+        vault.hosts
+            .where(
+              (h) =>
+                  (!favorites || h.favorite) &&
+                  '${h.name} ${h.endpoint} ${h.group}'.toLowerCase().contains(
+                    query,
+                  ),
+            )
+            .toList()
+          ..sort(
+            (a, b) => a.favorite == b.favorite
+                ? a.name.compareTo(b.name)
+                : a.favorite
+                ? -1
+                : 1,
+          );
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text(
+          'Postern',
+          style: TextStyle(fontWeight: FontWeight.w700),
+        ),
+        centerTitle: false,
+        actions: [
+          IconButton(
+            tooltip: '导入加密备份',
+            icon: const Icon(Icons.file_open_outlined),
+            onPressed: busy || failed ? null : import,
+          ),
+          IconButton(
+            tooltip: '新建主机',
+            icon: const Icon(Icons.add),
+            onPressed: busy || failed ? null : () => edit(),
+          ),
+        ],
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 760),
+            child: failed
+                ? TextButton(onPressed: load, child: const Text('安全存储不可用，点击重试'))
+                : AbsorbPointer(
+                    absorbing: busy,
+                    child: Column(
+                      children: [
+                        if (busy) const LinearProgressIndicator(),
+                        Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 8),
+                          child: TextField(
+                            controller: search,
+                            decoration: InputDecoration(
+                              hintText: '搜索主机、分组或地址',
+                              prefixIcon: const Icon(Icons.search),
+                              suffixIcon: query.isEmpty
+                                  ? null
+                                  : IconButton(
+                                      icon: const Icon(Icons.clear),
+                                      tooltip: '清除',
+                                      onPressed: () {
+                                        search.clear();
+                                        setState(() => query = '');
+                                      },
+                                    ),
+                            ),
+                            onChanged: (text) => setState(
+                              () => query = text.trim().toLowerCase(),
+                            ),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 16,
+                            vertical: 6,
+                          ),
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  '主机  ${filtered.length}',
+                                  style: Theme.of(context)
+                                      .textTheme
+                                      .titleMedium,
+                                ),
+                              ),
+                              FilterChip(
+                                label: const Text('收藏'),
+                                selected: favorites,
+                                avatar: const Icon(
+                                  Icons.star_outline,
+                                  size: 17,
+                                ),
+                                onSelected: (v) =>
+                                    setState(() => favorites = v),
+                              ),
+                            ],
+                          ),
+                        ),
+                        Expanded(
+                          child: filtered.isEmpty
+                              ? Center(
+                                  child: SingleChildScrollView(
+                                    child: Column(
+                                      mainAxisSize: MainAxisSize.min,
+                                      children: [
+                                        Icon(
+                                          Icons.dns_outlined,
+                                          size: 40,
+                                          color: colors.primary,
+                                        ),
+                                        const SizedBox(height: 12),
+                                        Text(
+                                          vault.hosts.isEmpty
+                                              ? '暂无主机'
+                                              : '没有匹配的主机',
+                                        ),
+                                        if (vault.hosts.isEmpty)
+                                          TextButton(
+                                            onPressed: () => edit(),
+                                            child: const Text('添加第一台主机'),
+                                          ),
+                                      ],
+                                    ),
+                                  ),
+                                )
+                              : ListView.separated(
+                                  itemCount: filtered.length,
+                                  separatorBuilder: (_, _) =>
+                                      const Divider(height: 1, indent: 68),
+                                  itemBuilder: (_, i) {
+                                    final h = filtered[i];
+                                    return ListTile(
+                                      leading: Icon(
+                                        h.favorite
+                                            ? Icons.star
+                                            : Icons.dns_outlined,
+                                        color: h.favorite
+                                            ? Colors.amber.shade700
+                                            : colors.primary,
+                                      ),
+                                      title: Text(
+                                        h.name,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      subtitle: Text(
+                                        [
+                                          h.endpoint,
+                                          if (h.group.isNotEmpty) h.group,
+                                        ].join(' · '),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis,
+                                      ),
+                                      onTap: () => login(h),
+                                      trailing: PopupMenuButton<String>(
+                                        tooltip: '主机操作',
+                                        onSelected: (v) => action(v, h),
+                                        itemBuilder: (_) => [
+                                          PopupMenuItem(
+                                            value: 'favorite',
+                                            child: Text(
+                                              h.favorite ? '取消收藏' : '加入收藏',
+                                            ),
+                                          ),
+                                          const PopupMenuItem(
+                                            value: 'edit',
+                                            child: Text('编辑'),
+                                          ),
+                                          if (vault.pins.containsKey(h.pinKey))
+                                            const PopupMenuItem(
+                                              value: 'pin',
+                                              child: Text('移除信任指纹'),
+                                            ),
+                                          const PopupMenuItem(
+                                            value: 'delete',
+                                            child: Text('移除主机'),
+                                          ),
+                                        ],
+                                      ),
+                                    );
+                                  },
+                                ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.all(16),
+                          child: SizedBox(
+                            width: double.infinity,
+                            height: 48,
+                            child: FilledButton.icon(
+                              icon: const Icon(Icons.terminal),
+                              onPressed: () => edit(quick: true),
+                              label: const Text('快速连接'),
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+          ),
+        ),
+      ),
+    );
+  }
+}

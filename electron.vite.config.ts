@@ -8,7 +8,7 @@ export default defineConfig({
       __POSTERN_UPDATE_URL__: JSON.stringify(process.env.POSTERN_UPDATE_URL ?? ''),
       __POSTERN_UPDATE_PUBLIC_KEY__: JSON.stringify(process.env.POSTERN_UPDATE_PUBLIC_KEY ?? '')
     },
-    build: { rollupOptions: { input: { index: resolve('electron/main.ts') }, external: ['ssh2'] } }
+    build: { rollupOptions: { input: { index: resolve('electron/main.ts') }, external: ['ssh2', 'node-pty'] } }
   },
   preload: { build: { rollupOptions: { input: { preload: resolve('electron/preload.ts') } } } },
   renderer: {

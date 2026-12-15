@@ -8,6 +8,7 @@
   "author": "Postern",
   "license": "MIT",
   "scripts": {
+    "postinstall": "node scripts/prepare-pty.mjs",
     "sync:build": "vite build --config vite.sync.config.mts",
     "sync:admin": "node .cache/sync-server/sync.mjs create-admin",
     "sync:user": "node .cache/sync-server/sync.mjs create-user",
@@ -38,6 +39,7 @@
     "test:windows-signing": "bash scripts/test-windows-signing.sh"
   },
   "dependencies": {
+    "node-pty": "^1.1.0",
     "ssh2": "^1.17.0",
     "zod": "^4.6.7"
   },
@@ -83,6 +85,7 @@
       "package.json"
     ],
     "asar": true,
+    "asarUnpack": ["node_modules/node-pty/**"],
     "icon": "build/icon",
     "extraResources": [
       {
@@ -137,6 +140,7 @@
     "tar@>=7.0.0 <8.0.2": "8.0.5"
   },
   "trustedDependencies": [
+    "node-pty",
     "electron"
   ],
   "homepage": "https://gitlab.lan/mitsuha/myssh"

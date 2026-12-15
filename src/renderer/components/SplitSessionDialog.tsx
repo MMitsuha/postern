@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Columns2, Rows2 } from 'lucide-react'
 import type { SplitEdge } from '../split-drop'
-import type { Session } from '../types'
+import { sessionEndpoint, type Session } from '../types'
 import { Button, Field, Modal } from './ui'
 
 export type SplitPair = [string, string]
@@ -41,11 +41,11 @@ export function SplitSessionDialog({ sessions, anchors, pair, onChange, onConfir
         {([0, 1] as const).map(pane => {
           const session = selected[pane]
           return <Field key={pane} label={`窗格 ${pane + 1}`}
-            hint={session && `${session.host.username}@${session.host.address}:${session.host.port}`}>
+            hint={session && sessionEndpoint(session)}>
             <select value={pair[pane]} autoFocus={pane === (pair[1] ? 0 : 1)}
               onChange={event => choose(pane, event.target.value)}>
               <option value="">选择会话…</option>
-              {pane === 1 && <option value={duplicatePane}>在同一主机新开会话</option>}
+              {pane === 1 && <option value={duplicatePane}>{selected[0]?.host.local ? '新开相同的本地终端' : '在同一主机新开会话'}</option>}
               {sessions.map((item, index) => <option key={item.id} value={item.id} disabled={pane === 0 && anchors && !anchors.includes(item.id)}>
                 {String(index + 1).padStart(2, '0')} · {item.host.name} · {statusLabel[item.status]}
               </option>)}

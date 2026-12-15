@@ -1,6 +1,7 @@
 import { expect, it } from 'vitest'
 import { captureLayout, restoreLayout, canResumeTogether } from '../src/renderer/session-layout'
 import type { Session } from '../src/renderer/types'
+import { localHost } from '../src/renderer/types'
 import type { Host } from '../src/shared/schema'
 import { insertPane, paneIds, resizeSplit } from '../src/renderer/split-layout'
 
@@ -11,6 +12,17 @@ const host: Host = {
 const first: Session = { id: 'one', host, status: 'connected', password: 'one-off-password' }
 const second: Session = { ...first, id: 'two' }
 const temporary: Session = { ...first, id: 'temp', host: { ...host, temporary: true } }
+
+it('restores local tabs without launching a shell or turning them into SSH targets', async () => {
+  const profile = { id: 'bash' as const, label: 'bash' }
+  const local = { ...second, host: localHost(profile) }
+  const snapshot = await captureLayout([first, local], [host], local.id, insertPane(null, first.id, local.id, 'right'))
+  const restored = await restoreLayout(snapshot, [host], [profile])
+  expect(restored.sessions[1]).toMatchObject({ status: 'restored', host: { local: profile } })
+  expect(canResumeTogether(restored.sessions[1], [host])).toBe(false)
+  expect(restored.split).not.toBeNull()
+  expect((await restoreLayout(snapshot, [host], [])).sessions).toHaveLength(1)
+})
 
 it('restores duplicate tabs, focus, split order and orientation without retaining credentials or quick connections', async () => {
   const snapshot = await captureLayout([first, temporary, second], [host], 'two', insertPane(null, 'two', 'one', 'bottom'))

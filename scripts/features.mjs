@@ -285,6 +285,27 @@ try {
     await page.locator('.terminal-pane:not([hidden]) .connection-crumb').getByText('已连接', { exact: true }).waitFor()
   }
 
+  const localShell = process.platform === 'win32' ? '命令提示符' : 'sh'
+  await page.getByRole('button', { name: '选择本地 Shell', exact: true }).click()
+  await page.getByRole('menuitem', { name: new RegExp('^' + localShell + '($|（默认）)') }).click()
+  const localPane = page.locator('.terminal-pane:visible')
+  await localPane.getByText('运行中', { exact: true }).waitFor()
+  assert.equal(await localPane.getByRole('button', { name: '广播输入' }).count(), 0)
+  assert.equal(await localPane.getByRole('button', { name: '浏览远程文件' }).count(), 0)
+  const localInput = localPane.locator('.xterm-helper-textarea')
+  await localInput.focus()
+  await page.keyboard.type(process.platform === 'win32' ? 'echo POSTERN_%PROCESSOR_ARCHITECTURE%' : "printf 'POSTERN_%s\\n' LOCAL_OK")
+  await page.keyboard.press('Enter')
+  await localPane.locator('.xterm-rows').getByText(/POSTERN_(LOCAL_OK|AMD64|ARM64|x86)/i).first().waitFor()
+  await page.screenshot({ path: 'artifacts/features-local.png', scale: 'css', animations: 'disabled' })
+  await page.keyboard.type('exit')
+  await page.keyboard.press('Enter')
+  await localPane.getByRole('button', { name: '重新启动', exact: true }).click()
+  await localPane.getByText('运行中', { exact: true }).waitFor()
+  await closeActiveSession()
+  assert.equal(clients.size, 0)
+  console.log('PASS: local PTY runs a real shell, receives input, exits and restarts without SSH')
+
   const quick = page.getByRole('dialog', { name: '快速连接' })
   const quickAddress = quick.getByLabel('连接地址', { exact: true })
   await page.getByRole('button', { name: '快速连接', exact: true }).click()

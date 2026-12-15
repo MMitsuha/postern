@@ -8,6 +8,8 @@ import { z } from 'zod'
 import { atomicWriteFile, downloadFile, downloadSize, uploadFile, TransferCancelled } from './file-transfer'
 import { Store, type ChooseWorkspace } from './store'
 import { endpointSchema, inspectSyncServer, syncLoginSchema, syncRegisterSchema } from './sync'
+import { LocalTerminals } from './local-terminal'
+import { localOpenSchema } from '../src/shared/local-terminal'
 import { SSHService } from './ssh'
 import { decryptBackup, encryptBackup } from './crypto'
 import { downloadBackup, testCloud } from './cloud'
@@ -26,7 +28,7 @@ import { editTunnel, removeTunnel, sameTunnelTarget } from '../src/shared/tunnel
 import { tunnelSchema } from '../src/shared/schema'
 import { terminalInputLimit } from '../src/shared/terminal-input'
 import { maxFileSelection, hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
-import type { KnownHost } from '../src/shared/api'
+import type { KnownHost, SessionEvent } from '../src/shared/api'
 
 declare const __POSTERN_UPDATE_URL__: string
 declare const __POSTERN_UPDATE_PUBLIC_KEY__: string
@@ -38,6 +40,13 @@ if (!ownsInstance) app.quit()
 const appIcon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
 let win: BrowserWindow | null = null
 let ssh: SSHService
+let local: LocalTerminals
+const sessionCount = () => ssh.activeCount + local.activeCount
+function closeSessions() { ssh.closeAll(); local.closeAll() }
+function checkSession(id: string) {
+  if (ssh.describe(id) || local.describe(id)) throw new Error('此会话已经打开。')
+  if (sessionCount() >= 20) throw new Error('最多同时打开 20 个会话。')
+}
 let store: Store
 let closing = false
 let quitting = false
@@ -154,6 +163,7 @@ function buildMenu(): Menu {
     label: '文件',
     submenu: [
       { label: '新建主机', accelerator: isMac ? 'Cmd+N' : 'Ctrl+Shift+N', click: () => sendCommand('new-host') },
+      { label: '本地终端', accelerator: isMac ? 'Cmd+Option+T' : 'Ctrl+Alt+T', click: () => sendCommand('local-terminal') },
       { label: '快速连接', accelerator: isMac ? 'Cmd+T' : 'Ctrl+Shift+T', click: () => sendCommand('quick-connect') },
       { label: '导入 OpenSSH 配置…', click: () => sendCommand('import-ssh-config') },
       { label: '导入 known_hosts…', click: () => sendCommand('import-known-hosts') },
@@ -257,7 +267,7 @@ function scheduleWindowStateSave(): void {
 }
 
 function registerIpc(): void {
-  handle('app:initialize', z.undefined(), () => ({ workspace: store.snapshot(), platform: process.platform, secureStorage: store.secureStorage, version: app.getVersion() }))
+  handle('app:initialize', z.undefined(), () => ({ workspace: store.snapshot(), localProfiles: local.profiles, platform: process.platform, secureStorage: store.secureStorage, version: app.getVersion() }))
   handle('host:save', z.object({ host: hostSchema, original: hostSchema.optional() }), ({ host, original }) =>
     store.transaction(() => applyHostEdit(store.workspace, host, original)))
   handle('host:delete', idSchema, id => store.transaction(() => {
@@ -317,15 +327,20 @@ function registerIpc(): void {
     const confirmation = await dialog.showMessageBox(win!, { type: 'warning', title: '恢复 Postern 备份', message: '用备份替换当前工作区？', detail: `备份时间：${backup.createdAt}\n包含 ${backup.workspace.hosts.length} 台主机、${backup.workspace.identities.length} 个身份。\n恢复将关闭所有连接，并替换主机、身份、命令和已信任指纹；WebDAV 配置保留。当前数据会先保存为本机恢复副本。`, buttons: ['取消', '恢复备份'], defaultId: 0, cancelId: 0 })
     if (confirmation.response !== 1) return { workspace: store.snapshot(), cancelled: true }
     const workspace = await store.restore(backup)
-    transfers.cancelAll(); await sessionLogs.stopAll(); ssh.closeAll()
+    transfers.cancelAll(); await sessionLogs.stopAll(); closeSessions()
     log('info', 'workspace restored from encrypted backup')
     return { workspace, cancelled: false }
   })
+  handle('local:open', localOpenSchema, input => {
+    checkSession(input.sessionId)
+    local.open(input)
+  })
   handle('ssh:connect', connectSchema, async input => {
+    checkSession(input.sessionId)
     try { await ssh.connect(input); log('info', `SSH session ${input.sessionId} connected`) }
     catch (error) { log('warn', `SSH session ${input.sessionId} failed: ${message(error)}`); throw error }
   })
-  handle('ssh:disconnect', idSchema, async id => { await sessionLogs.stop(id); transfers.cancelForSession(id); ssh.disconnect(id) })
+  handle('ssh:disconnect', idSchema, async id => { await sessionLogs.stop(id); transfers.cancelForSession(id); local.disconnect(id); ssh.disconnect(id) })
   handle('snippet:run', z.strictObject({
     sessionId: idSchema, requestId: idSchema, snippetId: idSchema, command: snippetSchema.shape.command
   }), input => ssh.runSnippet(input))
@@ -334,12 +349,13 @@ function registerIpc(): void {
   handle('ssh:prompt-cancel', z.object({ sessionId: idSchema, requestId: idSchema }), input => ssh.cancelPrompt(input.sessionId, input.requestId))
   handle('session:log-start', idSchema, async id => {
     const host = ssh.describe(id)
-    if (!host) throw new Error('请先连接此会话，再记录日志。')
-    const result = await dialog.showSaveDialog(win!, { title: '记录会话日志', defaultPath: `Postern-${safeFilename(host.name)}-${new Date().toISOString().slice(0, 10)}.log`, filters: [{ name: '终端日志', extensions: ['log'] }] })
+    const name = host?.name ?? local.describe(id)
+    if (!name) throw new Error('请先连接此会话，再记录日志。')
+    const result = await dialog.showSaveDialog(win!, { title: '记录会话日志', defaultPath: `Postern-${safeFilename(name)}-${new Date().toISOString().slice(0, 10)}.log`, filters: [{ name: '终端日志', extensions: ['log'] }] })
     if (result.canceled || !result.filePath) return null
-    const label = host.name.replace(/[\r\n]+/g, ' ')
-    const path = await sessionLogs.start(id, result.filePath, `${label} — ${host.username}@${host.address}:${host.port} — ${new Date().toISOString()}`)
-    log('info', `session logging started for ${host.name}`)
+    const label = name.replace(/[\r\n]+/g, ' ')
+    const path = await sessionLogs.start(id, result.filePath, `${label} — ${host ? host.username + '@' + host.address + ':' + host.port : '本地终端'} — ${new Date().toISOString()}`)
+    log('info', `session logging started for ${name}`)
     return path
   })
   handle('session:log-stop', idSchema, async id => {
@@ -458,8 +474,8 @@ function registerIpc(): void {
     shell.showItemInFolder(lastUpdatePath)
   })
   handle('update:cancel', z.undefined(), () => updates.cancel())
-  ipcMain.on('ssh:write', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, data: z.string().max(terminalInputLimit) }).safeParse(input); if (parsed.success) ssh.write(parsed.data.sessionId, parsed.data.data) })
-  ipcMain.on('ssh:resize', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) }).safeParse(input); if (parsed.success) ssh.resize(parsed.data.sessionId, parsed.data.cols, parsed.data.rows) })
+  ipcMain.on('ssh:write', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, data: z.string().max(terminalInputLimit) }).safeParse(input); if (parsed.success) (local.describe(parsed.data.sessionId) ? local : ssh).write(parsed.data.sessionId, parsed.data.data) })
+  ipcMain.on('ssh:resize', (event, input) => { if (!trusted(event)) return; const parsed = z.object({ sessionId: idSchema, cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) }).safeParse(input); if (parsed.success) (local.describe(parsed.data.sessionId) ? local : ssh).resize(parsed.data.sessionId, parsed.data.cols, parsed.data.rows) })
   ipcMain.on('app:log-error', (event, input) => { if (!trusted(event)) return; const parsed = z.string().max(20000).safeParse(input); if (parsed.success) log('error', `renderer: ${parsed.data}`) })
   ipcMain.on('window:action', (event, action) => {
     if (!trusted(event)) return
@@ -487,13 +503,13 @@ function createWindow(state: WindowState): void {
   win.webContents.on('will-navigate', event => event.preventDefault())
   win.webContents.on('render-process-gone', (_event, details) => {
     logError('renderer process gone', new Error(details.reason))
-    ssh.closeAll()
+    closeSessions()
     void sessionLogs.stopAll(); transfers.cancelAll()
     if (!closing) void dialog.showMessageBox(win!, { type: 'error', title: '界面进程已停止', message: 'Postern 的界面进程意外退出。', detail: `原因：${details.reason}\n\n可以重新加载界面；已建立的 SSH 连接已断开。`, buttons: ['退出', '重新加载'], defaultId: 1, cancelId: 0 }).then(result => { if (result.response === 1) win?.reload(); else win?.close() })
   })
   win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
     if (!isMainFrame || isInPlace) return
-    void sessionLogs.stopAll(); transfers.cancelAll(); ssh.closeAll()
+    void sessionLogs.stopAll(); transfers.cancelAll(); closeSessions()
   })
   win.once('ready-to-show', () => { if (state.maximized) win?.maximize(); win?.show() })
   win.on('resize', scheduleWindowStateSave)
@@ -501,19 +517,19 @@ function createWindow(state: WindowState): void {
   win.on('close', event => {
     saveWindowState()
     if (closePromptOpen) { event.preventDefault(); return }
-    if (!closing && ssh.activeCount > 0 && store.workspace.settings.confirmClose) {
+    if (!closing && sessionCount() > 0 && store.workspace.settings.confirmClose) {
       event.preventDefault()
       closePromptOpen = true
       const action = process.platform === 'darwin' ? '关闭窗口' : '退出'
-      void dialog.showMessageBox(win!, { type: 'question', message: `关闭 ${ssh.activeCount} 个 SSH 连接并${action}？`, buttons: ['继续工作', `关闭连接并${action}`], defaultId: 0, cancelId: 0 }).then(async result => {
+      void dialog.showMessageBox(win!, { type: 'question', message: `关闭 ${sessionCount()} 个会话并${action}？`, buttons: ['继续工作', `关闭连接并${action}`], defaultId: 0, cancelId: 0 }).then(async result => {
         closePromptOpen = false
         if (result.response === 1) {
           closing = true
-          ssh.closeAll(); transfers.cancelAll(); await sessionLogs.stopAll()
+          closeSessions(); transfers.cancelAll(); await sessionLogs.stopAll()
           win?.close()
         }
       })
-    } else { ssh.closeAll(); void sessionLogs.stopAll(); transfers.cancelAll() }
+    } else { closeSessions(); void sessionLogs.stopAll(); transfers.cancelAll() }
   })
   win.on('closed', () => { win = null; closing = false })
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
@@ -534,7 +550,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   store.startAutoSync(event => {
     if (event.type === 'switched') {
       transfers.cancelAll()
-      ssh.closeAll()
+      closeSessions()
       void sessionLogs.stopAll()
     }
     if (win && !win.isDestroyed()) win.webContents.send('sync:event', event)
@@ -548,11 +564,13 @@ if (ownsInstance) app.whenReady().then(async () => {
     target: updateTarget()
   })
   transfers = new Transfers(event => { if (win && !win.isDestroyed()) win.webContents.send('sftp:transfer', event) })
-  ssh = new SSHService(store, event => {
+  function emitSession(event: SessionEvent) {
     if (event.type === 'data') sessionLogs.write(event.sessionId, event.data ?? '')
     if (event.type === 'closed' || event.type === 'error') { void sessionLogs.stop(event.sessionId); transfers.cancelForSession(event.sessionId) }
     if (win && !win.isDestroyed()) win.webContents.send('ssh:event', event)
-  }, async (host, fingerprint, label) => {
+  }
+  local = new LocalTerminals(emitSession)
+  ssh = new SSHService(store, emitSession, async (host, fingerprint, label) => {
     const result = await dialog.showMessageBox(win!, { type: 'question', title: '首次连接：核对主机指纹', message: `信任 ${label ?? host}？`, detail: `请通过服务器管理员或可信渠道核对此指纹：\n\n${fingerprint}\n\n${label ? `连接地址：${host}\n\n` : ''}确认后，Postern 将记住此服务器；后续指纹变化会阻止连接。`, buttons: ['取消', '信任并连接'], defaultId: 0, cancelId: 0 })
     return result.response === 1
   })
@@ -566,19 +584,19 @@ if (ownsInstance) app.whenReady().then(async () => {
   app.quit()
 })
 app.on('before-quit', event => {
-  if (quitting || !ssh || ssh.activeCount === 0 || !store?.workspace.settings.confirmClose) return
+  if (quitting || !ssh || sessionCount() === 0 || !store?.workspace.settings.confirmClose) return
   event.preventDefault()
   if (quitPromptOpen || closePromptOpen) return
   quitPromptOpen = true
-  const options = { type: 'question' as const, message: `关闭 ${ssh.activeCount} 个 SSH 连接并退出？`, buttons: ['继续工作', '关闭连接并退出'], defaultId: 0, cancelId: 0 }
+  const options = { type: 'question' as const, message: `关闭 ${sessionCount()} 个会话并退出？`, buttons: ['继续工作', '关闭连接并退出'], defaultId: 0, cancelId: 0 }
   void (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).then(async result => {
     quitPromptOpen = false
     if (result.response !== 1) return
     quitting = true
-    ssh.closeAll(); transfers.cancelAll(); await sessionLogs.stopAll()
+    closeSessions(); transfers.cancelAll(); await sessionLogs.stopAll()
     app.quit()
   })
 })
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { store?.stopAutoSync(); ssh?.closeAll(); void sessionLogs.stopAll(); transfers?.cancelAll(); updates?.cancel() })
+app.on('will-quit', () => { store?.stopAutoSync(); ssh?.closeAll(); local?.closeAll(); void sessionLogs.stopAll(); transfers?.cancelAll(); updates?.cancel() })

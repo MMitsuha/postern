@@ -1,6 +1,7 @@
 import type { ConnectInput, ForwardInput, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
 import type { SyncServerInfo } from './sync-protocol'
 import type { Tunnel } from './schema'
+import type { LocalOpen, LocalProfile } from './local-terminal'
 import type { UpdateInfo } from './update'
 
 export type KeyboardPrompt = { prompt: string; echo: boolean }
@@ -11,7 +12,7 @@ export type SnippetResult = {
 export type SessionEvent =
   | { sessionId: string; type: 'data'; data?: string }
   | { sessionId: string; type: 'ready' }
-  | { sessionId: string; type: 'closed' }
+  | { sessionId: string; type: 'closed'; exitCode?: number }
   | { sessionId: string; type: 'error'; data?: string }
   | { sessionId: string; type: 'prompt'; requestId: string; host: string; name: string; instructions: string; prompts: KeyboardPrompt[] }
   | { sessionId: string; type: 'prompt-end'; requestId: string }
@@ -33,7 +34,7 @@ export type UploadResult = { names: string[]; failed: TransferFailure[]; cancell
 export type DownloadResult = { names: string[]; failed: TransferFailure[]; cancelled: boolean }
 export type ImportResult = { workspace: Workspace; imported: number; skipped: number; warnings: string[] }
 export type KnownHostsImportResult = { knownHosts: KnownHost[]; imported: number; skipped: number }
-export type InitialState = { workspace: Workspace; platform: string; secureStorage: boolean; version: string }
+export type InitialState = { workspace: Workspace; platform: string; secureStorage: boolean; version: string; localProfiles: LocalProfile[] }
 export type UpdateStatus = { configured: boolean; currentVersion: string; target: string }
 export type UpdateProgress = { transferred: number; total: number }
 export type SyncLogin = { endpoint: string; username: string; password: string; passphrase?: string }
@@ -67,6 +68,7 @@ export interface PosternAPI {
   backup(input: { passphrase: string; target: 'cloud' | 'file' }): Promise<{ workspace: Workspace; cancelled: boolean }>
   restore(input: { passphrase: string; source: 'cloud' | 'file' }): Promise<{ workspace: Workspace; cancelled: boolean }>
   connect(input: ConnectInput): Promise<void>
+  openLocal(input: LocalOpen): Promise<void>
   disconnect(sessionId: string): Promise<void>
   write(sessionId: string, data: string): void
   resize(sessionId: string, cols: number, rows: number): void

@@ -21,7 +21,8 @@ let preview = initial()
 function save() { localStorage.setItem(storageKey, JSON.stringify(preview)); return structuredClone(preview) }
 function desktop(): never { throw new Error('请在 Postern 桌面应用中使用此功能。') }
 const browserAPI: PosternAPI = {
-  initialize: async () => ({ workspace: structuredClone(preview), platform: 'browser', secureStorage: false, version: '1.0.0' }),
+  initialize: async () => ({ workspace: structuredClone(preview), platform: 'browser', secureStorage: false, version: '1.0.0', localProfiles: [] }),
+  openLocal: async () => desktop(),
   saveHost: async (host, original) => {
     applyHostEdit(preview, hostSchema.parse(host), hostSchema.optional().parse(original))
     return save()

@@ -4,6 +4,7 @@ import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress
 
 const api: PosternAPI = {
   initialize: () => ipcRenderer.invoke('app:initialize'),
+  openLocal: input => ipcRenderer.invoke('local:open', input),
   saveHost: (host, original) => ipcRenderer.invoke('host:save', { host, original }),
   deleteHost: id => ipcRenderer.invoke('host:delete', id),
   saveSnippet: (snippet, original) => ipcRenderer.invoke('snippet:save', { snippet, original }),

@@ -1,6 +1,8 @@
 import { Fragment, useId, useMemo, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { ArrowDown, ArrowDownUp, ArrowUpRight, Cable, ChevronDown, Copy, FileInput, Folder, Pencil, Plus, Search, Server, Star, Terminal, TerminalSquare, Trash2 } from 'lucide-react'
 import type { Host, Workspace } from '../../shared/schema'
+import type { LocalProfile } from '../../shared/local-terminal'
+import { ContextMenu, type ContextMenuAnchor } from './ContextMenu'
 import { formatSshCommand, type CommandShell } from '../../shared/ssh-command'
 import { useListMotion } from '../motion'
 import type { Notify } from '../types'
@@ -15,6 +17,7 @@ interface CollectionProps {
   select: (id: string) => void
   connect: (host: Host) => void
   quickConnect?: () => void
+  local?: { profiles: LocalProfile[]; open: (profile: LocalProfile) => void }
   add: () => void
   importConfig?: () => void
   edit: (host: Host) => void
@@ -41,7 +44,8 @@ function visibleHosts(hosts: Host[], favoritesOnly: boolean, group: string, quer
   return sortByName ? matches.sort((a, b) => a.name.localeCompare(b.name)) : matches
 }
 
-export function Collection({ workspace, shell, selected, select, connect, quickConnect, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu }: CollectionProps) {
+export function Collection({ workspace, shell, selected, select, connect, quickConnect, local, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu }: CollectionProps) {
+  const [profileMenu, setProfileMenu] = useState<ContextMenuAnchor | null>(null)
   const [favoritesOnly, setFavoritesOnly] = useState(false)
   const [group, setGroup] = useState('')
   const [query, setQuery] = useState('')
@@ -92,6 +96,18 @@ export function Collection({ workspace, shell, selected, select, connect, quickC
           </div>
         </div>
         <div className="header-actions">
+          {local && local.profiles.length > 0 && <div className="local-launcher">
+            <Button title={local.profiles[0].label} onClick={() => local.open(local.profiles[0])}><Terminal size={16} />本地终端</Button>
+            <IconButton label="选择本地 Shell" aria-haspopup="menu" aria-expanded={!!profileMenu} onClick={event => {
+              const trigger = event.currentTarget, box = trigger.getBoundingClientRect()
+              setProfileMenu({ trigger, x: box.left, y: box.bottom + 4 })
+            }}><ChevronDown size={15} /></IconButton>
+            {profileMenu && <ContextMenu anchor={profileMenu} label="选择本地 Shell" onClose={() => setProfileMenu(null)}
+              items={local.profiles.map((profile, index) => ({
+                id: profile.id, label: profile.label + (index === 0 ? '（默认）' : ''), icon: <Terminal size={15} />,
+                onSelect: () => local.open(profile)
+              }))} />}
+          </div>}
           {quickConnect && <Button onClick={quickConnect}><TerminalSquare size={16} />快速连接</Button>}
           {(workspace.hosts.length > 0 || filtering) && <Button variant="primary" onClick={add}><Plus size={16} />添加主机</Button>}
         </div>

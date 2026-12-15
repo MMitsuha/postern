@@ -2,7 +2,7 @@ import type { Session } from './types'
 
 export function canBroadcast(group: Session[], sessions: Session[], active: string) {
   return group.length > 1 && group.some(item => item.id === active) && group.every(item =>
-    sessions.some(s => s.id === item.id && s.attempt === item.attempt && s.status === 'connected' && !s.tool))
+    sessions.some(s => s.id === item.id && s.attempt === item.attempt && s.status === 'connected' && !s.tool && !s.host.local))
 }
 
 // xterm also emits cursor, focus, and device reports through onData. Only
