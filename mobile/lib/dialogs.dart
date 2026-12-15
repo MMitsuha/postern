@@ -2,6 +2,7 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'hosts.dart';
+import 'vault.dart';
 
 Future<bool> confirm(
   BuildContext context,
@@ -29,11 +30,11 @@ Future<bool> confirm(
       false;
 }
 
-typedef Login = ({String secret, String? keyText});
-
 class LoginDialog extends StatefulWidget {
   final Host? host;
-  const LoginDialog({super.key, this.host});
+  final Credential? credential;
+  final String? target;
+  const LoginDialog({super.key, this.host, this.credential, this.target});
   @override
   State<LoginDialog> createState() => _LoginState();
 }
@@ -91,13 +92,31 @@ class _LoginState extends State<LoginDialog> {
     final host = widget.host;
     return AlertDialog(
       scrollable: true,
-      title: Text(host == null ? '导入加密备份' : '连接主机'),
+      title: Text(
+        host == null
+            ? '导入加密备份'
+            : widget.target == null
+            ? '连接主机'
+            : '连接跳板机',
+      ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (host != null) ...[
             Text(host.endpoint),
+            if (widget.target != null) Text('目标：${widget.target}'),
+            if (widget.credential case final credential?)
+              Padding(
+                padding: const EdgeInsets.only(top: 12),
+                child: FilledButton.icon(
+                  icon: const Icon(Icons.key),
+                  onPressed: () => Navigator.pop(context, credential.login),
+                  label: Text(
+                    '使用同步${credential.login.keyText == null ? "密码" : "私钥"}：${credential.name}',
+                  ),
+                ),
+              ),
             const SizedBox(height: 16),
             SegmentedButton<bool>(
               segments: const [
@@ -126,7 +145,7 @@ class _LoginState extends State<LoginDialog> {
           const SizedBox(height: 16),
           TextField(
             controller: input,
-            autofocus: true,
+            autofocus: widget.credential == null,
             obscureText: true,
             enableSuggestions: false,
             autocorrect: false,
@@ -160,7 +179,13 @@ class _LoginState extends State<LoginDialog> {
 class HostEditor extends StatefulWidget {
   final Host? original;
   final bool quick;
-  const HostEditor({super.key, this.original, this.quick = false});
+  final bool lockTarget;
+  const HostEditor({
+    super.key,
+    this.original,
+    this.quick = false,
+    this.lockTarget = false,
+  });
   @override
   State<HostEditor> createState() => _HostEditorState();
 }
@@ -172,6 +197,8 @@ class _HostEditorState extends State<HostEditor> {
   Widget field(String key, String label, {bool number = false}) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: TextFormField(
+      readOnly:
+          widget.lockTarget && ['address', 'port', 'username'].contains(key),
       initialValue: fields[key]?.toString(),
       onChanged: (text) => fields[key] = text,
       keyboardType: number ? TextInputType.number : TextInputType.text,
@@ -209,6 +236,11 @@ class _HostEditorState extends State<HostEditor> {
         padding: const EdgeInsets.all(20),
         children: [
           if (!widget.quick) field('name', '主机名称（可选）'),
+          if (widget.lockTarget)
+            const Padding(
+              padding: EdgeInsets.only(bottom: 16),
+              child: Text('此主机关联了身份、跳板或其他桌面配置。请在桌面端修改连接目标。'),
+            ),
           field('address', '主机名或 IP 地址'),
           Row(
             crossAxisAlignment: CrossAxisAlignment.start,

@@ -12,17 +12,9 @@ import 'hosts.dart';
 import 'vault.dart';
 
 class Console extends StatefulWidget {
-  final Host host;
+  final List<Hop> route;
   final Vault vault;
-  final String secret;
-  final String? privateKey;
-  const Console(
-    this.host,
-    this.vault,
-    this.secret,
-    this.privateKey, {
-    super.key,
-  });
+  const Console(this.route, this.vault, {super.key});
   @override
   State<Console> createState() => _ConsoleState();
 }
@@ -34,7 +26,7 @@ class _ConsoleState extends State<Console> {
   String status = '正在连接';
   bool connected = false;
   bool busy = true;
-  Host get host => widget.host;
+  Host get host => widget.route.last.host;
 
   @override
   void initState() {
@@ -42,7 +34,7 @@ class _ConsoleState extends State<Console> {
     connect();
   }
 
-  Future<bool> trust(String fingerprint) async {
+  Future<bool> trust(Host host, String fingerprint) async {
     if (!mounted) return false;
     final allowed = await showDialog<bool>(
       context: context,
@@ -97,11 +89,10 @@ class _ConsoleState extends State<Console> {
     }
 
     try {
-      final shell = await current.open(
-        host,
-        widget.secret,
-        widget.privateKey,
-        widget.vault.pins[host.pinKey],
+      final shell = await current.openRoute(
+        widget.route,
+        (h) => widget.vault.pins[h.pinKey],
+        widget.vault.allowsPin,
         trust,
       );
       if (!mounted || connection != current) {

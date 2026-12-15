@@ -29,6 +29,9 @@ function applyEdit<T extends Host | Snippet>(
 }
 
 export function applyHostEdit(workspace: Workspace, host: Host, original?: Host): void {
+  if (original && !original.routeReview && workspace.hosts.find(item => item.id === host.id)?.routeReview) {
+    throw new Error('连接路径发生变化，请重新打开主机并核对跳板设置。')
+  }
   applyEdit(workspace.hosts, host, original, '主机', merged => {
     if (merged.identityId && !workspace.identities.some(identity => identity.id === merged.identityId)) throw new Error('所选身份已不存在。')
     if (!merged.proxyJumpId) return

@@ -9,9 +9,11 @@ class PinMismatch implements Exception {}
 
 class TrustRejected implements Exception {}
 
+typedef Hop = ({Host host, String secret, String? privateKey});
+
 class Connection {
-  SSHClient? _client;
-  SSHSocket? _socket;
+  final List<SSHClient> _clients = [];
+  final List<SSHSocket> _sockets = [];
   bool _closed = false;
 
   Future<SSHSession> open(
@@ -20,20 +22,59 @@ class Connection {
     String? privateKey,
     String? pin,
     Future<bool> Function(String) confirm,
+  ) => openRoute(
+    [(host: host, secret: secret, privateKey: privateKey)],
+    (_) => pin,
+    (_, _) => true,
+    (_, actual) => confirm(actual),
+  );
+
+  Future<SSHSession> openRoute(
+    List<Hop> route,
+    String? Function(Host) pin,
+    bool Function(Host, String) allowed,
+    Future<bool> Function(Host, String) confirm,
   ) async {
+    if (route.isEmpty || route.length > 6) throw StateError('无效的跳板链');
+    String previous = '';
+    for (final hop in route) {
+      if (hop.host.proxyJumpId != previous) throw StateError('跳板链不完整');
+      previous = hop.host.id;
+    }
+    try {
+      for (final hop in route) {
+        await _connect(hop, pin(hop.host), allowed, confirm);
+      }
+      return await _clients.last
+          .shell(pty: const SSHPtyConfig(type: 'xterm-256color'))
+          .timeout(const Duration(seconds: 15));
+    } catch (_) {
+      close();
+      rethrow;
+    }
+  }
+
+  Future<void> _connect(
+    Hop hop,
+    String? pin,
+    bool Function(Host, String) allowed,
+    Future<bool> Function(Host, String) confirm,
+  ) async {
+    final (:host, :secret, :privateKey) = hop;
     final keys = privateKey == null
         ? null
         : SSHKeyPair.fromPem(privateKey, secret.isEmpty ? null : secret);
-    final socket = await SSHSocket.connect(
-      host.address,
-      host.port,
-      timeout: const Duration(seconds: 15),
-    );
+    const timeout = Duration(seconds: 15);
+    final socket = _clients.isEmpty
+        ? await SSHSocket.connect(host.address, host.port, timeout: timeout)
+        : await _clients.last
+              .forwardLocal(host.address, host.port)
+              .timeout(timeout);
     if (_closed) {
       socket.destroy();
       throw StateError('会话已关闭');
     }
-    _socket = socket;
+    _sockets.add(socket);
     Exception? verification;
     var requested = false;
     try {
@@ -51,13 +92,14 @@ class Connection {
         onVerifyHostKey: (algorithm, bytes) async {
           final actual = utf8.decode(bytes);
           if (_closed) return false;
-          if (pin != null) {
-            if (actual != pin) verification = PinMismatch();
-            return actual == pin;
+          if (!allowed(host, actual) || (pin != null && actual != pin)) {
+            verification = PinMismatch();
+            return false;
           }
+          if (pin != null) return true;
           bool accepted = false;
           try {
-            accepted = await confirm(actual);
+            accepted = await confirm(host, actual);
           } catch (_) {
             accepted = false;
           }
@@ -65,13 +107,9 @@ class Connection {
           return accepted && !_closed;
         },
       );
-      _client = client;
+      _clients.add(client);
       await client.authenticated.timeout(const Duration(minutes: 2));
-      return await client
-          .shell(pty: const SSHPtyConfig(type: 'xterm-256color'))
-          .timeout(const Duration(seconds: 15));
     } catch (error) {
-      close();
       if (verification != null) throw verification!;
       rethrow;
     }
@@ -80,7 +118,11 @@ class Connection {
   void close() {
     if (_closed) return;
     _closed = true;
-    _client?.close();
-    _socket?.destroy();
+    for (final client in _clients.reversed) {
+      client.close();
+    }
+    for (final socket in _sockets.reversed) {
+      socket.destroy();
+    }
   }
 }

@@ -1,11 +1,11 @@
 import { app, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
-import { join, basename, posix } from 'node:path'
+import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir, userInfo } from 'node:os'
 import { readFile, stat, writeFile } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
-import { atomicWriteFile, downloadFile, downloadSize, uploadFile, TransferCancelled } from './file-transfer'
+import { atomicWriteFile } from './file-transfer'
 import { Store, type ChooseWorkspace } from './store'
 import { endpointSchema, inspectSyncServer, syncLoginSchema, syncRegisterSchema } from './sync'
 import { LocalTerminals } from './local-terminal'
@@ -17,17 +17,18 @@ import { SessionLogs } from './session-log'
 import { Transfers } from './transfers'
 import { initLogging, log, logError, logPath } from './log'
 import { normalizeWindowState, type WindowState } from './window-state'
-import { planDownloadTargets } from './download-paths'
+import { registerSftp } from './sftp-ipc'
 import { UpdateService } from './update'
 import { updateTarget, type UpdateInfo } from '../src/shared/update'
 import { parseSshConfig } from '../src/shared/ssh-config'
 import { planSshImport } from '../src/shared/ssh-import'
 import { parseKnownHosts } from '../src/shared/known-hosts'
 import { applyHostEdit, applySnippetEdit, sameIdentity } from '../src/shared/edit'
+import { applyHostBatch, hostBatchSchema } from '../src/shared/host-batch'
 import { editTunnel, removeTunnel, sameTunnelTarget } from '../src/shared/tunnels'
 import { tunnelSchema } from '../src/shared/schema'
 import { terminalInputLimit } from '../src/shared/terminal-input'
-import { maxFileSelection, hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
+import { hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
 import type { KnownHost, SessionEvent } from '../src/shared/api'
 
 declare const __POSTERN_UPDATE_URL__: string
@@ -70,11 +71,6 @@ process.on('uncaughtException', error => {
 process.on('unhandledRejection', reason => logError('unhandledRejection', reason))
 
 const idSchema = z.string().min(1).max(100)
-const remotePath = z.string().min(1).max(4096).refine(value => !value.includes('\0'))
-const pathInput = z.object({ sessionId: idSchema, path: remotePath })
-const renameInput = z.object({ sessionId: idSchema, from: remotePath, to: remotePath })
-const removeInput = z.object({ sessionId: idSchema, paths: z.array(remotePath).min(1).max(maxFileSelection) })
-const downloadInput = z.object({ sessionId: idSchema, paths: z.array(remotePath).min(1).max(maxFileSelection) })
 const promptInput = z.object({ sessionId: idSchema, requestId: idSchema, responses: z.array(z.string().max(10000)).max(16) })
 const backupInput = z.object({ passphrase: z.string().min(12).max(1024), target: z.enum(['cloud', 'file']) })
 const restoreInput = z.object({ passphrase: z.string().min(1).max(1024), source: z.enum(['cloud', 'file']) })
@@ -270,6 +266,8 @@ function registerIpc(): void {
   handle('app:initialize', z.undefined(), () => ({ workspace: store.snapshot(), localProfiles: local.profiles, platform: process.platform, secureStorage: store.secureStorage, version: app.getVersion() }))
   handle('host:save', z.object({ host: hostSchema, original: hostSchema.optional() }), ({ host, original }) =>
     store.transaction(() => applyHostEdit(store.workspace, host, original)))
+  handle('host:batch', hostBatchSchema, ({ hosts, action }) =>
+    store.transaction(() => applyHostBatch(store.workspace, hosts, action)))
   handle('host:delete', idSchema, id => store.transaction(() => {
     if (store.workspace.tunnels?.some(rule => rule.hostId === id)) throw new Error('请先移除或修改关联的隧道规则。')
     const dependents = store.workspace.hosts.filter(host => host.proxyJumpId === id)
@@ -363,73 +361,7 @@ function registerIpc(): void {
     if (path) log('info', 'session logging stopped')
     return path
   })
-  handle('sftp:home', idSchema, id => ssh.homeDirectory(id))
-  handle('sftp:list', pathInput, input => ssh.listFiles(input.sessionId, input.path))
-  handle('sftp:upload', pathInput, async input => {
-    const result = await dialog.showOpenDialog(win!, { title: '上传文件', properties: ['openFile', 'multiSelections'] })
-    if (result.canceled || !result.filePaths.length) return { names: [], failed: [], cancelled: true }
-    const sftp = await ssh.getSftp(input.sessionId)
-    const names: string[] = [], failed: { name: string; error: string }[] = []
-    for (const source of result.filePaths) {
-      const name = basename(source), target = posix.join(input.path, name)
-      try {
-        const size = (await stat(source)).size
-        await transfers.run('upload', input.sessionId, name, size, options => uploadFile(sftp, source, target, options))
-        names.push(name)
-      } catch (error) {
-        if (error instanceof TransferCancelled) continue
-        failed.push({ name, error: message(error) })
-      }
-    }
-    return { names, failed, cancelled: false }
-  })
-  handle('sftp:download', downloadInput, async input => {
-    let destination: string
-    const single = input.paths.length === 1
-    if (single) {
-      const result = await dialog.showSaveDialog(win!, { title: '下载文件', defaultPath: posix.basename(input.paths[0]) })
-      if (result.canceled || !result.filePath) return { names: [], failed: [], cancelled: true }
-      destination = result.filePath
-    } else {
-      const result = await dialog.showOpenDialog(win!, { title: '选择下载文件夹', properties: ['openDirectory', 'createDirectory'] })
-      if (result.canceled || !result.filePaths[0]) return { names: [], failed: [], cancelled: true }
-      destination = result.filePaths[0]
-    }
-    const plan = planDownloadTargets(input.paths, destination, single)
-    const failed: { name: string; error: string }[] = [...plan.skipped]
-    const conflicts: string[] = []
-    if (!single && plan.targets.length) {
-      for (const item of plan.targets) {
-        try { await stat(item.target); conflicts.push(item.name) } catch { /* new file */ }
-      }
-      if (conflicts.length) {
-        const confirmation = await dialog.showMessageBox(win!, { type: 'warning', title: '替换同名文件？', message: `${conflicts.length} 个文件已存在于下载文件夹。`, detail: `将替换：${conflicts.slice(0, 8).join('、')}${conflicts.length > 8 ? '…' : ''}`, buttons: ['取消', '替换文件'], defaultId: 0, cancelId: 0 })
-        if (confirmation.response !== 1) return { names: [], failed: [], cancelled: true }
-      }
-    }
-    const sftp = await ssh.getSftp(input.sessionId)
-    const names: string[] = []
-    for (const item of plan.targets) {
-      try {
-        const total = await downloadSize(sftp, item.source)
-        const overwrite = single || conflicts.includes(item.name)
-        await transfers.run('download', input.sessionId, item.name, total, options => downloadFile(sftp, item.source, item.target, { ...options, overwrite }))
-        names.push(item.name)
-      } catch (error) {
-        if (error instanceof TransferCancelled) continue
-        failed.push({ name: item.name, error: message(error) })
-      }
-    }
-    return { names, failed, cancelled: false }
-  })
-  handle('sftp:mkdir', pathInput, input => ssh.createDirectory(input.sessionId, input.path))
-  handle('sftp:rename', renameInput, input => {
-    const root = (value: string) => !value.startsWith('/') || posix.normalize(value) === '/'
-    if (root(input.from) || root(input.to)) throw new Error('不能重命名根目录。')
-    return ssh.rename(input.sessionId, input.from, input.to)
-  })
-  handle('sftp:remove', removeInput, input => ssh.remove(input.sessionId, input.paths))
-  handle('sftp:cancel-transfer', idSchema, id => transfers.cancel(id))
+  registerSftp(handle, () => win!, ssh, transfers)
   handle('forward:start', forwardSchema, input => ssh.startForward(input))
   handle('tunnel:save', z.object({ rule: tunnelSchema, original: tunnelSchema.optional() }), ({ rule, original }) =>
     store.transaction(() => {

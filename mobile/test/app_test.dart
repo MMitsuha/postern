@@ -15,6 +15,23 @@ class MemoryVault extends Vault {
 }
 
 void main() {
+  testWidgets('encrypted sync validates server before sending credentials', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = const Size(320, 640);
+    addTearDown(tester.view.reset);
+    await tester.pumpWidget(Postern(vault: MemoryVault()));
+    await tester.pumpAndSettle();
+    await tester.tap(find.byTooltip('加密同步'));
+    await tester.pumpAndSettle();
+    await tester.enterText(find.byType(TextField).first, 'http://example.com');
+    await tester.ensureVisible(find.text('登录并同步'));
+    await tester.tap(find.text('登录并同步'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('必须使用 HTTPS'), findsOneWidget);
+  });
+
   testWidgets(
     'small phone: save and search a favorite, then cancel a quick login without saving the host',
     (tester) async {

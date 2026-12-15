@@ -3,7 +3,7 @@ import { useState } from 'react'
 import { ContextMenu } from '../src/renderer/components/ContextMenu'
 import type { HostMenuAnchor } from '../src/renderer/components/HostSidebar'
 import { afterEach, expect, it, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { createWorkspace } from '../src/shared/defaults'
 import { Collection } from '../src/renderer/components/Collection'
 
@@ -121,4 +121,144 @@ it('expands details under the chosen row independently of selection and double-c
   expect(screen.queryByRole('region', { name: 'Zulu 的详情' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: '收起 Alpha 的详情' }))
   expect(screen.queryByRole('region', { name: 'Alpha 的详情' })).toBeNull()
+})
+
+it('orders successful connections by recency or count and refreshes history without losing filters', () => {
+  const last = new Date(2026, 1, 3, 9, 22).getTime()
+  const usage = { alpha: { count: 2, last }, zulu: { count: 7, last: last - 3600000 } }
+  const inventory = { ...workspace, hosts: [...workspace.hosts, { ...alpha, id: 'new', name: 'New' }] }
+  const { rerender } = render(<Collection {...props} workspace={inventory} usage={usage} />)
+  expect(screen.getByText('尚未连接')).toBeTruthy()
+  expect(screen.getByText('成功 7 次')).toBeTruthy()
+  expect(screen.getByText(/09:22/).getAttribute('dateTime')).toBe(new Date(last).toISOString())
+  fireEvent.click(screen.getByRole('button', { name: '最近连接' }))
+  expect(hostNames()).toEqual(['Alpha', 'Zulu'])
+  fireEvent.click(screen.getByRole('button', { name: '常用主机' }))
+  expect(hostNames()).toEqual(['Zulu', 'Alpha'])
+  rerender(<Collection {...props} workspace={inventory} usage={{ ...usage, alpha: { count: 7, last } }} />)
+  expect(hostNames()).toEqual(['Alpha', 'Zulu'])
+  fireEvent.change(screen.getByLabelText('按分组筛选'), { target: { value: 'Work' } })
+  expect(hostNames()).toEqual(['Alpha'])
+  fireEvent.click(screen.getByRole('button', { name: '全部主机' }))
+  expect(hostNames()).toEqual(['Zulu', 'Alpha', 'New'])
+})
+
+it('scopes select-all to visible hosts and keeps the reviewed targets fixed until confirmed', async () => {
+  const onBatch = vi.fn(), select = vi.fn(), connect = vi.fn()
+  const { rerender } = render(<Collection {...props} onBatch={onBatch} select={select} connect={connect} />)
+  const all = screen.getByLabelText('全选当前列表')
+  const check = screen.getByLabelText('选择 Zulu')
+  fireEvent.click(check)
+  fireEvent.doubleClick(check)
+  expect(select).not.toHaveBeenCalled()
+  expect(connect).not.toHaveBeenCalled()
+  expect(all).toHaveProperty('indeterminate', true)
+  fireEvent.change(screen.getByLabelText('搜索工作区主机'), { target: { value: 'Alpha' } })
+  fireEvent.click(all)
+  expect(screen.getByText('已选 1 台')).toBeTruthy()
+  fireEvent.change(screen.getByLabelText('搜索工作区主机'), { target: { value: '' } })
+  expect(screen.getByLabelText('选择 Zulu')).toHaveProperty('checked', false)
+  fireEvent.click(screen.getByRole('button', { name: '批量删除' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText('Alpha')).toBeTruthy()
+  expect(dialog.queryByText('Zulu')).toBeNull()
+  expect(onBatch).not.toHaveBeenCalled()
+  rerender(<Collection {...props} onBatch={onBatch} workspace={{ ...workspace, hosts: [zulu, { ...alpha, address: 'other' }] }} />)
+  fireEvent.click(dialog.getByRole('button', { name: '删除 1 台主机' }))
+  expect(onBatch).toHaveBeenCalledWith([alpha], { kind: 'delete' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(screen.getByLabelText('选择 Alpha')).toHaveProperty('checked', false)
+})
+
+it('updates only enabled fields and keeps the form open after a failed edit', async () => {
+  const onBatch = vi.fn().mockRejectedValueOnce(new Error('主机已更改'))
+  render(<Collection {...props} onBatch={onBatch} />)
+  fireEvent.click(screen.getByLabelText('全选当前列表'))
+  fireEvent.click(screen.getByRole('button', { name: '批量编辑' }))
+  const dialog = within(screen.getByRole('dialog'))
+  const save = dialog.getByRole('button', { name: '保存更改' })
+  expect(save).toHaveProperty('disabled', true)
+  fireEvent.click(dialog.getByLabelText('修改用户名'))
+  fireEvent.change(dialog.getByRole('textbox', { name: '用户名' }), { target: { value: 'root' } })
+  fireEvent.click(dialog.getByLabelText('修改端口'))
+  fireEvent.change(dialog.getByRole('spinbutton', { name: '端口' }), { target: { value: '2222' } })
+  fireEvent.click(dialog.getByLabelText('修改用户名'))
+  fireEvent.click(save)
+  expect(onBatch).toHaveBeenCalledWith(workspace.hosts, { kind: 'edit', changes: { port: 2222 } })
+  expect((await dialog.findByRole('alert')).textContent).toContain('主机已更改')
+  expect(dialog.getByRole('spinbutton', { name: '端口' })).toHaveProperty('value', '2222')
+  fireEvent.click(save)
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('moves checked hosts to a named group without changing any other fields', async () => {
+  const onBatch = vi.fn()
+  render(<Collection {...props} onBatch={onBatch} />)
+  fireEvent.click(screen.getByLabelText('全选当前列表'))
+  fireEvent.click(screen.getByRole('button', { name: '移动分组' }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.change(dialog.getByLabelText('目标分组'), { target: { value: 'new' } })
+  fireEvent.change(dialog.getByLabelText('新分组名称'), { target: { value: ' Prod ' } })
+  fireEvent.click(dialog.getByRole('button', { name: '确认移动' }))
+  expect(onBatch).toHaveBeenCalledWith(workspace.hosts, { kind: 'edit', changes: { group: 'Prod' } })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('distinguishes explicit empty and false changes from untouched fields', async () => {
+  const onBatch = vi.fn()
+  render(<Collection {...props} onBatch={onBatch} />)
+  fireEvent.click(screen.getByLabelText('全选当前列表'))
+  fireEvent.click(screen.getByRole('button', { name: '批量编辑' }))
+  const dialog = within(screen.getByRole('dialog'))
+  fireEvent.click(dialog.getByLabelText('修改备注'))
+  fireEvent.click(dialog.getByLabelText('修改收藏状态'))
+  fireEvent.change(dialog.getByRole('combobox', { name: '收藏状态' }), { target: { value: 'no' } })
+  fireEvent.click(dialog.getByRole('button', { name: '保存更改' }))
+  expect(onBatch).toHaveBeenCalledWith(workspace.hosts, { kind: 'edit', changes: { note: '', favorite: false } })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('reviews the startup command and agent forwarding before connecting', async () => {
+  const onBatch = vi.fn()
+  const hosts = [{ ...zulu, startupCommand: 'cd /srv' }, { ...alpha, agentForward: true }]
+  render(<Collection {...props} onBatch={onBatch} workspace={{ ...workspace, hosts }} />)
+  fireEvent.click(screen.getByLabelText('全选当前列表'))
+  fireEvent.click(screen.getByRole('button', { name: '批量连接' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(onBatch).not.toHaveBeenCalled()
+  expect(dialog.getByText('cd /srv')).toBeTruthy()
+  expect(dialog.getByText(/启用 Agent 转发/)).toBeTruthy()
+  fireEvent.click(dialog.getByRole('button', { name: '连接 2 台主机' }))
+  expect(onBatch).toHaveBeenCalledWith(hosts, { kind: 'connect' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+})
+
+it('directs hosts with unresolved routes to edit and blocks their batch connection', () => {
+  const onBatch = vi.fn(), edit = vi.fn(), connect = vi.fn()
+  const host = { ...zulu, routeReview: true as const }
+  render(<Collection {...props} edit={edit} connect={connect} onBatch={onBatch} workspace={{ ...workspace, hosts: [host] }} />)
+  fireEvent.doubleClick(screen.getByRole('button', { name: 'Zulu' }).closest('tr')!)
+  expect(edit).toHaveBeenCalledWith(host)
+  expect(connect).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByLabelText('全选当前列表'))
+  fireEvent.click(screen.getByRole('button', { name: '批量连接' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText(/请先单独编辑/)).toBeTruthy()
+  expect(dialog.getByRole('button', { name: '连接 1 台主机' })).toHaveProperty('disabled', true)
+  expect(onBatch).not.toHaveBeenCalled()
+})
+
+it('also checks indirect gateways before connecting and retains selection on cancellation', async () => {
+  const onBatch = vi.fn()
+  const hosts = [{ ...zulu, routeReview: true as const }, { ...alpha, proxyJumpId: zulu.id }]
+  render(<Collection {...props} onBatch={onBatch} workspace={{ ...workspace, hosts }} />)
+  fireEvent.click(screen.getByLabelText('选择 Alpha'))
+  fireEvent.click(screen.getByRole('button', { name: '批量连接' }))
+  const dialog = within(screen.getByRole('dialog'))
+  expect(dialog.getByText(/Zulu.*跳板配置待核对/)).toBeTruthy()
+  expect(dialog.getByRole('button', { name: '连接 1 台主机' })).toHaveProperty('disabled', true)
+  fireEvent.click(dialog.getByRole('button', { name: '取消' }))
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  expect(onBatch).not.toHaveBeenCalled()
+  expect(screen.getByLabelText('选择 Alpha')).toHaveProperty('checked', true)
 })

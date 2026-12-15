@@ -83,10 +83,10 @@ describe('server three-way merge', () => {
     const cycle = structuredClone(remote)
     cycle.hosts[1].proxyJumpId = 'h'
     expect(syncDocumentSchema.safeParse(cycle).success).toBe(false)
-    expect(mergeDocuments(base, local, remote)).toEqual({ document: remote, conflicts: ['hosts.jump.proxyJumpId'] })
+    expect(mergeDocuments(base, local, remote)).toEqual({ document: { ...remote, hosts: [remote.hosts[0], { ...remote.hosts[1], routeReview: true }] }, conflicts: ['hosts.jump.proxyJumpId'] })
     local.hosts.pop()
     const merged = mergeDocuments(base, local, remote)
-    expect(merged.document.hosts).toEqual([base.hosts[0]])
+    expect(merged.document.hosts).toEqual([{ ...base.hosts[0], routeReview: true }])
     expect(merged.conflicts).toEqual(['hosts.h.proxyJumpId'])
   })
   it('seeds the account including credentials and keeps both devices’ first-contact additions', () => {

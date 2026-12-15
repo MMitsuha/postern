@@ -1,9 +1,43 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Transfers } from '../electron/transfers'
 import { TransferCancelled, type TransferOptions } from '../electron/file-transfer'
 import type { TransferEvent } from '../src/shared/api'
 
 describe('transfer queue events', () => {
+  it('pauses at a checkpoint, resumes and cancels both ends of a copy', async () => {
+    const events: TransferEvent[] = []
+    const transfers = new Transfers(event => events.push(event))
+    const job = transfers.run('copy', 'source', 'a.txt', 5, async options => {
+      const id = events[0].id
+      transfers.pause(id, true)
+      await options.checkpoint!()
+      options.onProgress!(3, 5)
+      transfers.pause(id, true)
+      await options.checkpoint!()
+    }, 'target')
+    expect(transfers.list('source')[0].state).toBe('paused')
+    expect(transfers.list('other')).toEqual([])
+    transfers.pause(events[0].id, false)
+    await vi.waitFor(() => expect(transfers.list('source')[0]).toMatchObject({ state: 'paused', transferred: 3 }))
+    transfers.cancelForSession('target')
+    await expect(job).rejects.toThrow('已取消')
+    expect(events.at(-1)?.state).toBe('cancelled')
+    expect(transfers.list('source')).toEqual([])
+  })
+  it('restarts failures with a new id only while the session is open', async () => {
+    const events: TransferEvent[] = []
+    const transfers = new Transfers(event => events.push(event))
+    const operation = vi.fn().mockRejectedValueOnce(new Error('failed')).mockResolvedValueOnce(undefined)
+    await expect(transfers.run('upload', 's', 'a', null, operation)).rejects.toThrow('failed')
+    const failed = transfers.list('s')[0]
+    await transfers.retry(failed.id)
+    expect(events.at(-1)?.id).not.toBe(failed.id)
+    expect(events.at(-1)?.state).toBe('done')
+    expect(transfers.list('s')).toEqual([])
+    await expect(transfers.run('upload', 's', 'b', null, async () => { throw new Error('failed') })).rejects.toThrow()
+    transfers.cancelForSession('s')
+    await expect(transfers.retry(events.at(-1)!.id)).rejects.toThrow()
+  })
   it('emits start, progress and done with byte counts', async () => {
     const events: TransferEvent[] = []
     const transfers = new Transfers(event => events.push(event))

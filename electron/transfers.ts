@@ -1,41 +1,105 @@
 import { randomUUID } from 'node:crypto'
 import type { TransferEvent } from '../src/shared/api'
 import { TransferCancelled, type TransferOptions } from './file-transfer'
+import { DownloadCache } from './sftp-resume'
+
+type Job = {
+  event: TransferEvent
+  targetSessionId?: string
+  controller: AbortController
+  resume?: () => void
+  paused?: Promise<void>
+  retry: () => Promise<void>
+  discard?: () => void
+}
 
 export class Transfers {
-  private active = new Map<string, { controller: AbortController; sessionId: string }>()
+  readonly downloads = new DownloadCache()
+  private jobs = new Map<string, Job>()
   constructor(private emit: (event: TransferEvent) => void) {}
-  async run(direction: 'upload' | 'download', sessionId: string, name: string, expected: number | null, operation: (options: TransferOptions) => Promise<void>): Promise<void> {
+
+  private update(job: Job, state: TransferEvent['state'], changes: Partial<TransferEvent> = {}): void {
+    job.event = { ...job.event, state, ...changes }
+    this.emit(job.event)
+  }
+
+  async run(direction: TransferEvent['direction'], sessionId: string, name: string, expected: number | null,
+    operation: (options: TransferOptions) => Promise<void>, targetSessionId?: string): Promise<void> {
     const id = randomUUID(), controller = new AbortController()
-    this.active.set(id, { controller, sessionId })
-    const total = expected ?? 0
-    let transferred = 0
-    this.emit({ id, sessionId, direction, name, transferred: 0, total, state: 'start' })
+    const job: Job = {
+      event: { id, sessionId, direction, name, transferred: 0, total: expected ?? 0, state: 'start' },
+      targetSessionId, controller,
+      retry: () => this.run(direction, sessionId, name, expected, operation, targetSessionId)
+    }
+    this.jobs.set(id, job)
+    this.emit(job.event)
     try {
       await operation({
         signal: controller.signal,
+        onDiscard: discard => { job.discard = discard },
         total: expected,
-        onProgress: (bytes) => {
-          transferred = bytes
-          this.emit({ id, sessionId, direction, name, transferred, total, state: 'progress' })
-        }
+        checkpoint: async () => {
+          while (job.paused) await job.paused
+          if (controller.signal.aborted) throw new TransferCancelled()
+        },
+        onProgress: (transferred, total) => this.update(job, job.paused ? 'paused' : 'progress', { transferred, total })
       })
-      this.emit({ id, sessionId, direction, name, transferred, total: expected ?? transferred, state: 'done' })
+      this.update(job, 'done', { total: job.event.total || job.event.transferred })
     } catch (error) {
       if (error instanceof TransferCancelled || controller.signal.aborted) {
-        this.emit({ id, sessionId, direction, name, transferred, total, state: 'cancelled' })
-      } else {
-        const message = error instanceof Error ? error.message : String(error)
-        this.emit({ id, sessionId, direction, name, transferred, total, state: 'error', error: message })
+        this.update(job, 'cancelled')
+        throw new TransferCancelled()
       }
+      this.update(job, 'error', { error: error instanceof Error ? error.message : String(error) })
+      // Keep only a bounded set of retry closures; each holds transfer paths.
+      const failures = [...this.jobs.values()].filter(item => item.event.state === 'error')
+      if (failures.length > 20) this.jobs.delete(failures[0].event.id)
       throw error
-    } finally { this.active.delete(id) }
+    } finally {
+      if (job.event.state !== 'error') this.jobs.delete(id)
+    }
   }
-  cancel(id: string): void {
-    this.active.get(id)?.controller.abort()
+
+  list(sessionId: string): TransferEvent[] {
+    return [...this.jobs.values()].map(job => job.event).filter(event => event.sessionId === sessionId)
   }
+
+  pause(id: string, paused: boolean): void {
+    const job = this.jobs.get(id)
+    if (!job || job.event.state === 'error' || job.controller.signal.aborted || paused === !!job.paused) return
+    if (paused) {
+      job.paused = new Promise(resolve => { job.resume = resolve })
+    } else {
+      job.paused = undefined
+      job.resume?.()
+      job.resume = undefined
+    }
+    this.update(job, paused ? 'paused' : 'progress')
+  }
+
+  async retry(id: string): Promise<void> {
+    const job = this.jobs.get(id)
+    if (!job || job.event.state !== 'error') throw new Error('传输记录已失效，请重新选择文件。')
+    this.jobs.delete(id)
+    await job.retry()
+  }
+
+  cancel(id: string, disconnected = false): void {
+    const job = this.jobs.get(id)
+    if (!job) return
+    if (job.event.state === 'error') this.jobs.delete(id)
+    if (!disconnected) job.discard?.()
+    job.controller.abort(disconnected ? 'disconnected' : 'cancelled')
+    job.paused = undefined
+    job.resume?.()
+  }
+
   cancelForSession(sessionId: string): void {
-    for (const entry of this.active.values()) if (entry.sessionId === sessionId) entry.controller.abort()
+    for (const [id, job] of this.jobs) if (job.event.sessionId === sessionId || job.targetSessionId === sessionId) this.cancel(id, true)
   }
-  cancelAll(): void { for (const entry of this.active.values()) entry.controller.abort() }
+
+  cancelAll(): void {
+    for (const id of this.jobs.keys()) this.cancel(id)
+    this.downloads.clear()
+  }
 }

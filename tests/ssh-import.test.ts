@@ -13,6 +13,108 @@ const existing: Host = {
 function factory() { let index = 0; return () => `new-${++index}` }
 
 describe('OpenSSH import planning', () => {
+  it('imports the same destination and jump as ssh -G for a wildcard before a concrete Host', () => {
+    const parsed = parseSshConfig(`
+Host bastion
+  HostName entry.example
+Host prod-*
+  User deploy
+  Port 2200
+  ProxyJump bastion
+Host prod-app
+  HostName app.example
+`)
+    const plan = planSshImport(parsed.hosts, [], factory())
+    expect(plan.hosts).toHaveLength(2)
+    expect(plan.hosts[0]).toMatchObject({ name: 'bastion', address: 'entry.example', proxyJumpId: '' })
+    expect(plan.hosts[1]).toMatchObject({
+      name: 'prod-app', address: 'app.example', username: 'deploy', port: 2200, proxyJumpId: plan.hosts[0].id
+    })
+    expect(plan.warnings).toEqual([])
+  })
+  it('keeps the first proxy choice, including none, and rejects unsupported matching routes', () => {
+    const parsed = parseSshConfig(`
+Host safe
+  ProxyCommand none
+Host via
+  ProxyJump edge
+Host * !edge
+  ProxyCommand example %h
+Host via safe private edge
+Host * !edge
+  ProxyJump edge
+`)
+    const plan = planSshImport(parsed.hosts, [], factory())
+    expect(plan.hosts.map(host => host.name)).toEqual(['safe', 'via', 'edge'])
+    expect(plan.hosts[0].proxyJumpId).toBe('')
+    expect(plan.hosts[1].proxyJumpId).toBe(plan.hosts[2].id)
+    expect(plan.skipped).toBe(1)
+    expect(plan.warnings.join('\n')).toContain('private')
+  })
+  it('does not assume a direct route for unknown Include or Match proxies, or an empty ProxyJump', () => {
+    const parsed = parseSshConfig(`
+Host private-*
+  Include ~/.ssh/unread
+Host private-app
+Host malformed
+  ProxyJump
+Host conditional
+  HostName critical.example
+Match host critical.example
+  ProxyJump edge
+Host safe
+`)
+    const plan = planSshImport(parsed.hosts, [], factory())
+    expect(plan.hosts.map(host => host.name)).toEqual(['safe'])
+    expect(plan.skipped).toBe(3)
+    for (const source of ['Include', 'Match', 'ProxyJump']) {
+      expect(plan.warnings.join('\n')).toContain(source)
+    }
+  })
+  it('does not reuse an existing direct gateway when its imported alias requires an unsupported route', () => {
+    const parsed = parseSshConfig(`
+Host Existing
+  HostName existing.example.com
+  ProxyCommand unsupported
+Host app
+  ProxyJump Existing
+`)
+    const plan = planSshImport(parsed.hosts, [existing], factory())
+    expect(plan.hosts).toEqual([])
+    expect(plan.skipped).toBe(2)
+  })
+  it('does not bypass a required parent when a direct gateway already exists', () => {
+    const plan = planSshImport([
+      entry('edge'),
+      entry('Existing', { address: existing.address, username: 'root', proxyJump: 'edge' }),
+      entry('app', { proxyJump: 'Existing' })
+    ], [existing], factory())
+    expect(plan.hosts.map(host => host.name)).toEqual(['edge'])
+    expect(plan.skipped).toBe(2)
+    expect(plan.warnings.join('\n')).toContain('ProxyJump')
+  })
+  it('respects ProxyJump none before a wildcard jump but not a separate required ProxyCommand', () => {
+    const parsed = parseSshConfig(`
+Host direct protected
+  ProxyJump none
+Host protected
+  ProxyCommand example %h
+Host * !edge
+  ProxyJump edge
+Host edge
+`)
+    const plan = planSshImport(parsed.hosts, [], factory())
+    expect(plan.hosts.map(host => [host.name, host.proxyJumpId])).toEqual([['direct', ''], ['edge', '']])
+    expect(plan.skipped).toBe(1)
+  })
+  it('fails closed for a dynamic Match with a possible route and a global Include', () => {
+    for (const directive of ['Match exec "predicate"\n ProxyJump edge', 'Include ~/.ssh/unread']) {
+      const parsed = parseSshConfig(`${directive}\nHost app other`)
+      const plan = planSshImport(parsed.hosts, [], factory())
+      expect(plan.hosts).toEqual([])
+      expect(plan.skipped).toBe(2)
+    }
+  })
   it('imports new hosts, resolves jumps by alias and address, and skips duplicates', () => {
     const jump = entry('jump', { address: '10.0.0.5', port: 2222, username: 'root' })
     const app = entry('app', { proxyJump: 'jump', identityFile: '~/.ssh/app' })

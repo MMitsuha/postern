@@ -1,0 +1,282 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:isolate';
+import 'dart:typed_data';
+
+import 'package:pointycastle/export.dart';
+
+import 'hosts.dart';
+import 'workspace.dart';
+
+const _limit = 20 * 1024 * 1024;
+
+// Keep the salt, AAD and iv | ciphertext | tag layout in sync with electron/crypto.ts.
+final _context = utf8.encode('postern-sync:1:scrypt:aes-256-gcm');
+
+Uint8List _derive(String phrase, String workspaceId) {
+  final salt = Uint8List.fromList([..._context, ...decodeHex(workspaceId, 16)]);
+  final kdf = Scrypt()..init(ScryptParameters(32768, 8, 1, 32, salt));
+  return kdf.process(utf8.encode(phrase));
+}
+
+Uint8List _crypt(bool encrypt, Uint8List key, Uint8List iv, Uint8List data) {
+  final cipher = GCMBlockCipher(AESEngine())
+    ..init(encrypt, AEADParameters(KeyParameter(key), 128, iv, _context));
+  return cipher.process(data);
+}
+
+String _seal(Json document, Uint8List key) {
+  final iv = randomBytes(12);
+  final bytes = _crypt(true, key, iv, utf8.encode(jsonEncode(document)));
+  return base64Encode(
+    (BytesBuilder()
+          ..add(iv)
+          ..add(bytes))
+        .takeBytes(),
+  );
+}
+
+Workspace _open(String vault, Uint8List key) {
+  try {
+    final bytes = base64Decode(vault);
+    final data = _crypt(false, key, bytes.sublist(0, 12), bytes.sublist(12));
+    return Workspace(jsonDecode(utf8.decode(data)));
+  } catch (_) {
+    throw const SyncError('同步口令错误，或加密工作区已损坏。');
+  }
+}
+
+String syncEndpoint(String text) {
+  final url = Uri.tryParse(text.trim());
+  if (url == null ||
+      url.host.isEmpty ||
+      url.userInfo.isNotEmpty ||
+      url.authority.contains('@') ||
+      url.hasQuery ||
+      url.hasFragment ||
+      text.length > 2000 ||
+      text.contains(r'\') ||
+      url.port > 65535) {
+    throw const SyncError('请输入有效的同步服务器地址，不含账号、密码、参数或片段。');
+  }
+  if (url.scheme != 'https' &&
+      !(url.scheme == 'http' &&
+          ['localhost', '127.0.0.1', '::1'].contains(url.host))) {
+    throw const SyncError('非本机同步服务器必须使用 HTTPS。');
+  }
+  return url.toString().replaceFirst(RegExp(r'/+$'), '');
+}
+
+class _Conflict implements Exception {}
+
+Future<Json?> _request(
+  String endpoint,
+  String path,
+  Json body, {
+  String? token,
+  String? device,
+}) async {
+  final client = HttpClient();
+  Future<Json?> run() async {
+    final bytes = utf8.encode(jsonEncode(body));
+    if (bytes.length > _limit) throw const SyncError('同步配置超过 20 MB。');
+    final request = await client.postUrl(
+      Uri.parse(syncEndpoint(endpoint) + path),
+    );
+    request.followRedirects = false;
+    request.headers.contentType = ContentType.json;
+    if (token != null) request.headers.set('Authorization', 'Bearer $token');
+    if (device != null) request.headers.set('X-Postern-Device', device);
+    request.add(bytes);
+    final response = await request.close();
+    switch (response.statusCode) {
+      case 200:
+        break;
+      case 204:
+        if (path == '/v2/pull' || path == '/v2/logout') return null;
+        throw const SyncError('同步服务器响应为空。');
+      case 401:
+        if (token == null) throw const SyncError('账号或密码不正确，或账号已停用。');
+        throw const Revoked();
+      case 409:
+        if (path == '/v2/push') throw _Conflict();
+        throw const SyncError('同步版本冲突，请刷新后重试。');
+      case 429:
+        throw const SyncError('请求过于频繁，请稍后再试。');
+      default:
+        throw SyncError('同步请求失败（HTTP ${response.statusCode}）。');
+    }
+    final data = BytesBuilder();
+    final limit = token == null ? 8192 : _limit;
+    await for (final chunk in response) {
+      if (data.length + chunk.length > limit) {
+        throw const SyncError('服务器响应超过大小限制。');
+      }
+      data.add(chunk);
+    }
+    return jsonDecode(utf8.decode(data.takeBytes())) as Json;
+  }
+
+  try {
+    return await run().timeout(const Duration(seconds: 30));
+  } on SyncError {
+    rethrow;
+  } on _Conflict {
+    rethrow;
+  } catch (_) {
+    throw const SyncError('无法连接同步服务或响应无效，请检查地址、证书和网络。');
+  } finally {
+    client.close(force: true);
+  }
+}
+
+typedef SyncResult = ({SyncAccount account, int conflicts});
+
+class SyncAccount {
+  final String endpoint, username, device, _token;
+  final Uint8List _key;
+  final int revision;
+  final Workspace base;
+
+  SyncAccount._(
+    this.endpoint,
+    this.username,
+    this.device,
+    this._token,
+    this._key,
+    this.revision,
+    this.base,
+  );
+
+  factory SyncAccount.restore(Json data) => SyncAccount._(
+    syncEndpoint(data['endpoint']),
+    data['username'],
+    data['device'],
+    data['token'],
+    base64Decode(data['key']),
+    data['revision'],
+    Workspace(data['base']),
+  );
+
+  Json toMap() => {
+    'endpoint': endpoint,
+    'username': username,
+    'device': device,
+    'token': _token,
+    'key': base64Encode(_key),
+    'revision': revision,
+    'base': base.document,
+  };
+
+  static Future<SyncAccount> login({
+    required String server,
+    required String username,
+    required String password,
+    required String phrase,
+    required String device,
+  }) async {
+    final endpoint = syncEndpoint(server);
+    if (username.trim().isEmpty ||
+        username.length > 100 ||
+        password.isEmpty ||
+        password.length > 1024) {
+      throw const SyncError('请输入账号和密码。');
+    }
+    if (phrase.length < 12 || phrase.length > 1024 || phrase == password) {
+      throw const SyncError('同步口令需为 12 至 1024 个字符，且不能与账号密码相同。');
+    }
+    if (!RegExp(r'^[ -~]{1,100}$').hasMatch(device.trim())) {
+      throw const SyncError('设备名称需为 1 至 100 个英文字符、数字或符号。');
+    }
+    final session = await _request(endpoint, '/v1/login', {
+      'username': username.trim(),
+      'password': password,
+    }, device: device.trim());
+    final token = session?['token'];
+    final workspaceId = session?['workspaceId'];
+    if (session?['protocol'] != 2 ||
+        session?['vault'] != true ||
+        token is! String ||
+        !RegExp(r'^[0-9a-f]{64}$').hasMatch(token) ||
+        workspaceId is! String ||
+        !RegExp(r'^[0-9a-f]{32}$').hasMatch(workspaceId)) {
+      throw const SyncError('请升级到支持加密工作区的 Postern v2 同步服务。');
+    }
+    final key = await Isolate.run(() => _derive(phrase, workspaceId));
+    return SyncAccount._(
+      endpoint,
+      username.trim(),
+      device.trim(),
+      token,
+      key,
+      0,
+      Workspace(emptyWorkspace),
+    );
+  }
+
+  Future<void> logout() async {
+    try {
+      await _request(endpoint, '/v2/logout', {}, token: _token);
+    } on Revoked {
+      // Already gone on the server.
+    }
+  }
+
+  Future<SyncResult> sync(List<Host> local) async {
+    for (var attempt = 0; attempt < 3; attempt++) {
+      final result = await _request(endpoint, '/v2/pull', {
+        'revision': revision,
+      }, token: _token);
+      var remote = base;
+      var head = revision;
+      if (result != null) {
+        final next = result['revision'];
+        final doc = result['document'];
+        if (next is! int ||
+            next <= revision ||
+            doc is! Json ||
+            doc['vault'] is! String) {
+          throw const SyncError('未收到有效的加密工作区。旧版数据请先在桌面端升级。');
+        }
+        head = next;
+        final vault = doc['vault'] as String;
+        remote = await Isolate.run(() => _open(vault, _key));
+      }
+      final merged = mergeHosts(base, local, remote);
+      if (merged.changed || head == 0) {
+        final payload = await Isolate.run(
+          () => _seal(merged.workspace.document, _key),
+        );
+        try {
+          final ack = await _request(endpoint, '/v2/push', {
+            'baseRevision': head == 0 ? null : head,
+            'document': {...emptyWorkspace, 'vault': payload},
+            'requestId': randomId(32),
+          }, token: _token);
+          final doc = ack?['document'];
+          if (ack?['revision'] != head + 1 ||
+              doc is! Json ||
+              doc['vault'] != payload) {
+            throw const SyncError('服务器未确认加密工作区，请重新同步。');
+          }
+          head++;
+        } on _Conflict {
+          continue;
+        }
+      }
+      return (
+        account: SyncAccount._(
+          endpoint,
+          username,
+          device,
+          _token,
+          _key,
+          head,
+          merged.workspace,
+        ),
+        conflicts: merged.conflicts,
+      );
+    }
+    throw const SyncError('其他设备正在更新工作区，请稍后重试。');
+  }
+}

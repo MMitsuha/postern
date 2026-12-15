@@ -1,20 +1,31 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
 
+Uint8List randomBytes(int length) {
+  final random = Random.secure();
+  return Uint8List.fromList(List.generate(length, (_) => random.nextInt(256)));
+}
+
+String randomId(int bytes) =>
+    randomBytes(bytes).map((b) => b.toRadixString(16).padLeft(2, '0')).join();
+
 class Host {
-  final String name, address, username, group;
+  final String id, name, address, username, group, proxyJumpId;
   final int port;
   final bool favorite;
   const Host._(
+    this.id,
     this.name,
     this.address,
     this.port,
     this.username,
     this.group,
     this.favorite,
+    this.proxyJumpId,
   );
   String get key => jsonEncode([address.toLowerCase(), port, username]);
   String get pinKey => '[${address.toLowerCase()}]:$port';
@@ -22,9 +33,13 @@ class Host {
       '$username@${address.contains(':') ? '[$address]' : address}:$port';
 
   factory Host.fromMap(Map<String, dynamic> map) {
+    if ((map['routeReview'] ?? false) != false) {
+      throw const FormatException('请在桌面端复核跳板机配置');
+    }
     String field(String k, int limit) {
       final text = (map[k] as String? ?? '').trim();
-      if (text.length > limit || RegExp(r'[\x00-\x1f\x7f]').hasMatch(text)) {
+      if (text.length > limit ||
+          RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(text)) {
         throw const FormatException('主机字段无效');
       }
       return text;
@@ -45,15 +60,19 @@ class Host {
     }
     final name = field('name', map['name'] == address ? 253 : 100);
     return Host._(
+      map['id'] ?? randomId(16),
       name.isEmpty ? address : name,
       address,
       port,
       username,
       field('group', 60),
       map['favorite'] == true,
+      map['proxyJumpId'] ?? '',
     );
   }
   Map<String, dynamic> toMap() => {
+    'id': id,
+    'proxyJumpId': proxyJumpId,
     'name': name,
     'address': address,
     'port': port,
@@ -65,7 +84,7 @@ class Host {
 
 typedef Imported = ({List<Host> hosts, int skipped});
 
-Uint8List _hex(String value, int length) {
+Uint8List decodeHex(String value, int length) {
   if (value.length != length * 2 || !RegExp(r'^[a-f0-9]+$').hasMatch(value)) {
     throw const FormatException();
   }
@@ -89,9 +108,9 @@ Imported importBackup(String text, String phrase) {
         box['kdf'] != 'scrypt') {
       throw const FormatException();
     }
-    final salt = _hex(box['salt'], 16),
-        iv = _hex(box['iv'], 12),
-        tag = _hex(box['tag'], 16);
+    final salt = decodeHex(box['salt'], 16),
+        iv = decodeHex(box['iv'], 12),
+        tag = decodeHex(box['tag'], 16);
     final data = base64Decode(box['data']);
     final kdf = Scrypt()..init(ScryptParameters(32768, 8, 1, 32, salt));
     final key = kdf.process(utf8.encode(phrase));
@@ -117,10 +136,12 @@ Imported importBackup(String text, String phrase) {
       if (rows.length > 5000) throw const FormatException();
       final hosts = <String, Host>{};
       for (final row in rows) {
-        if (row is! Map<String, dynamic> || (row['proxyJumpId'] ?? '') != '') {
+        if (row is! Map<String, dynamic> ||
+            (row['proxyJumpId'] ?? '') != '' ||
+            (row['routeReview'] ?? false) != false) {
           continue;
         }
-        final host = Host.fromMap(row);
+        final host = Host.fromMap({...row}..remove('id'));
         hosts.putIfAbsent(host.key, () => host);
       }
       return (

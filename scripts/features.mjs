@@ -1,7 +1,7 @@
 import { _electron as electron } from 'playwright'
 import ssh2 from 'ssh2'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
-import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
+import { mkdtemp, mkdir, readdir, readFile, writeFile } from 'node:fs/promises'
 import { createServer as createTcpServer, connect as connectTcp } from 'node:net'
 import { createServer as createHttpServer } from 'node:http'
 import { resolve } from 'node:path'
@@ -12,12 +12,21 @@ await mkdir('artifacts', { recursive: true })
 const profile = await mkdtemp(resolve('artifacts/features-'))
 const logFile = resolve(profile, 'session.log')
 const uploadFile = resolve(profile, 'feature-upload.txt')
+const uploadTree = resolve(profile, 'feature-tree')
+const localFolder = resolve(profile, 'local-files')
+const binaryPayload = Buffer.from([0, 255, 128, 32, 13, 10, 0])
 const configFile = resolve(profile, 'ssh_config')
 const knownHostsFile = resolve(profile, 'known_hosts')
 const windowStateFile = resolve(profile, 'window-state.json')
 await writeFile(uploadFile, 'feature upload payload')
+await mkdir(resolve(uploadTree, 'nested', 'empty'), { recursive: true })
+await writeFile(resolve(uploadTree, 'nested', 'bytes.bin'), binaryPayload)
+await writeFile(resolve(uploadTree, 'note.txt'), 'directory upload')
+await mkdir(localFolder)
+await writeFile(resolve(localFolder, 'local-only.txt'), 'authorized local file')
 const fileSystem = new Map([['/readme.txt', Buffer.from('feature readme')]])
 const directories = new Set(['/'])
+const permissions = new Map()
 const clients = new Set()
 let latestConnection
 let terminalInput = ''
@@ -28,9 +37,10 @@ const fingerprintFor = seed => `SHA256:${createHash('sha256').update(Buffer.from
 const parent = path => { const index = path.lastIndexOf('/'); return index <= 0 ? '/' : path.slice(0, index) }
 const leaf = path => path.slice(path.lastIndexOf('/') + 1)
 const exists = path => fileSystem.has(path) || directories.has(path)
-const attrs = path => directories.has(path)
-  ? { mode: 0o040755, uid: 1000, gid: 1000, size: 0, atime: 1700000000, mtime: 1700000000 }
-  : { mode: 0o100644, uid: 1000, gid: 1000, size: fileSystem.get(path)?.length ?? 0, atime: 1700000000, mtime: 1700000000 }
+const attrs = path => ({
+  mode: directories.has(path) ? 0o040000 | (permissions.get(path) ?? 0o755) : 0o100000 | (permissions.get(path) ?? 0o644),
+  uid: 1000, gid: 1000, size: fileSystem.get(path)?.length ?? 0, atime: 1700000000, mtime: 1700000000
+})
 
 const updateArtifact = Buffer.from('postern update artifact · signed test payload')
 const updateKeyPair = generateKeyPairSync('ed25519')
@@ -121,13 +131,18 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
           for (const path of directories) if (path !== '/' && parent(path) === state.dir) names.push({ filename: leaf(path), longname: leaf(path), attrs: attrs(path) })
           sftp.name(id, names)
         })
-        sftp.on('OPEN', (id, path, flags) => {
+        sftp.on('OPEN', (id, path, flags, options) => {
           if ((flags & 8) || (flags & 32)) {
+            if (!directories.has(parent(path))) { sftp.status(id, 2); return }
             if (flags & 32 && exists(path)) { sftp.status(id, 4); return }
-            if (!exists(path)) fileSystem.set(path, Buffer.alloc(0))
+            if (!exists(path)) {
+              fileSystem.set(path, Buffer.alloc(0))
+              if (options.mode !== undefined) permissions.set(path, options.mode & 0o7777)
+            }
           }
           if (directories.has(path)) { sftp.status(id, 4); return }
           if (!fileSystem.has(path)) { sftp.status(id, 2); return }
+          if (flags & 16) fileSystem.set(path, Buffer.alloc(0))
           sftp.handle(id, makeHandle({ path }))
         })
         sftp.on('WRITE', (id, key, offset, data) => {
@@ -144,25 +159,47 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
         const respondAttrs = (id, path) => exists(path) ? sftp.attrs(id, attrs(path)) : sftp.status(id, 2)
         sftp.on('STAT', respondAttrs); sftp.on('LSTAT', respondAttrs)
         sftp.on('FSTAT', (id, key) => { const state = handles.get(key.toString()); if (state?.path) sftp.attrs(id, attrs(state.path)); else sftp.status(id, 4) })
-        sftp.on('MKDIR', (id, path) => { if (exists(path)) sftp.status(id, 4); else { directories.add(path); sftp.status(id, 0) } })
+        sftp.on('MKDIR', (id, path) => {
+          if (!directories.has(parent(path))) sftp.status(id, 2)
+          else if (exists(path)) sftp.status(id, 4)
+          else { directories.add(path); sftp.status(id, 0) }
+        })
         sftp.on('RENAME', (id, from, to) => {
+          if (!directories.has(parent(to))) { sftp.status(id, 2); return }
           if (fileSystem.has(from)) { const data = fileSystem.get(from); fileSystem.delete(from); fileSystem.set(to, data) }
           else if (directories.has(from)) {
             for (const path of [...directories]) if (path === from || path.startsWith(`${from}/`)) { directories.delete(path); directories.add(to + path.slice(from.length)) }
             for (const [path, data] of [...fileSystem]) if (path.startsWith(`${from}/`)) { fileSystem.delete(path); fileSystem.set(to + path.slice(from.length), data) }
           } else { sftp.status(id, 2); return }
+          permissions.delete(to)
+          for (const [path, mode] of [...permissions]) {
+            if (path !== from && !path.startsWith(`${from}/`)) continue
+            permissions.delete(path)
+            permissions.set(to + path.slice(from.length), mode)
+          }
           sftp.status(id, 0)
         })
-        sftp.on('REMOVE', (id, path) => { if (fileSystem.delete(path)) sftp.status(id, 0); else sftp.status(id, 2) })
+        sftp.on('REMOVE', (id, path) => {
+          if (fileSystem.delete(path)) { permissions.delete(path); sftp.status(id, 0) }
+          else sftp.status(id, 2)
+        })
         sftp.on('RMDIR', (id, path) => {
           const children = [...fileSystem.keys()].some(item => parent(item) === path) || [...directories].some(item => item !== path && parent(item) === path)
           if (!directories.has(path) || path === '/') sftp.status(id, 2)
           else if (children) sftp.status(id, 4)
-          else { directories.delete(path); sftp.status(id, 0) }
+          else { directories.delete(path); permissions.delete(path); sftp.status(id, 0) }
         })
-        sftp.on('SETSTAT', id => sftp.status(id, 0))
+        sftp.on('SETSTAT', (id, path, changes) => {
+          if (!exists(path)) { sftp.status(id, 2); return }
+          if (changes.mode !== undefined) permissions.set(path, changes.mode & 0o7777)
+          sftp.status(id, 0)
+        })
         sftp.on('CLOSE', (id, key) => { handles.delete(key.toString()); sftp.status(id, 0) })
-        sftp.on('REALPATH', (id, path) => sftp.name(id, [{ filename: path === '.' ? '/' : path, longname: path === '.' ? '/' : path, attrs: attrs('/') }]))
+        sftp.on('REALPATH', (id, path) => {
+          const filename = path === '.' ? '/' : path
+          if (exists(filename)) sftp.name(id, [{ filename, longname: filename, attrs: attrs(filename) }])
+          else sftp.status(id, 2)
+        })
       })
     })
     client.on('tcpip', (accept, reject, info) => {
@@ -594,24 +631,30 @@ try {
 
   await activateSession('Target host')
   console.log('SFTP step: session active')
+  const sftpSession = new URL(page.url()).hash.replace('#/sessions/', '')
+  const pickFileOrFolder = path => app.evaluate(({ dialog: system }, file) => {
+    system.showOpenDialog = async () => ({ canceled: false, filePaths: [file] })
+  }, path)
   await nav.getByRole('link', { name: 'SFTP 文件', exact: true }).click()
+  const remoteFiles = page.getByRole('region', { name: '远程文件', exact: true })
+  const localFiles = page.getByRole('region', { name: '本地文件', exact: true })
   console.log('SFTP step: page opened')
-  await page.getByRole('button', { name: 'readme.txt', exact: true }).waitFor()
+  await remoteFiles.getByRole('button', { name: 'readme.txt', exact: true }).waitFor()
   console.log('SFTP step: root listed')
-  await page.locator('tr').filter({ hasText: 'readme.txt' }).getByText('-0644', { exact: true }).filter({ visible: true }).waitFor()
+  await remoteFiles.locator('tr').filter({ hasText: 'readme.txt' }).getByText('-0644', { exact: true }).filter({ visible: true }).waitFor()
   console.log('SFTP step: mode shown')
   await page.getByRole('button', { name: '新建文件夹', exact: true }).click()
   modal = dialog()
   await modal.getByLabel('文件夹名称', { exact: true }).fill('ops')
   await modal.getByRole('button', { name: '创建', exact: true }).click()
-  const opsRow = page.locator('tr').filter({ hasText: 'ops' })
+  const opsRow = remoteFiles.locator('tr').filter({ hasText: 'ops' })
   await opsRow.waitFor()
   console.log('SFTP step: folder created')
   await opsRow.getByText('d0755', { exact: true }).filter({ visible: true }).waitFor()
   await page.getByRole('button', { name: 'ops', exact: true }).click()
   await page.waitForFunction(() => document.querySelector('input[aria-label="远程目录路径"]').value === '/ops')
   console.log('SFTP step: entered folder')
-  await app.evaluate(({ dialog: system }, file) => { system.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }) }, uploadFile)
+  await pickFileOrFolder(uploadFile)
   await page.getByRole('button', { name: '上传文件', exact: true }).click()
   await page.getByText('feature-upload.txt 已上传', { exact: true }).waitFor()
   console.log('SFTP step: uploaded')
@@ -624,12 +667,83 @@ try {
   await modal.getByRole('button', { name: '重命名', exact: true }).click()
   await page.getByRole('button', { name: 'renamed.txt', exact: true }).waitFor()
   console.log('SFTP step: renamed')
-  console.log('SFTP step: renamed listed')
-  await page.getByLabel('选择 renamed.txt', { exact: true }).check()
+  const selectRenamed = remoteFiles.getByLabel('选择 renamed.txt', { exact: true })
+  await selectRenamed.check()
+  await page.getByRole('button', { name: '修改权限', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '修改权限' })
+  await modal.getByLabel('八进制权限', { exact: true }).fill('640')
+  assert.equal(await modal.getByLabel('所属组读').isChecked(), true)
+  assert.equal(await modal.getByLabel('其他用户读').isChecked(), false)
+  await modal.getByRole('button', { name: '应用', exact: true }).click()
+  await modal.waitFor({ state: 'hidden' })
+  await remoteFiles.locator('tr').filter({ hasText: 'renamed.txt' }).getByText('-0640', { exact: true }).filter({ visible: true }).waitFor()
+  assert.equal(attrs('/ops/renamed.txt').mode, 0o100640)
+
+  await selectRenamed.check()
+  await page.getByRole('button', { name: '编辑文本', exact: true }).click()
+  modal = page.getByRole('dialog', { name: '编辑文本' })
+  const editor = modal.getByLabel('远程文件内容', { exact: true })
+  assert.equal(await editor.inputValue(), 'feature upload payload')
+  const edited = '已更新\nline two\n'
+  await editor.fill(edited)
+  await modal.getByRole('button', { name: '保存', exact: true }).click()
+  await modal.waitFor({ state: 'hidden' })
+  await page.getByRole('button', { name: '上传文件夹', exact: true }).waitFor()
+  assert.equal(fileSystem.get('/ops/renamed.txt').toString(), edited)
+  assert.equal(attrs('/ops/renamed.txt').mode, 0o100640)
+  assert.equal([...fileSystem.keys()].some(path => path.startsWith('/ops/.postern-')), false)
+  console.log('PASS: remote chmod and UTF-8 text editing preserve mode through file replacement')
+
+  await selectRenamed.check()
+  await page.getByRole('button', { name: '编辑文本', exact: true }).click()
+  assert.equal(await editor.inputValue(), edited)
+  await editor.fill('stale draft')
+  fileSystem.set('/ops/renamed.txt', Buffer.from('changed elsewhere'))
+  await modal.getByRole('button', { name: '保存', exact: true }).click()
+  await modal.getByRole('alert').filter({ hasText: '远程文件已被修改' }).waitFor()
+  assert.equal(fileSystem.get('/ops/renamed.txt').toString(), 'changed elsewhere')
+  assert.equal(await editor.inputValue(), 'stale draft')
+  await modal.getByRole('button', { name: '取消', exact: true }).click()
+  await modal.getByRole('button', { name: '放弃更改', exact: true }).click()
+  await modal.waitFor({ state: 'hidden' })
+  console.log('PASS: stale editor save preserves the newer remote file and the unsaved draft')
+
+  await selectRenamed.check()
   await page.getByRole('button', { name: '删除', exact: true }).click()
   modal = page.getByRole('dialog', { name: '删除所选项目？' })
   await modal.getByRole('button', { name: '永久删除', exact: true }).click()
   await page.getByRole('button', { name: 'renamed.txt', exact: true }).waitFor({ state: 'detached' })
+
+  await pickFileOrFolder(uploadTree)
+  await page.getByRole('button', { name: '上传文件夹', exact: true }).click()
+  await remoteFiles.getByRole('button', { name: 'feature-tree', exact: true }).waitFor()
+  assert.equal(fileSystem.get('/ops/feature-tree/note.txt').toString(), 'directory upload')
+  assert.deepEqual(fileSystem.get('/ops/feature-tree/nested/bytes.bin'), binaryPayload)
+  assert.ok(directories.has('/ops/feature-tree/nested/empty'))
+
+  const grant = await page.evaluate(id => window.postern.chooseLocalFolder(id), sftpSession)
+  assert.equal(grant.path, '')
+  const listGranted = path => page.evaluate(({ id, rootId, path }) =>
+    window.postern.listLocalFiles(id, { rootId, path }), { id: sftpSession, rootId: grant.rootId, path })
+  assert.deepEqual((await listGranted('nested')).files.map(item => item.name).sort(), ['bytes.bin', 'empty'])
+  await assert.rejects(listGranted('..'))
+  await pickFileOrFolder(localFolder)
+  await localFiles.getByRole('button', { name: '选择本地文件夹', exact: true }).click()
+  await localFiles.getByRole('button', { name: 'local-only.txt', exact: true }).waitFor()
+  await assert.rejects(listGranted('nested'), /重新选择本地文件夹/)
+  await localFiles.getByRole('button', { name: '上传 local-only.txt', exact: true }).click()
+  await remoteFiles.getByRole('button', { name: 'local-only.txt', exact: true }).waitFor()
+  assert.equal(fileSystem.get('/ops/local-only.txt').toString(), 'authorized local file')
+  console.log('PASS: local file picker scopes access, revokes old grants and supports pane uploads')
+
+  await remoteFiles.getByRole('button', { name: '下载 feature-tree', exact: true }).click()
+  await localFiles.getByRole('button', { name: 'feature-tree', exact: true }).waitFor()
+  const downloadedTree = resolve(localFolder, 'feature-tree')
+  assert.equal(await readFile(resolve(downloadedTree, 'note.txt'), 'utf8'), 'directory upload')
+  assert.deepEqual(await readFile(resolve(downloadedTree, 'nested', 'bytes.bin')), binaryPayload)
+  assert.deepEqual(await readdir(resolve(downloadedTree, 'nested', 'empty')), [])
+  console.log('PASS: recursive SFTP upload and download preserve binary data and empty directories')
+
   await page.getByRole('button', { name: '上级目录', exact: true }).click()
   await page.getByLabel('远程目录路径', { exact: true }).waitFor()
   await page.waitForFunction(() => document.querySelector('input[aria-label="远程目录路径"]').value === '/')
@@ -639,6 +753,8 @@ try {
   modal = page.getByRole('dialog', { name: '删除所选项目？' })
   await modal.getByRole('button', { name: '永久删除', exact: true }).click()
   await page.getByRole('button', { name: 'ops', exact: true }).waitFor({ state: 'detached' })
+  assert.deepEqual([...directories], ['/'])
+  assert.deepEqual([...fileSystem.keys()], ['/readme.txt'])
   console.log('SFTP step: folder deleted')
   await page.screenshot({ path: 'artifacts/features-sftp.png', scale: 'css', animations: 'disabled' })
   console.log('PASS: create, upload into, rename and recursively remove SFTP entries')
@@ -899,6 +1015,33 @@ try {
   await dialog().getByRole('button', { name: '删除规则' }).click()
   await changed.waitFor({ state: 'detached' })
   console.log('PASS: saved favorite survived backup and app restart; started without shell, edited and deleted')
+  await page.getByRole('link', { name: '主机', exact: true }).click()
+  const chooseBatch = async () => {
+    await page.getByLabel('选择 Jump host', { exact: true }).check()
+    await page.getByLabel('选择 Target host', { exact: true }).check()
+  }
+  await chooseBatch()
+  await page.getByRole('button', { name: '移动分组' }).click()
+  await dialog().getByLabel('目标分组').selectOption('new')
+  await dialog().getByLabel('新分组名称').fill('Fleet')
+  await dialog().getByRole('button', { name: '确认移动' }).click()
+  await dialog().waitFor({ state: 'detached' })
+  assert.equal((await page.evaluate(async () => (await window.postern.initialize()).workspace.hosts.filter(h => h.group === 'Fleet'))).length, 2)
+  await chooseBatch()
+  await page.getByRole('button', { name: '批量编辑' }).click()
+  await dialog().getByLabel('修改备注').check()
+  await dialog().getByLabel('备注', { exact: true }).fill('Test fleet')
+  await dialog().getByRole('button', { name: '保存更改' }).click()
+  await dialog().waitFor({ state: 'detached' })
+  await chooseBatch()
+  await page.getByRole('button', { name: '批量连接' }).click()
+  await dialog().getByRole('button', { name: '连接 2 台主机' }).click()
+  await page.waitForFunction(() => document.querySelectorAll('.terminal-pane .status-dot.online').length === 2)
+  await page.getByRole('link', { name: '主机', exact: true }).click()
+  await page.getByRole('button', { name: '最近连接', exact: true }).click()
+  assert.equal(await page.locator('.host-table tbody tr').count(), 2)
+  await page.screenshot({ path: 'artifacts/features-host-usage.png', scale: 'css', animations: 'disabled' })
+  console.log('PASS: batch move, edit, connect, and per-host usage on successful SSH connections')
 
   assert.deepEqual(errors, [], 'No renderer exceptions')
   console.log('PASS: no renderer errors; all advanced feature checks complete')

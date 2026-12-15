@@ -1,6 +1,7 @@
 import type { PosternAPI } from '../shared/api'
 import { createWorkspace } from '../shared/defaults'
 import { applyHostEdit, applySnippetEdit } from '../shared/edit'
+import { applyHostBatch } from '../shared/host-batch'
 import { editTunnel, removeTunnel } from '../shared/tunnels'
 import { hostSchema, snippetSchema, workspaceSchema } from '../shared/schema'
 
@@ -27,6 +28,7 @@ const browserAPI: PosternAPI = {
     applyHostEdit(preview, hostSchema.parse(host), hostSchema.optional().parse(original))
     return save()
   },
+  batchHosts: async (hosts, action) => { applyHostBatch(preview, hosts, action); return save() },
   deleteHost: async id => {
     if (preview.tunnels?.some(rule => rule.hostId === id)) throw new Error('请先移除或修改关联的隧道规则。')
     if (preview.hosts.some(host => host.proxyJumpId === id)) throw new Error('此主机正被其他主机用作跳板机，请先修改这些主机。')
@@ -49,7 +51,11 @@ const browserAPI: PosternAPI = {
   answerKeyboardPrompt: async () => desktop(), cancelKeyboardPrompt: async () => desktop(),
   startSessionLog: async () => desktop(), stopSessionLog: async () => null,
   homeDirectory: async () => '/', listFiles: async () => desktop(), upload: async () => desktop(), download: async () => desktop(),
+  chooseLocalFolder: async () => desktop(), listLocalFiles: async () => desktop(),
+  uploadLocal: async () => desktop(), uploadDropped: async () => desktop(), copyRemote: async () => desktop(),
+  readRemoteText: async () => desktop(), saveRemoteText: async () => desktop(), chmod: async () => desktop(),
   createDirectory: async () => desktop(), rename: async () => desktop(), remove: async () => desktop(),
+  listTransfers: async () => [], pauseTransfer: async () => desktop(), retryTransfer: async () => desktop(),
   cancelTransfer: async () => {}, onTransfer: () => () => {},
   startForward: async () => desktop(), stopForward: async () => desktop(),
   saveTunnel: async (rule, original) => { editTunnel(preview, rule, original); return save() },

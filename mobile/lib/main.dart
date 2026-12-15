@@ -4,9 +4,12 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'console.dart';
+import 'connection.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
+import 'sync_page.dart';
 import 'vault.dart';
+import 'workspace.dart';
 
 void main() => runApp(Postern(vault: Vault()));
 
@@ -69,6 +72,7 @@ class _HostsPageState extends State<HostsPage> {
     try {
       await vault.load();
       failed = false;
+      if (vault.account != null) await synchronize();
     } catch (_) {
       failed = true;
     }
@@ -81,11 +85,43 @@ class _HostsPageState extends State<HostsPage> {
     }
   }
 
+  Future<void> synchronize() async {
+    try {
+      final conflicts = await vault.sync();
+      if (conflicts > 0) message(syncStatus(vault, conflicts));
+    } on SyncError catch (e) {
+      message(vault.pending ? '${e.message}本机改动尚未上传。' : e.message);
+    } catch (_) {
+      message('同步未完成，请检查安全存储后重试。');
+    }
+  }
+
+  Future<void> refresh() async {
+    if (vault.account == null || busy) return;
+    setState(() => busy = true);
+    await synchronize();
+    if (mounted) setState(() => busy = false);
+  }
+
+  Future<void> syncSettings() async {
+    await Navigator.push(
+      context,
+      MaterialPageRoute<void>(builder: (_) => SyncPage(vault: vault)),
+    );
+    if (!mounted) return;
+    search.clear();
+    setState(() {
+      favorites = false;
+      query = '';
+    });
+  }
+
   Future<bool> save(List<Host> hosts, [Map<String, String>? pins]) async {
     if (busy || failed) return false;
     setState(() => busy = true);
     try {
       await vault.save(hosts, pins);
+      if (vault.account != null && pins == null) await synchronize();
       return true;
     } catch (_) {
       message('无法写入本机安全存储。');
@@ -96,16 +132,29 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Future<void> login(Host host) async {
-    final auth = await showDialog<Login>(
-      context: context,
-      builder: (_) => LoginDialog(host: host),
-    );
-    if (auth == null || !mounted) return;
+    final route = <Hop>[];
+    try {
+      for (final hop in vault.route(host)) {
+        if (!mounted) return;
+        final auth = await showDialog<Login>(
+          context: context,
+          builder: (_) => LoginDialog(
+            host: hop,
+            credential: vault.credential(hop),
+            target: hop == host ? null : host.endpoint,
+          ),
+        );
+        if (auth == null) return;
+        route.add((host: hop, secret: auth.secret, privateKey: auth.keyText));
+      }
+    } on SyncError catch (e) {
+      message(e.message);
+      return;
+    }
+    if (!mounted) return;
     await Navigator.push(
       context,
-      MaterialPageRoute<void>(
-        builder: (_) => Console(host, vault, auth.secret, auth.keyText),
-      ),
+      MaterialPageRoute<void>(builder: (_) => Console(route, vault)),
     );
     if (mounted) setState(() {});
   }
@@ -114,7 +163,13 @@ class _HostsPageState extends State<HostsPage> {
     final next = await Navigator.push<Host>(
       context,
       MaterialPageRoute(
-        builder: (_) => HostEditor(original: original, quick: quick),
+        builder: (_) => HostEditor(
+          original: original,
+          quick: quick,
+          lockTarget:
+              original != null &&
+              (vault.account?.base.locksTarget(original.id) ?? false),
+        ),
       ),
     );
     if (next == null || !mounted) return;
@@ -122,7 +177,8 @@ class _HostsPageState extends State<HostsPage> {
       await login(next);
       return;
     }
-    if (vault.hosts.any((h) => h.key == next.key && h != original)) {
+    if (original?.key != next.key &&
+        vault.hosts.any((h) => h.key == next.key)) {
       message('相同登录地址已存在。');
       return;
     }
@@ -208,7 +264,19 @@ class _HostsPageState extends State<HostsPage> {
               item,
         ]);
       case 'delete':
-        if (await confirm(context, '移除主机？', h.endpoint, '移除') && mounted) {
+        if (vault.account?.base.referenced.contains(h.id) ?? false) {
+          message('此主机仍被跳板链或隧道引用，请先在桌面端解除关联。');
+          return;
+        }
+        if (await confirm(
+              context,
+              '移除主机？',
+              vault.account == null
+                  ? h.endpoint
+                  : '${h.endpoint}\n同步后也会从其他设备移除。',
+              '移除',
+            ) &&
+            mounted) {
           await save([...vault.hosts]..remove(h));
         }
       case 'pin':
@@ -252,6 +320,17 @@ class _HostsPageState extends State<HostsPage> {
         ),
         centerTitle: false,
         actions: [
+          IconButton(
+            tooltip: '加密同步',
+            icon: Icon(
+              vault.account == null
+                  ? Icons.cloud_outlined
+                  : vault.pending
+                  ? Icons.cloud_upload_outlined
+                  : Icons.cloud_done_outlined,
+            ),
+            onPressed: busy || failed ? null : syncSettings,
+          ),
           IconButton(
             tooltip: '导入加密备份',
             icon: const Icon(Icons.file_open_outlined),
@@ -353,62 +432,71 @@ class _HostsPageState extends State<HostsPage> {
                                     ),
                                   ),
                                 )
-                              : ListView.separated(
-                                  itemCount: filtered.length,
-                                  separatorBuilder: (_, _) =>
-                                      const Divider(height: 1, indent: 68),
-                                  itemBuilder: (_, i) {
-                                    final h = filtered[i];
-                                    return ListTile(
-                                      leading: Icon(
-                                        h.favorite
-                                            ? Icons.star
-                                            : Icons.dns_outlined,
-                                        color: h.favorite
-                                            ? Colors.amber.shade700
-                                            : colors.primary,
-                                      ),
-                                      title: Text(
-                                        h.name,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      subtitle: Text(
-                                        [
-                                          h.endpoint,
-                                          if (h.group.isNotEmpty) h.group,
-                                        ].join(' · '),
-                                        maxLines: 2,
-                                        overflow: TextOverflow.ellipsis,
-                                      ),
-                                      onTap: () => login(h),
-                                      trailing: PopupMenuButton<String>(
-                                        tooltip: '主机操作',
-                                        onSelected: (v) => action(v, h),
-                                        itemBuilder: (_) => [
-                                          PopupMenuItem(
-                                            value: 'favorite',
-                                            child: Text(
-                                              h.favorite ? '取消收藏' : '加入收藏',
+                              : RefreshIndicator(
+                                  onRefresh: refresh,
+                                  child: ListView.separated(
+                                    physics:
+                                        const AlwaysScrollableScrollPhysics(),
+                                    itemCount: filtered.length,
+                                    separatorBuilder: (_, _) =>
+                                        const Divider(height: 1, indent: 68),
+                                    itemBuilder: (_, i) {
+                                      final h = filtered[i];
+                                      return ListTile(
+                                        leading: Icon(
+                                          h.favorite
+                                              ? Icons.star
+                                              : Icons.dns_outlined,
+                                          color: h.favorite
+                                              ? Colors.amber.shade700
+                                              : colors.primary,
+                                        ),
+                                        title: Text(
+                                          h.name,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        subtitle: Text(
+                                          [
+                                            h.endpoint,
+                                            if (h.proxyJumpId.isNotEmpty)
+                                              '经跳板机',
+                                            if (h.group.isNotEmpty) h.group,
+                                          ].join(' · '),
+                                          maxLines: 2,
+                                          overflow: TextOverflow.ellipsis,
+                                        ),
+                                        onTap: () => login(h),
+                                        trailing: PopupMenuButton<String>(
+                                          tooltip: '主机操作',
+                                          onSelected: (v) => action(v, h),
+                                          itemBuilder: (_) => [
+                                            PopupMenuItem(
+                                              value: 'favorite',
+                                              child: Text(
+                                                h.favorite ? '取消收藏' : '加入收藏',
+                                              ),
                                             ),
-                                          ),
-                                          const PopupMenuItem(
-                                            value: 'edit',
-                                            child: Text('编辑'),
-                                          ),
-                                          if (vault.pins.containsKey(h.pinKey))
                                             const PopupMenuItem(
-                                              value: 'pin',
-                                              child: Text('移除信任指纹'),
+                                              value: 'edit',
+                                              child: Text('编辑'),
                                             ),
-                                          const PopupMenuItem(
-                                            value: 'delete',
-                                            child: Text('移除主机'),
-                                          ),
-                                        ],
-                                      ),
-                                    );
-                                  },
+                                            if (vault.pins.containsKey(
+                                              h.pinKey,
+                                            ))
+                                              const PopupMenuItem(
+                                                value: 'pin',
+                                                child: Text('移除信任指纹'),
+                                              ),
+                                            const PopupMenuItem(
+                                              value: 'delete',
+                                              child: Text('移除主机'),
+                                            ),
+                                          ],
+                                        ),
+                                      );
+                                    },
+                                  ),
                                 ),
                         ),
                         Padding(

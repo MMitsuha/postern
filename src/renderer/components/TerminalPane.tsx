@@ -12,6 +12,7 @@ import type { Settings } from '../../shared/schema'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { resolveTerminalTheme } from '../../shared/terminal-theme'
 import { Button, IconButton, Modal, Presence } from './ui'
+import { PasteDialog } from './OperationsDialog'
 import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from './ContextMenu'
 import { MotionSurface } from '../motion'
 import { SplitDropTarget } from './SplitDropTarget'
@@ -42,11 +43,11 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
   const input = useRef({ active, broadcast })
   input.current = { active, broadcast }
   const inserting = useRef(false)
-  const pasteGroup = useRef<Session[] | undefined>(undefined)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
-  const [menu, setMenu] = useState<ContextMenuAnchor | null>(null), [pendingPaste, setPendingPaste] = useState<string | null>(null)
+  const [menu, setMenu] = useState<ContextMenuAnchor | null>(null)
+  const [pendingPaste, setPendingPaste] = useState<{ text: string; targets?: Session[] } | null>(null)
   const [logPath, setLogPath] = useState(''), [hasSelection, setHasSelection] = useState(false), [confirmLog, setConfirmLog] = useState(false)
   const initial = useRef({ id: session.id, settings })
   const theme = useMemo(() => resolveTerminalTheme(settings), [settings.terminalTheme, settings.terminalColors])
@@ -56,8 +57,7 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
     if (!term || !text) return
     const targets = input.current.broadcast?.targets
     if (targets || (settingsRef.current.pasteConfirm && /[\r\n]/.test(text))) {
-      pasteGroup.current = targets
-      setPendingPaste(text)
+      setPendingPaste({ text, targets })
       return
     }
     insert(text)
@@ -69,9 +69,9 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
   }
   function confirmPaste() {
     const group = input.current.broadcast
-    if (pendingPaste !== null && pasteGroup.current === group?.targets) {
-      if (group) group.paste(pendingPaste, session.id)
-      else insert(pendingPaste)
+    if (pendingPaste && pendingPaste.targets === group?.targets) {
+      if (group) group.paste(pendingPaste.text, session.id)
+      else insert(pendingPaste.text)
     } else notify('接收终端已变化，已取消粘贴。', 'error')
     setPendingPaste(null)
   }
@@ -201,7 +201,7 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
     }
     if (!host.local) term.writeln(`正在连接 ${host.username}@${host.address}:${host.port} …\r\n`)
     const { address, port, username, identityId } = host
-    const source = host.temporary ? { quickTarget: { address, port, username, identityId } } : { hostId: host.id, expectedTarget: host }
+    const source = host.temporary ? { quickTarget: { address, port, username, identityId } } : { hostId: host.id, expectedTarget: host, expectedRoute: session.route }
     const dimensions = { sessionId: id, cols: term.cols, rows: term.rows }
     const opening = host.local
       ? api.openLocal({ ...dimensions, profileId: host.local.id })
@@ -311,6 +311,7 @@ export function TerminalPane({ session, broadcast, onBroadcast, platform, active
     {visible && draggedSessionId && <SplitDropTarget key={draggedSessionId} draggedSessionId={draggedSessionId} sameSession={draggedSessionId === session.id} onDrop={onSplitDrop} />}
     <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={sessionEndpoint(session)} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
     <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>
-    <Presence>{pendingPaste !== null && <Modal title={pasteGroup.current ? `广播粘贴到 ${pasteGroup.current.length} 个终端？` : '粘贴多行内容？'} subtitle={pasteGroup.current ? pasteGroup.current.map(s => s.host.name).join('、') + '。内容可能立即执行。' : '终端可能立即执行粘贴内容中的命令，请先检查。'} onClose={() => { setPendingPaste(null); terminal.current?.focus() }} wide><div className="form-body"><pre className="code-block paste-preview">{pendingPaste.length > 4000 ? `${pendingPaste.slice(0, 4000)}\n…` : pendingPaste}</pre><div className="modal-actions"><Button onClick={() => { setPendingPaste(null); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={confirmPaste}>粘贴</Button></div></div></Modal>}</Presence>
+    <Presence>{pendingPaste && <PasteDialog {...pendingPaste} source={session} onConfirm={confirmPaste}
+      onClose={() => { setPendingPaste(null); terminal.current?.focus() }} />}</Presence>
   </section>
 }

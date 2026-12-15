@@ -1,9 +1,10 @@
-import { contextBridge, ipcRenderer } from 'electron'
+import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { terminalInputLimit } from '../src/shared/terminal-input'
 import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
   initialize: () => ipcRenderer.invoke('app:initialize'),
+  batchHosts: (hosts, action) => ipcRenderer.invoke('host:batch', { hosts, action }),
   openLocal: input => ipcRenderer.invoke('local:open', input),
   saveHost: (host, original) => ipcRenderer.invoke('host:save', { host, original }),
   deleteHost: id => ipcRenderer.invoke('host:delete', id),
@@ -54,12 +55,27 @@ const api: PosternAPI = {
   stopSessionLog: sessionId => ipcRenderer.invoke('session:log-stop', sessionId),
   homeDirectory: sessionId => ipcRenderer.invoke('sftp:home', sessionId),
   listFiles: (sessionId, path) => ipcRenderer.invoke('sftp:list', { sessionId, path }),
-  upload: (sessionId, path) => ipcRenderer.invoke('sftp:upload', { sessionId, path }),
-  download: (sessionId, paths) => ipcRenderer.invoke('sftp:download', { sessionId, paths }),
+  chooseLocalFolder: sessionId => ipcRenderer.invoke('sftp:choose-local', sessionId),
+  listLocalFiles: (sessionId, local) => ipcRenderer.invoke('sftp:list-local', { sessionId, local }),
+  upload: (sessionId, path, conflict, folder) => ipcRenderer.invoke('sftp:upload', { sessionId, path, conflict, folder }),
+  uploadLocal: (sessionId, path, local, names, conflict) => ipcRenderer.invoke('sftp:upload-local', { sessionId, path, local, names, conflict }),
+  uploadDropped: async (sessionId, path, files, conflict) => {
+    const sources = files.map(file => webUtils.getPathForFile(file))
+    if (sources.some(source => !source)) throw new Error('请拖入本机文件或文件夹。')
+    return ipcRenderer.invoke('sftp:drop', { sessionId, path, sources, conflict })
+  },
+  download: (sessionId, paths, conflict, local) => ipcRenderer.invoke('sftp:download', { sessionId, paths, conflict, local }),
+  copyRemote: (sessionId, paths, targetSessionId, path, conflict) => ipcRenderer.invoke('sftp:copy', { sessionId, paths, targetSessionId, path, conflict }),
+  readRemoteText: (sessionId, path) => ipcRenderer.invoke('sftp:read-text', { sessionId, path }),
+  saveRemoteText: (sessionId, path, file) => ipcRenderer.invoke('sftp:save-text', { sessionId, path, file }),
+  chmod: (sessionId, path, mode) => ipcRenderer.invoke('sftp:chmod', { sessionId, path, mode }),
   createDirectory: (sessionId, path) => ipcRenderer.invoke('sftp:mkdir', { sessionId, path }),
   rename: (sessionId, from, to) => ipcRenderer.invoke('sftp:rename', { sessionId, from, to }),
   remove: (sessionId, paths) => ipcRenderer.invoke('sftp:remove', { sessionId, paths }),
   cancelTransfer: transferId => ipcRenderer.invoke('sftp:cancel-transfer', transferId),
+  listTransfers: sessionId => ipcRenderer.invoke('sftp:list-transfers', sessionId),
+  pauseTransfer: (id, paused) => ipcRenderer.invoke('sftp:pause-transfer', { id, paused }),
+  retryTransfer: id => ipcRenderer.invoke('sftp:retry-transfer', id),
   onTransfer: callback => {
     const listener = (_: Electron.IpcRendererEvent, event: TransferEvent) => callback(event)
     ipcRenderer.on('sftp:transfer', listener)

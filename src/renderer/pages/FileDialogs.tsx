@@ -1,0 +1,110 @@
+import { useEffect, useState } from 'react'
+import { Save } from 'lucide-react'
+import type { RemoteText } from '../../shared/api'
+import { api, errorMessage } from '../api'
+import { Button, Field, Modal } from '../components/ui'
+import { sessionEndpoint, type Session } from '../types'
+
+type FileDialogProps = { sessionId: string; path: string; close: () => void; saved: () => void }
+
+export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
+  const [loaded, setLoaded] = useState<RemoteText>()
+  const [draft, setDraft] = useState(''), [error, setError] = useState('')
+  const [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false)
+  const dirty = loaded && loaded.text !== draft
+  useEffect(() => {
+    let active = true
+    void api.readRemoteText(sessionId, path).then(result => {
+      if (active) { setLoaded(result); setDraft(result.text) }
+    }).catch(e => { if (active) setError(errorMessage(e)) })
+    return () => { active = false }
+  }, [sessionId, path])
+  function requestClose() {
+    if (busy) return
+    if (dirty) setDiscard(true)
+    else close()
+  }
+  async function save() {
+    if (!loaded || busy) return
+    setBusy(true)
+    try {
+      await api.saveRemoteText(sessionId, path, { ...loaded, text: draft })
+      saved()
+    } catch (e) { setError(errorMessage(e)); setBusy(false) }
+  }
+
+  return <Modal title="编辑文本" subtitle={path} wide onClose={requestClose}>
+    <div className="form-body">
+      {loaded ? <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} readOnly={busy || discard}
+        value={draft} onChange={event => setDraft(event.target.value)} /> : !error && <p role="status">正在读取文件…</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      {discard ? <div className="modal-actions">
+        <Button onClick={() => setDiscard(false)}>继续编辑</Button><Button variant="danger" onClick={close}>放弃更改</Button>
+      </div> : <div className="modal-actions">
+        <span className="small">UTF-8</span>
+        <Button disabled={busy} onClick={requestClose}>取消</Button>
+        <Button variant="primary" disabled={!dirty} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
+      </div>}
+    </div>
+  </Modal>
+}
+
+export function PermissionsDialog({ sessionId, path, mode, close, saved }: FileDialogProps & { mode: number }) {
+  const [value, setValue] = useState((mode & 0o777).toString(8).padStart(3, '0'))
+  const [busy, setBusy] = useState(false), [error, setError] = useState('')
+  const valid = /^[0-7]{3}$/.test(value)
+  const bits = valid ? parseInt(value, 8) : 0
+  async function apply() {
+    if (!valid || busy) return
+    setBusy(true)
+    try { await api.chmod(sessionId, path, bits); saved() }
+    catch (e) { setError(errorMessage(e)); setBusy(false) }
+  }
+  return <Modal title="修改权限" subtitle={path} onClose={() => { if (!busy) close() }}>
+    <form className="form-body" onSubmit={event => { event.preventDefault(); void apply() }}>
+      <Field label="八进制权限"><input autoFocus value={value} onChange={event => setValue(event.target.value)} inputMode="numeric" maxLength={3} pattern="[0-7]{3}" required /></Field>
+      <div className="file-permissions">
+        {['所有者', '所属组', '其他用户'].map((group, i) => <div key={group}>
+          <strong>{group}</strong>
+          {['读', '写', '执行'].map((label, j) => {
+            const bit = 1 << (8 - i * 3 - j)
+            return <label key={label}>
+              <input aria-label={group + label} type="checkbox" checked={!!(bits & bit)} disabled={!valid || busy}
+                onChange={() => setValue((bits ^ bit).toString(8).padStart(3, '0'))} />{label}
+            </label>
+          })}
+        </div>)}
+      </div>
+      {!!(mode & 0o7000) && <p className="form-error">应用后将清除特殊权限位。</p>}
+      {error && <p className="form-error" role="alert">{error}</p>}
+      <div className="modal-actions"><Button type="button" onClick={close} disabled={busy}>取消</Button><Button variant="primary" busy={busy} disabled={!valid}>应用</Button></div>
+    </form>
+  </Modal>
+}
+
+export function CopyDialog({ targets, count, close, copy }: {
+  targets: Session[]
+  count: number
+  close: () => void
+  copy: (target: string, path: string) => void
+}) {
+  const [target, setTarget] = useState(targets[0]?.id ?? ''), [path, setPath] = useState('')
+  useEffect(() => {
+    let active = true
+    if (target) void api.homeDirectory(target).catch(() => '/').then(home => {
+      if (active) setPath(current => current || home)
+    })
+    return () => { active = false }
+  }, [target])
+  return <Modal title="复制到其他主机" subtitle={'已选择 ' + count + ' 个项目'} onClose={close}>
+    <form className="form-body" onSubmit={event => { event.preventDefault(); copy(target, path) }}>
+      <Field label="目标主机"><select value={target} onChange={event => { setPath(''); setTarget(event.target.value) }}>
+        {targets.map(session => <option value={session.id} key={session.id}>{session.host.name} · {sessionEndpoint(session)}</option>)}
+      </select></Field>
+      <Field label="目标目录"><input value={path} onChange={event => setPath(event.target.value)} pattern="/.*" required /></Field>
+      <div className="modal-actions"><Button type="button" onClick={close}>取消</Button>
+        <Button variant="primary" disabled={!targets.some(item => item.id === target) || !path.startsWith('/')}>复制</Button>
+      </div>
+    </form>
+  </Modal>
+}

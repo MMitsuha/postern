@@ -32,6 +32,11 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
     session.on('sftp', accept => {
       const sftp = accept(), handles = new Map(); let sequence = 0
       const attrs = data => ({ mode: 0o100600, uid: 1000, gid: 1000, size: data.length, atime: 1700000000, mtime: 1700000000 })
+      sftp.on('LSTAT', (id, path) => {
+        const data = remoteFiles.get(path)
+        if (data) sftp.attrs(id, attrs(data))
+        else sftp.status(id, 2)
+      })
       const handle = state => { const buffer = Buffer.from(String(++sequence)); handles.set(buffer.toString(), state); return buffer }
       sftp.on('OPENDIR', (id, path) => path === '/' ? sftp.handle(id, handle({ directory: true, read: false })) : sftp.status(id, 2))
       sftp.on('READDIR', (id, key) => {
@@ -352,7 +357,7 @@ try {
   await page.getByRole('link', { name: 'SFTP 文件', exact: true }).click()
   await page.getByRole('button', { name: 'readme.txt', exact: true }).waitFor()
   await page.getByRole('button', { name: '下载 readme.txt', exact: true }).click()
-  await page.getByText('readme.txt 已下载', { exact: true }).waitFor()
+  await page.getByText('downloaded-fixture.txt 已下载', { exact: true }).waitFor()
   assert.equal(await readFile(downloadFile, 'utf8'), remoteFiles.get('/readme.txt').toString())
   await page.getByRole('button', { name: '上传文件', exact: true }).click()
   await page.getByText('upload-fixture.txt 已上传', { exact: true }).waitFor()

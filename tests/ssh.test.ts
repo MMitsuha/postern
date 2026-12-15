@@ -199,6 +199,22 @@ describe('real SSH transport against a loopback server', () => {
       await expect(run('fail')).rejects.toThrow(/终端/)
     } finally { service.closeAll() }
   })
+  it('blocks unresolved routes and a changed gateway even if the target and jump IDs are identical', async () => {
+    const { store, service, input } = harness()
+    const target = store.workspace.hosts[0]
+    target.routeReview = true
+    await expect(service.connect(input)).rejects.toThrow('核对')
+    delete target.routeReview
+    const gateway = { ...target, id: 'bastion' }
+    store.workspace.hosts.push(gateway)
+    target.proxyJumpId = gateway.id
+    const expectedRoute = [{ ...gateway }]
+    gateway.port++
+    await expect(service.connect({ ...input, expectedTarget: target, expectedRoute })).rejects.toThrow('跳板')
+    gateway.routeReview = true
+    await expect(service.connect(input)).rejects.toThrow('核对')
+    expect(service.activeCount).toBe(0)
+  })
   it('verifies, pins and connects, receives output, sends input and resizes a PTY', async () => {
     let prompts = 0
     const { service, store, events, input } = harness(async () => { prompts++; return true })

@@ -48,6 +48,47 @@ void main() {
         wrong.open(host, 'fixture-only', null, 'SHA256:other', trust),
         throwsA(isA<PinMismatch>()),
       );
+      final behind = Host.fromMap({
+        'id': 'private',
+        'address': 'behind.test',
+        'username': 'tester',
+        'proxyJumpId': host.id,
+      });
+      await expectLater(
+        Connection().open(behind, 'fixture-only', null, null, trust),
+        throwsStateError,
+      );
+      final proxied = Connection();
+      addTearDown(proxied.close);
+      final route = [
+        for (final h in [host, behind])
+          (host: h, secret: 'fixture-only', privateKey: null),
+      ];
+      final verified = <String>[];
+      final shell = await proxied.openRoute(
+        route,
+        (_) => null,
+        (_, fp) => fp == pin,
+        (h, fp) async {
+          verified.add(h.address);
+          return true;
+        },
+      );
+      expect(verified, ['127.0.0.1', 'behind.test']);
+      shell.write(utf8.encode('jump'));
+      expect(utf8.decode(await shell.stdout.first), 'echo:jump');
+      proxied.close();
+      final mismatch = Connection();
+      addTearDown(mismatch.close);
+      await expectLater(
+        mismatch.openRoute(
+          route,
+          (_) => pin,
+          (h, _) => h != behind,
+          (_, _) async => true,
+        ),
+        throwsA(isA<PinMismatch>()),
+      );
     },
   );
 }

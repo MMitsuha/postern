@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { Play, Radio, Square } from 'lucide-react'
 import type { Snippet } from '../../shared/schema'
 import type { SnippetResult } from '../../shared/api'
 import { api, errorMessage } from '../api'
-import type { Session } from '../types'
+import { distinctTargets } from '../broadcast'
+import { sessionEndpoint, type Session } from '../types'
 import { Button, Modal } from './ui'
 import './operations.css'
 
@@ -22,15 +23,56 @@ function resultLabel({ result, error }: Run) {
 }
 
 function Target({ session, index }: { session: Session; index: number }) {
-  const { host } = session
+  const gateways = session.route?.map(host => sessionEndpoint({ host })).join(' → ') ?? session.host.proxyJumpId
   return <><span className="ops-number">{String(index + 1).padStart(2, '0')}</span>
-    <span className="ops-host"><strong>{host.name}</strong>
-      <small>{host.username}@{host.address.includes(':') ? '[' + host.address + ']' : host.address}:{host.port}</small>
+    <span className="ops-host"><strong>{session.host.name}</strong>
+      <small>{sessionEndpoint(session)}</small>
+      {gateways && <small>经由 {gateways}</small>}
     </span></>
+}
+
+function pasteSize(text: string) {
+  let characters = 0, lines = 1, previous = ''
+  for (const character of text) {
+    characters++
+    if (character === '\r' || (character === '\n' && previous !== '\r')) lines++
+    previous = character
+  }
+  return `${lines} 行 · ${characters} 个字符 · ${new TextEncoder().encode(text).length} 字节`
+}
+
+export function PasteDialog({ text, source, targets, onConfirm, onClose }: {
+  text: string; source: Session; targets?: Session[]; onConfirm: () => void; onClose: () => void
+}) {
+  const size = useMemo(() => pasteSize(text), [text])
+  const recipients = targets ?? [source]
+  const count = distinctTargets(recipients).length
+  return <Modal title={targets ? `广播粘贴到 ${targets.length} 个终端？` : '粘贴多行内容？'}
+    subtitle="终端可能立即执行粘贴内容中的命令，请先检查。" onClose={onClose} wide>
+    <div className="form-body ops-dialog paste-dialog">
+      <div className="ops-summary">
+        <strong>{size}</strong>
+        {/[\r\n]$/.test(text) && <span className="ops-warning">末尾含换行</span>}
+      </div>
+      <pre className="code-block paste-preview" aria-label="粘贴内容" tabIndex={0}>{text}</pre>
+      {count < recipients.length && <p className="ops-warning">{recipients.length} 个终端可能只对应 {count} 个目标，每个终端都会收到一次。</p>}
+      <ol className="ops-targets" aria-label="接收终端">
+        {recipients.map((s, index) => <li key={s.id} className="ops-row">
+          <Target session={s} index={index} />
+          {targets && s.id === source.id && <span className="tag">当前终端</span>}
+        </li>)}
+      </ol>
+      <div className="modal-actions">
+        <Button onClick={onClose}>取消</Button>
+        <Button variant="primary" onClick={onConfirm}>粘贴</Button>
+      </div>
+    </div>
+  </Modal>
 }
 
 export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onClose }: Props) {
   const [selection, setSelection] = useState(() => sessions.filter(s => s.id === sourceId))
+  const [perTerminal, setPerTerminal] = useState(false)
   const [reviewing, setReviewing] = useState(false)
   const [runs, setRuns] = useState<Run[]>([])
   const requests = useRef(new Map<string, string>())
@@ -38,7 +80,9 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
   const selected = new Set(selection.map(s => s.id))
   const valid = selection.every(item => terminals.some(s => s.id === item.id && s.attempt === item.attempt))
   const busy = runs.some(run => !run.result && !run.error)
-  const multiple = selection.length > new Set(selection.map(s => s.host.id)).size
+  const targets = distinctTargets(selection)
+  const multiple = selection.length > targets.length
+  const execution = perTerminal ? selection : targets
 
   function cancel() {
     for (const [id, requestId] of requests.current) {
@@ -49,7 +93,7 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
 
   function execute() {
     if (!snippet || !valid || !selection.length || requests.current.size) return
-    const tasks = selection.map(session => ({ session, requestId: crypto.randomUUID() }))
+    const tasks = execution.map(session => ({ session, requestId: crypto.randomUUID() }))
     setRuns(tasks)
     for (const { session, requestId } of tasks) {
       requests.current.set(session.id, requestId)
@@ -81,14 +125,14 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
       </> : <>
         {snippet && <pre className="code-block ops-command">{snippet.command}</pre>}
         <div className="ops-summary">
-          <strong>已选择 {selection.length} 个终端</strong>
+          <strong>已选择 {selection.length} 个终端 · {targets.length} 个目标</strong>
           {!reviewing && <Button variant="ghost" disabled={!terminals.length} onClick={() =>
             setSelection(valid && terminals.length === selection.length ? terminals.filter(s => s.id === sourceId) : terminals)}>
             {valid && terminals.length === selection.length && selection.length > (sourceId ? 1 : 0) ? '清除选择' : '全选'}
           </Button>}
         </div>
         <div className="ops-targets">
-          {(reviewing ? selection : terminals).map(s => {
+          {(reviewing ? execution : terminals).map(s => {
             const index = sessions.findIndex(item => item.id === s.id)
             return reviewing ? <div className="ops-row" key={s.id}><Target session={s} index={index} /></div>
               : <label className="ops-row" key={s.id}>
@@ -100,13 +144,21 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
           })}
         </div>
         {terminals.length < (snippet ? 1 : 2) && <p className="field-hint">{snippet ? '暂无已连接的 SSH 终端。' : '广播需要至少两个已连接的 SSH 终端。'}</p>}
-        {multiple && <p className="ops-warning">已选择同一主机的多个终端，每个终端都会收到一次。</p>}
+        {multiple && <div className="ops-duplicates">
+          <p className="ops-warning" role="status">多个终端可能连接到同一目标。{snippet
+            ? `${perTerminal ? '同一目标将重复执行' : '每个目标使用最先选中的终端'}，共执行 ${execution.length} 次。`
+            : '每个终端都会收到一次。'}</p>
+          {snippet && <div className="segmented" role="group" aria-label="执行方式">
+            <button className={!perTerminal ? 'active' : ''} aria-pressed={!perTerminal} onClick={() => setPerTerminal(false)}>每个目标执行一次</button>
+            <button className={perTerminal ? 'active' : ''} aria-pressed={perTerminal} onClick={() => setPerTerminal(true)}>每个终端执行一次</button>
+          </div>}
+        </div>}
         {reviewing && <p className="ops-warning">命令将在独立 SSH 通道中立即执行，不沿用终端的当前目录。每个命令限时 60 秒。</p>}
         {!valid && <p role="alert" className="form-error">所选连接已变化，请重新选择。</p>}
         <div className="modal-actions">
           {reviewing ? <>
             <Button onClick={() => { setReviewing(false); if (!valid) setSelection([]) }}>返回</Button>
-            <Button variant="primary" disabled={!valid} onClick={execute}><Play size={14} />执行到 {selection.length} 个终端</Button>
+            <Button variant="primary" disabled={!valid} onClick={execute}><Play size={14} />执行到 {execution.length} 个终端</Button>
           </> : <>
             <Button onClick={onClose}>取消</Button>
             {snippet ? <Button variant="primary" disabled={!valid || !selection.length || !snippet.command.trim()} onClick={() => setReviewing(true)}>核对目标</Button>

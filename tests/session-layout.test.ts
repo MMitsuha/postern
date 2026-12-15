@@ -65,7 +65,9 @@ it('restores nested ratios, prunes quick tabs and migrates legacy pairs', async 
 it('discards stale jump chains and restores standalone tool modes', async () => {
   const gateway = { ...host, id: 'gateway' }
   const target = { ...host, proxyJumpId: gateway.id }
-  const snapshot = await captureLayout([{ ...first, host: target, tool: 'files' }], [gateway, target], 'one', null)
+  const session: Session = { ...first, host: target, tool: 'files', route: [gateway] }
+  const snapshot = await captureLayout([session], [gateway, target], 'one', null)
+  expect(await captureLayout([session], [{ ...gateway, port: 2200 }, target], 'one', null)).toBeNull()
   expect((await restoreLayout(snapshot, [gateway, target])).sessions[0].tool).toBe('files')
   expect((await restoreLayout(snapshot, [{ ...gateway, address: 'different' }, target])).sessions).toEqual([])
 })

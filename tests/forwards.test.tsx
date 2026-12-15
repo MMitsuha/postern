@@ -47,6 +47,25 @@ describe('forwarding UI state', () => {
     expect(await screen.findByText('端口已占用')).toBeTruthy()
     expect(screen.getByRole('button', { name: '启动' })).toBeTruthy()
   })
+  it('blocks restart until a failed remote stop is retried and confirmed', async () => {
+    const remote: Tunnel = { ...rule, route: {
+      kind: 'remote', bindAddress: '127.0.0.1', bindPort: 8080, targetHost: '127.0.0.1', targetPort: 8000
+    } }
+    const live = { ...remote.route, id: 'remote', sessionId: session.id, ruleId: remote.id }
+    const stop = vi.spyOn(api, 'stopForward').mockRejectedValueOnce(new Error('远端未响应')).mockResolvedValueOnce(undefined)
+    const start = vi.spyOn(api, 'startTunnel')
+    render(<Harness rules={[remote]} live={[live]} />)
+    fireEvent.click(screen.getByRole('button', { name: '重新启动' }))
+    expect(await screen.findByText('远端未响应')).toBeTruthy()
+    expect(screen.getByText('停止未确认')).toBeTruthy()
+    expect(screen.queryByRole('button', { name: '启动' })).toBeNull()
+    expect(screen.getByRole('button', { name: '重新启动' }).hasAttribute('disabled')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: '重试停止' }))
+    expect(await screen.findByRole('button', { name: '启动' })).toBeTruthy()
+    expect(stop).toHaveBeenNthCalledWith(2, live.id)
+    expect(start).not.toHaveBeenCalled()
+    expect(screen.queryByRole('alert')).toBeNull()
+  })
   it('filters and persists favorite changes independently of connections', async () => {
     vi.spyOn(api, 'saveTunnel').mockImplementation(async draft => ({ ...createWorkspace(), hosts: [session.host], tunnels: [draft] }))
     render(<Harness rules={[rule]} live={[]} />)

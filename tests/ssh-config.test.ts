@@ -2,6 +2,59 @@ import { describe, expect, it } from 'vitest'
 import { parseSshConfig } from '../src/shared/ssh-config'
 
 describe('OpenSSH config parsing', () => {
+  it('applies matching blocks before and after a concrete alias, one field at a time', () => {
+    const parsed = parseSshConfig(`
+Host prod-*
+  User deploy
+  Port 2200
+Host prod-app
+  HostName app.example
+  User ignored
+Host prod-??? !prod-api
+  ProxyJump bastion
+  Port 2222
+Host prod-api prod-tools
+  Port 2300
+Host *
+  IdentityFile ~/.ssh/default
+`)
+    expect(parsed.hosts).toEqual([
+      { alias: 'prod-app', address: 'app.example', username: 'deploy', port: 2200, proxyJump: 'bastion', identityFile: '~/.ssh/default' },
+      { alias: 'prod-api', address: 'prod-api', username: 'deploy', port: 2200, proxyJump: '', identityFile: '~/.ssh/default' },
+      { alias: 'prod-tools', address: 'prod-tools', username: 'deploy', port: 2200, proxyJump: '', identityFile: '~/.ssh/default' }
+    ])
+  })
+  it('requires a positive match, honors exclusions across the whole block and treats dots literally', () => {
+    const parsed = parseSshConfig(`
+Host !edge
+  User invalid
+Host *.dev explicit !skip.* !edge
+  User team
+Host * !edge !skip.dev
+  ProxyJump edge
+Host edge db.dev dbXdev skip.dev
+  User rest
+`)
+    expect(parsed.hosts.map(({ alias, username, proxyJump }) => [alias, username, proxyJump])).toEqual([
+      ['explicit', 'team', 'edge'], ['edge', 'rest', ''], ['db.dev', 'team', 'edge'],
+      ['dbXdev', 'rest', 'edge'], ['skip.dev', 'rest', '']
+    ])
+  })
+  it('matches the original alias, expands HostName %h and never creates hosts from patterns alone', () => {
+    const parsed = parseSshConfig(`
+Host web-*
+  HostName %h.example
+Host *.example
+  User wrong
+Host WEB-*
+  User wrong-case
+Host web-01
+  User WebUser
+`)
+    expect(parsed.hosts).toEqual([
+      { alias: 'web-01', address: 'web-01.example', username: 'WebUser', port: 22, proxyJump: '', identityFile: '' }
+    ])
+  })
   it('takes the first matching value even within a block and fills later defaults', () => {
     const parsed = parseSshConfig('Host *\n User shared\nHost app\n User deploy\n Port 2200\n Port 2201\nHost *\n ProxyJump gateway')
     expect(parsed.hosts[0]).toMatchObject({ username: 'shared', port: 2200, proxyJump: 'gateway' })
@@ -52,7 +105,7 @@ Match host internal
     expect(parsed.warnings.some(line => line.includes('IdentityFile'))).toBe(true)
   })
 
-  it('isolates skipped wildcard blocks from global defaults and concrete hosts on either side', () => {
+  it('isolates unmatched wildcard blocks from global defaults and concrete hosts on either side', () => {
     const parsed = parseSshConfig(`
 User GlobalUser
 Port 2222

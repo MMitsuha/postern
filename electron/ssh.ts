@@ -3,7 +3,8 @@ import { createHash, randomUUID } from 'node:crypto'
 import { connect as connectSocket, createServer, type Server, type Socket } from 'node:net'
 import { posix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
-import { maxChainLength as MAX_CHAIN, sameConnectionTarget, type ConnectInput, type ForwardInput, type Host, type Secret } from '../src/shared/schema'
+import { gatewayRoute, sameGateways, matchesRoute } from '../src/shared/connection-route'
+import { sameConnectionTarget, type ConnectInput, type ForwardInput, type Host, type Secret } from '../src/shared/schema'
 import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent, SnippetResult, SnippetRun } from '../src/shared/api'
 import type { Store } from './store'
 import { startSocksProxy } from './socks'
@@ -15,6 +16,7 @@ type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJ
 type Session = {
   client: Client
   host: Host
+  route?: Host[]
   trustRecords: Store['knownHosts']
   hops: Client[]
   stream?: ClientChannel
@@ -26,7 +28,7 @@ type Session = {
 }
 type ForwardEntry =
   | { info: Forward; kind: 'local'; close: () => void }
-  | { info: Forward; kind: 'remote'; close: () => Promise<void> }
+  | { info: Forward; kind: 'remote'; close: () => void; stop: () => Promise<void> }
   | { info: Forward; kind: 'dynamic'; close: () => void }
 type Auth = { username: string; password?: string; privateKey?: string; passphrase?: string; agent?: string; agentForward?: boolean }
 type ChainHost = { host: Host; auth: Auth }
@@ -51,7 +53,11 @@ export class SSHService {
     if (!host) throw new Error('此主机不存在，请重新选择。')
     if ('expectedTarget' in input && input.expectedTarget && !sameConnectionTarget(host, input.expectedTarget)) throw new Error('主机连接配置已更改，请核对后重新连接。')
     if (host.identityId && !this.store.workspace.identities.some(identity => identity.id === host.identityId)) throw new Error('身份凭据已移除，请重新选择。')
-    const chain = this.chainFor(host)
+    const route = gatewayRoute(host, this.store.workspace.hosts)
+    if ('expectedRoute' in input && input.expectedRoute && !sameGateways(input.expectedRoute, route)) {
+      throw new Error('跳板机配置已更改，请核对后重新连接。')
+    }
+    const chain = [...route, host]
     const hosts: ChainHost[] = chain.map((entry, index) => ({
       host: entry,
       auth: this.authFor(entry, index === chain.length - 1 ? input.password : undefined, index === chain.length - 1)
@@ -59,7 +65,7 @@ export class SSHService {
     const client = new Client()
     const trustRecords: Store['knownHosts'] = {}
     for (const address of chain.map(knownHostAddress)) trustRecords[address] = this.store.knownHosts[address]
-    const session: Session = { client, host, trustRecords, hops: [], ready: false }
+    const session: Session = { client, host, route: structuredClone(route), trustRecords, hops: [], ready: false }
     this.sessions.set(input.sessionId, session)
     let pendingSock: import('node:stream').Readable | undefined
     try {
@@ -75,23 +81,6 @@ export class SSHService {
       this.disconnectSession(input.sessionId, session)
       throw new Error(session.cancelReason || message)
     }
-  }
-
-  private chainFor(target: Host): Host[] {
-    const chain: Host[] = []
-    const seen = new Set<string>()
-    let current: Host | undefined = target
-    while (current) {
-      if (seen.has(current.id)) throw new Error('跳板机链路存在循环，请检查主机设置。')
-      seen.add(current.id)
-      chain.unshift(current)
-      if (chain.length > MAX_CHAIN) throw new Error(`跳板机链路最多支持 ${MAX_CHAIN} 层。`)
-      if (!current.proxyJumpId) break
-      const next = this.store.workspace.hosts.find(host => host.id === current!.proxyJumpId)
-      if (!next) throw new Error(`跳板机“${current.proxyJumpId}”不存在，请重新选择。`)
-      current = next
-    }
-    return chain
   }
 
   private authFor(host: Host, temporaryPassword: string | undefined, target: boolean): Auth {
@@ -341,7 +330,7 @@ export class SSHService {
     this.sessions.delete(id)
     session.run?.cancel()
     session.prompt?.respond([])
-    for (const [key, value] of this.forwards) if (value.info.sessionId === id) this.stopForward(key)
+    for (const [key, value] of this.forwards) if (value.info.sessionId === id) this.disposeForward(key)
     session.sftp?.end(); session.stream?.close(); session.client.end()
     for (const hop of session.hops) hop.end()
   }
@@ -427,7 +416,7 @@ export class SSHService {
     if (!saved || !sameTunnelTarget(saved, rule)) throw new Error('隧道规则已更改或删除，请重新核对。')
     const session = this.sessions.get(sessionId)
     const host = this.store.workspace.hosts.find(item => item.id === saved.hostId)
-    if (!host || !session || session.host.id !== host.id || !sameConnectionTarget(session.host, host)) {
+    if (!host || !session || session.host.id !== host.id || !matchesRoute(session.host, session.route, this.store.workspace.hosts)) {
       throw new Error('当前会话与规则主机不匹配，请重新连接。')
     }
     if (this.hasTunnel(rule.id)) throw new Error('此隧道已启动。')
@@ -442,7 +431,7 @@ export class SSHService {
     if (input.kind === 'local') await this.startLocalForward(info, session)
     else if (input.kind === 'remote') await this.startRemoteForward(info, session)
     else await this.startDynamicForward(info, session)
-    if (!this.isCurrent(input.sessionId, session)) { this.stopForward(info.id); throw new Error('SSH 连接已关闭。') }
+    if (!this.isCurrent(input.sessionId, session)) { this.disposeForward(info.id); throw new Error('SSH 连接已关闭。') }
     return info
   }
   private async startLocalForward(info: Forward, session: Session): Promise<void> {
@@ -475,12 +464,22 @@ export class SSHService {
   }
   private async startRemoteForward(info: Forward, session: Session): Promise<void> {
     if (info.kind !== 'remote') return
+    for (const { info: live } of this.forwards.values()) {
+      if (live.kind === 'remote' && live.sessionId === info.sessionId &&
+          live.bindAddress === info.bindAddress && live.bindPort === info.bindPort) {
+        throw new Error('此远端监听地址已在使用中，请先停止原隧道。')
+      }
+    }
     const sockets = new Set<Socket>()
     const client = session.client
+    let stopping = false
+    let pending: Promise<void> | undefined
+    let confirm: (() => void) | undefined
     const matches = (destIP: string, destPort: number) => destPort === info.bindPort &&
       (info.bindAddress === '0.0.0.0' || info.bindAddress === '::' || destIP === info.bindAddress)
     const onConnection = (details: { destIP: string; destPort: number }, accept: () => ClientChannel, reject: () => void) => {
       if (!matches(details.destIP, details.destPort)) return
+      if (stopping) { reject(); return }
       let channel: ClientChannel
       try { channel = accept() } catch { return }
       const socket = connectSocket(info.targetPort, info.targetHost)
@@ -503,13 +502,34 @@ export class SSHService {
     })
     this.forwards.set(info.id, {
       info, kind: 'remote',
-      close: () => new Promise<void>(resolve => {
+      close: () => {
         client.removeListener('tcp connection', onConnection)
         for (const socket of sockets) socket.destroy()
-        const timer = setTimeout(resolve, 5000)
-        const done = () => { clearTimeout(timer); resolve() }
-        try { client.unforwardIn(info.bindAddress, info.bindPort, done) } catch { done() }
-      })
+        confirm?.()
+      },
+      stop: () => {
+        if (pending) return pending
+        // Stop local traffic immediately, but keep rejecting channels until the server confirms.
+        stopping = true
+        for (const socket of sockets) socket.destroy()
+        pending = new Promise<void>((resolve, reject) => {
+          const fail = (error: unknown) => {
+            clearTimeout(timer)
+            const reason = error instanceof Error ? error.message : String(error)
+            reject(new Error(`无法确认远端已停止监听 ${info.bindAddress}:${info.bindPort}：${reason}。请重试或断开 SSH 连接。`))
+          }
+          const timer = setTimeout(() => fail('请求超时'), 5000)
+          confirm = () => { clearTimeout(timer); resolve() }
+          try {
+            client.unforwardIn(info.bindAddress, info.bindPort, error => {
+              // A late success also confirms a retry. Errors belong to their own attempt.
+              if (error) fail(error)
+              else this.disposeForward(info.id)
+            })
+          } catch (error) { fail(error) }
+        }).finally(() => { pending = undefined; confirm = undefined })
+        return pending
+      }
     })
   }
   private async startDynamicForward(info: Forward, session: Session): Promise<void> {
@@ -526,8 +546,13 @@ export class SSHService {
   }
   stopForward(id: string): void | Promise<void> {
     const entry = this.forwards.get(id)
+    if (entry?.kind === 'remote') return entry.stop()
+    this.disposeForward(id)
+  }
+  private disposeForward(id: string): void {
+    const entry = this.forwards.get(id)
     if (!entry) return
     this.forwards.delete(id)
-    return entry.close()
+    entry.close()
   }
 }

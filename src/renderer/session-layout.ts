@@ -1,4 +1,5 @@
 import { z } from 'zod'
+import { gatewayRoute, matchesRoute } from '../shared/connection-route'
 import { maxChainLength, sameConnectionTarget, type Host } from '../shared/schema'
 import { localHost, type Session } from './types'
 import { profileIdSchema, type LocalProfile } from '../shared/local-terminal'
@@ -53,7 +54,7 @@ async function signature(host: Host, byId: Map<string, Host>) {
   const chain = []
   let current: Host | undefined = host
   while (current) {
-    if (chain.length >= maxChainLength) return
+    if (current.routeReview || chain.length >= maxChainLength) return
     const { address, port, username, identityId, proxyJumpId, agentForward, startupCommand } = current
     chain.push([address, port, username, identityId, proxyJumpId, agentForward, startupCommand])
     if (!proxyJumpId) break
@@ -70,7 +71,7 @@ export async function captureLayout(sessions: Session[], hosts: Host[], active: 
   const entries = await Promise.all(sessions.map(async session => {
     if (session.host.local) return { id: session.id, tab: { local: session.host.local.id } }
     const host = byId.get(session.host.id)
-    if (session.host.temporary || !host || !sameConnectionTarget(host, session.host)) return
+    if (session.host.temporary || !host || !matchesRoute(session.host, session.route, hosts)) return
     const target = await signature(host, byId)
     if (target) return { id: session.id, tab: { hostId: host.id, target, tool: session.tool } }
   }))
@@ -102,7 +103,7 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
     }
     const host = byId.get(tab.hostId)
     if (!host || await signature(host, byId) !== tab.target) return
-    return { id: crypto.randomUUID(), host, tool: tab.tool, status: 'restored' }
+    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool, status: 'restored' }
   }))
   const sessions = rows.filter(item => item !== undefined)
   const saved = parsed.data
@@ -118,6 +119,6 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
 
 export function canResumeTogether(session: Session, hosts: Host[]) {
   const host = session.host
-  if (session.status !== 'restored' || host.temporary || !host.identityId || host.proxyJumpId || host.agentForward || host.startupCommand.trim()) return false
+  if (session.status !== 'restored' || host.temporary || host.routeReview || !host.identityId || host.proxyJumpId || host.agentForward || host.startupCommand.trim()) return false
   return hosts.some(item => item.id === host.id && sameConnectionTarget(item, host))
 }

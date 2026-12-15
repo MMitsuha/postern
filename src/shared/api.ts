@@ -1,6 +1,7 @@
 import type { ConnectInput, ForwardInput, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
 import type { SyncServerInfo } from './sync-protocol'
 import type { Tunnel } from './schema'
+import type { HostMutation } from './host-batch'
 import type { LocalOpen, LocalProfile } from './local-terminal'
 import type { UpdateInfo } from './update'
 
@@ -17,21 +18,25 @@ export type SessionEvent =
   | { sessionId: string; type: 'prompt'; requestId: string; host: string; name: string; instructions: string; prompts: KeyboardPrompt[] }
   | { sessionId: string; type: 'prompt-end'; requestId: string }
 export type RemoteFile = { name: string; size: number; isDirectory: boolean; isSymlink: boolean; mode: number; modified: number }
+export type LocalLocation = { rootId: string; path: string }
+export type LocalFolder = LocalLocation & { label: string; files: RemoteFile[] }
+export type ConflictPolicy = 'skip' | 'overwrite' | 'rename'
+export type RemoteText = { text: string; revision: string }
 export type Forward = ForwardInput & { id: string; ruleId?: string }
 export type KnownHost = { host: string; fingerprints: string[] }
 export type TransferEvent = {
   id: string
   sessionId: string
-  direction: 'upload' | 'download'
+  direction: 'upload' | 'download' | 'copy'
   name: string
   transferred: number
   total: number
-  state: 'start' | 'progress' | 'done' | 'error' | 'cancelled'
+  state: 'start' | 'progress' | 'paused' | 'done' | 'error' | 'cancelled'
   error?: string
 }
 export type TransferFailure = { name: string; error: string }
-export type UploadResult = { names: string[]; failed: TransferFailure[]; cancelled: boolean }
-export type DownloadResult = { names: string[]; failed: TransferFailure[]; cancelled: boolean }
+export type UploadResult = { names: string[]; failed: TransferFailure[]; skipped?: number; cancelled: boolean }
+export type DownloadResult = UploadResult
 export type ImportResult = { workspace: Workspace; imported: number; skipped: number; warnings: string[] }
 export type KnownHostsImportResult = { knownHosts: KnownHost[]; imported: number; skipped: number }
 export type InitialState = { workspace: Workspace; platform: string; secureStorage: boolean; version: string; localProfiles: LocalProfile[] }
@@ -47,6 +52,7 @@ export interface PosternAPI {
   initialize(): Promise<InitialState>
   saveHost(host: Host, original?: Host): Promise<Workspace>
   deleteHost(id: string): Promise<Workspace>
+  batchHosts(hosts: Host[], action: HostMutation): Promise<Workspace>
   saveSnippet(snippet: Snippet, original?: Snippet): Promise<Workspace>
   deleteSnippet(id: string): Promise<Workspace>
   runSnippet(input: SnippetRun): Promise<SnippetResult>
@@ -79,12 +85,23 @@ export interface PosternAPI {
   stopSessionLog(sessionId: string): Promise<string | null>
   homeDirectory(sessionId: string): Promise<string>
   listFiles(sessionId: string, path: string): Promise<RemoteFile[]>
-  upload(sessionId: string, path: string): Promise<UploadResult>
-  download(sessionId: string, paths: string[]): Promise<DownloadResult>
+  chooseLocalFolder(sessionId: string): Promise<LocalFolder | null>
+  listLocalFiles(sessionId: string, local: LocalLocation): Promise<LocalFolder>
+  upload(sessionId: string, path: string, conflict?: ConflictPolicy, folder?: boolean): Promise<UploadResult>
+  uploadLocal(sessionId: string, path: string, local: LocalLocation, names: string[], conflict?: ConflictPolicy): Promise<UploadResult>
+  uploadDropped(sessionId: string, path: string, files: File[], conflict?: ConflictPolicy): Promise<UploadResult>
+  download(sessionId: string, paths: string[], conflict?: ConflictPolicy, local?: LocalLocation): Promise<DownloadResult>
+  copyRemote(sessionId: string, paths: string[], targetSessionId: string, path: string, conflict?: ConflictPolicy): Promise<UploadResult>
+  readRemoteText(sessionId: string, path: string): Promise<RemoteText>
+  saveRemoteText(sessionId: string, path: string, file: RemoteText): Promise<RemoteText>
+  chmod(sessionId: string, path: string, mode: number): Promise<void>
   createDirectory(sessionId: string, path: string): Promise<void>
   rename(sessionId: string, from: string, to: string): Promise<void>
   remove(sessionId: string, paths: string[]): Promise<number>
   cancelTransfer(transferId: string): Promise<void>
+  listTransfers(sessionId: string): Promise<TransferEvent[]>
+  pauseTransfer(transferId: string, paused: boolean): Promise<void>
+  retryTransfer(transferId: string): Promise<void>
   onTransfer(callback: (event: TransferEvent) => void): () => void
   startForward(input: ForwardInput): Promise<Forward>
   saveTunnel(rule: Tunnel, original?: Tunnel): Promise<Workspace>

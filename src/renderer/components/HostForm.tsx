@@ -5,6 +5,7 @@ import { api, errorMessage } from '../api'
 import { Button, Field, Modal } from './ui'
 
 export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; workspace: Workspace; onSave: (workspace: Workspace) => void; onClose: () => void }) {
+  const [approved, setApproved] = useState(false)
   const [original] = useState(() => host && { ...host })
   const [form, setForm] = useState<Host>(() => original ?? {
     id: crypto.randomUUID(), name: '', address: '', port: 22, username: 'root', group: '', identityId: '', note: '', favorite: false,
@@ -28,7 +29,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
   const jumpHosts = workspace.hosts.filter(candidate => candidate.id !== form.id && !wouldLoop(candidate.id))
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
-    try { const parsed = hostSchema.parse(form); onSave(await api.saveHost(parsed, original)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+    try { const parsed = hostSchema.parse(form); if (original?.routeReview && approved) delete parsed.routeReview; onSave(await api.saveHost(parsed, original)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
   return <Modal title={host ? '编辑主机' : '添加一台主机'} onClose={onClose} wide>
     <form onSubmit={save} className="form-body host-editor">
@@ -66,7 +67,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
       <section className="host-editor-section" aria-label="跳板与启动">
         <h3><Network size={16} />跳板与启动</h3>
         <Field label="跳板机" hint={jumpHosts.length ? '先连接跳板机，再连接目标主机。' : '添加其他主机后，可选择其中一台作为跳板。'}>
-          <select value={form.proxyJumpId} onChange={e => update('proxyJumpId', e.target.value)} disabled={!jumpHosts.length}>
+          <select value={form.proxyJumpId} onChange={e => { setApproved(false); update('proxyJumpId', e.target.value) }} disabled={!jumpHosts.length}>
             <option value="">直接连接</option>
             {jumpHosts.map(candidate => <option key={candidate.id} value={candidate.id}>{candidate.name} · {candidate.username}@{candidate.address}:{candidate.port}</option>)}
           </select>
@@ -77,6 +78,12 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
           <textarea rows={2} className="mono" placeholder="例如：cd /srv/app" value={form.startupCommand} onChange={e => update('startupCommand', e.target.value)} />
         </Field>
       </section>
+      {original?.routeReview && <div className="form-error">
+        <p>原跳板路径已失效。请核对目标地址、跳板机和启动命令。</p>
+        <label className="check-label"><input type="checkbox" required checked={approved} onChange={event => setApproved(event.target.checked)} />
+          {form.proxyJumpId ? '确认使用所选跳板机' : '确认不使用跳板机，直接连接'}
+        </label>
+      </div>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         <Button type="button" onClick={onClose}>取消</Button>

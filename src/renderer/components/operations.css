@@ -1,5 +1,6 @@
 .ops-summary, .ops-row { display: flex; align-items: center; gap: 12px; }
-.ops-summary { justify-content: space-between; font-size: 13px; }
+.ops-summary { justify-content: space-between; flex-wrap: wrap; font-size: 13px; }
+.ops-duplicates { display: grid; gap: 8px; }
 .ops-targets, .ops-results { overflow-y: auto; max-height: min(360px, 35vh); }
 .ops-results { max-height: 52vh; }
 .ops-row { padding: 11px 8px; border-top: 1px solid var(--line); font-size: 13px; }
@@ -10,6 +11,9 @@ label.ops-row:has(:checked) { background: var(--brass-soft); }
 .ops-host small { font: 12px var(--mono); color: var(--muted); }
 .ops-dialog .code-block { font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 190px; overflow: auto; margin: 0; padding: 12px; background: var(--paper); }
 .ops-dialog .ops-command { max-height: 126px; }
+.form-body.paste-dialog { gap: 12px; }
+.paste-dialog .paste-preview { max-height: min(360px, 34vh); overflow: auto; white-space: break-spaces; }
+.paste-dialog .ops-targets { margin: 0; padding: 0; max-height: min(180px, 18vh); }
 .ops-warning { font-size: 13px; line-height: 1.6; color: var(--red); }
 .ops-ok { color: var(--green); }
 .broadcast-bar { display: flex; align-items: center; gap: 10px; padding: 7px 15px; font-size: 13px; background: var(--red-soft); border-top: 1px solid var(--red); color: var(--red); }

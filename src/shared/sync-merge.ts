@@ -108,7 +108,7 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
   const validHosts = hosts.map(host => {
     if (invalidJumps.has(host.id)) {
       conflicts.add('hosts.' + host.id + '.proxyJumpId')
-      host = { ...host, proxyJumpId: '' }
+      host = { ...host, proxyJumpId: '', routeReview: true }
     }
     if (!host.identityId || identityIds.has(host.identityId)) return host
     conflicts.add('hosts.' + host.id + '.identityId')

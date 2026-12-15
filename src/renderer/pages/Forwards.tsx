@@ -43,6 +43,7 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
   const [query, setQuery] = useState('')
   const [busy, setBusy] = useState<Record<string, boolean>>({})
   const [errors, setErrors] = useState<Record<string, string>>({})
+  const [stopErrors, setStopErrors] = useState<Record<string, string>>({})
   const waiting = useRef(new Map<string, Pending>())
   const mounted = useRef(true)
   useEffect(() => { mounted.current = true; return () => { mounted.current = false } }, [])
@@ -70,7 +71,7 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
   function mark(id: string, value: boolean) {
     setBusy(current => ({ ...current, [id]: value }))
   }
-  async function perform(id: string, action: () => Promise<void>) {
+  async function perform(id: string, action: () => Promise<unknown>) {
     mark(id, true)
     setErrors(current => ({ ...current, [id]: '' }))
     try { await action() }
@@ -82,8 +83,21 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
     } finally { mark(id, false) }
   }
   async function stop(live: Forward) {
-    await api.stopForward(live.id)
+    try { await api.stopForward(live.id) }
+    catch (error) {
+      if (live.kind !== 'remote') throw error
+      const message = errorMessage(error)
+      setStopErrors(current => ({ ...current, [live.id]: message }))
+      notify(message, 'error')
+      return false
+    }
+    if (stopErrors[live.id]) setStopErrors(current => {
+      const next = { ...current }
+      delete next[live.id]
+      return next
+    })
     setForwards(current => current.filter(item => item.id !== live.id))
+    return true
   }
   async function launch(rule: Tunnel, sessionId: string) {
     const next = await api.startTunnel(sessionId, rule)
@@ -107,7 +121,7 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
     if (restart && target?.id !== restart.sessionId) { notify('连接配置已更改，请先停止原隧道。', 'error'); return }
     if (target) {
       void perform(rule.id, async () => {
-        if (restart) await stop(restart)
+        if (restart && !await stop(restart)) return
         await launch(rule, target.id)
       })
     } else if (host.identityId) connect(rule, host)
@@ -140,15 +154,18 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
       const changed = live && rule && (!sameRoute(path, live) || rule.hostId !== owner?.host.id)
       const Icon = path.kind === 'dynamic' ? Globe2 : path.kind === 'remote' ? Radio : ArrowLeftRight
       const disabled = !!busy[id]
+      const stopError = live && stopErrors[live.id]
+      const online = live && !stopError
       return <div className="forward-row" key={id} data-motion-key={id}>
         <div className="forward-symbol"><Icon size={21} /></div>
         <div className="tunnel-info">
           <div className="tunnel-title"><strong>{rule?.name ?? defaultName(path)}</strong>
-            <span className={live ? 'live-indicator' : 'muted small'}><span className={`status-dot ${live ? 'online' : ''}`} />{disabled ? '处理中' : live ? '运行中' : '已停止'}</span>
+            <span className={online ? 'live-indicator' : 'muted small'}><span className={`status-dot ${online ? 'online' : ''}`} />{disabled ? '处理中' : stopError ? '停止未确认' : live ? '运行中' : '已停止'}</span>
           </div>
           <div className="forward-route"><code>{route(live ?? path)}</code></div>
           <span className="muted small">{owner?.host.name ?? host?.name} · {kinds.find(item => item.id === path.kind)?.label}{!rule && ' · 临时'}</span>
           {changed && <p className="form-error">规则已更改，停止后可按新配置启动。</p>}
+          {stopError && <p role="alert" className="form-error">{stopError}</p>}
           {errors[id] && <p role="alert" className="form-error">{errors[id]}</p>}
         </div>
         <div className="tunnel-actions">
@@ -160,8 +177,8 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
             <IconButton label="编辑隧道" disabled={disabled} onClick={() => setEditor(rule)}><Pencil size={15} /></IconButton>
             <IconButton label="删除隧道" disabled={disabled} onClick={() => setDeleting(rule)}><Trash2 size={15} /></IconButton>
           </>}
-          {rule && live && !changed && <IconButton label="重新启动" disabled={disabled} onClick={() => start(rule, live)}><RotateCw size={16} /></IconButton>}
-          {live ? <Button disabled={disabled} onClick={() => void perform(id, () => stop(live))}><Square size={12} />停止</Button>
+          {rule && live && !changed && <IconButton label="重新启动" disabled={disabled || !!stopError} onClick={() => start(rule, live)}><RotateCw size={16} /></IconButton>}
+          {live ? <Button disabled={disabled} onClick={() => void perform(id, () => stop(live))}><Square size={12} />{stopError ? '重试停止' : '停止'}</Button>
             : rule && <Button disabled={disabled} onClick={() => start(rule)}><Play size={13} />启动</Button>}
         </div>
       </div>

@@ -27,14 +27,24 @@ export function planSshImport(entries: OpenSshHost[], existing: Host[], idFactor
   const warnings: string[] = []
   const hosts: Host[] = []
   const imported: { host: Host; source: OpenSshHost }[] = []
+  const unavailableAliases = new Set<string>()
   let skipped = 0
   for (const entry of entries) {
     if (entry.unsupportedProxy) {
-      warnings.push(`已跳过主机“${entry.alias}”：不支持 ProxyCommand。`)
+      warnings.push(`已跳过主机“${entry.alias}”：${entry.proxyIssue ?? '不支持 ProxyCommand'}。`)
+      unavailableAliases.add(entry.alias.toLowerCase())
       skipped++
       continue
     }
-    if (existing.some(host => host.name === entry.alias && host.address === entry.address && host.port === entry.port)) { skipped++; continue }
+    if (existing.some(host => host.name === entry.alias && host.address === entry.address && host.port === entry.port)) {
+      // A duplicate endpoint does not guarantee its stored route matches the file.
+      if (entry.proxyJump) {
+        unavailableAliases.add(entry.alias.toLowerCase())
+        warnings.push(`主机“${entry.alias}”已存在，无法确认其 ProxyJump 路径一致，未复用该跳板机。`)
+      }
+      skipped++
+      continue
+    }
     const host: Host = {
       id: idFactory(),
       name: entry.alias,
@@ -52,6 +62,7 @@ export function planSshImport(entries: OpenSshHost[], existing: Host[], idFactor
     const parsed = hostSchema.safeParse(host)
     if (!parsed.success) {
       warnings.push(`主机“${entry.alias}”无法导入：${parsed.error.issues[0]?.message ?? '字段无效'}`)
+      unavailableAliases.add(entry.alias.toLowerCase())
       skipped++
       continue
     }
@@ -73,7 +84,7 @@ export function planSshImport(entries: OpenSshHost[], existing: Host[], idFactor
 
   function resolve(segment: string) {
     const target = jumpTarget(segment.trim())
-    if (!target) return
+    if (!target || unavailableAliases.has(target.host.toLowerCase())) return
     const named = aliases.get(target.host.toLowerCase())
     const port = named ? target.port : target.port ?? 22
     const matches = (named ?? candidates).filter(candidate =>

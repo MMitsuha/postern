@@ -9,11 +9,21 @@ export type OpenSshHost = {
   identityFile: string
   proxyJump: string
   unsupportedProxy?: boolean
+  proxyIssue?: string
 }
 
 export type OpenSshConfig = { hosts: OpenSshHost[]; warnings: string[] }
 
-type Directives = { hostName?: string; port?: number; user?: string; identityFile?: string; proxyJump?: string; unsupportedProxy?: boolean }
+type Directives = {
+  alias: string
+  hostName?: string
+  port?: number
+  user?: string
+  identityFile?: string
+  proxyJump?: string
+  proxyCommandNone?: boolean
+  proxyIssue?: string
+}
 
 function tokens(line: string): string[] {
   const result: string[] = []
@@ -54,15 +64,49 @@ function parsePort(value: string | undefined, warnings: string[], line: number):
 }
 
 function isConcrete(alias: string): boolean {
-  return !/[*?!]/.test(alias)
+  return !alias.startsWith('!') && !/[*?]/.test(alias)
+}
+
+// Host accepts just * and ?. Backtrack to the last star without turning
+// untrusted patterns into regular expressions.
+function matchesPattern(host: string, pattern: string): boolean {
+  let h = 0, p = 0, star = -1, retry = 0
+  while (h < host.length) {
+    if (pattern[p] === '*') { star = p++; retry = h }
+    else if (pattern[p] === '?' || pattern[p] === host[h]) { p++; h++ }
+    else if (star >= 0) { p = star + 1; h = ++retry }
+    else return false
+  }
+  while (pattern[p] === '*') p++
+  return p === pattern.length
+}
+
+function matchesHost(host: string, patterns: string[]): boolean {
+  let matched = false
+  for (const pattern of patterns) {
+    if (pattern.startsWith('!')) {
+      if (matchesPattern(host, pattern.slice(1))) return false
+    } else if (matchesPattern(host, pattern)) matched = true
+  }
+  return matched
+}
+
+function possibleMatchTargets(hosts: Directives[], parts: string[]): Directives[] {
+  // Only narrow the affected set for a static hostname condition. Never
+  // evaluate Match exec or guess the result of runtime predicates.
+  const condition = parts[0]?.toLowerCase()
+  if (parts.length !== 2 || (condition !== 'host' && condition !== 'originalhost')) return hosts
+  const patterns = parts[1].toLowerCase().split(',')
+  return hosts.filter(({ alias, hostName }) =>
+    matchesHost((condition === 'host' ? hostName ?? alias : alias).toLowerCase(), patterns))
 }
 
 export function parseSshConfig(text: string, options: { defaultUsername?: string } = {}): OpenSshConfig {
   const warnings: string[] = []
-  const defaults: Directives = {}
-  const aliases = new Map<string, { alias: string; directives: Directives }>()
-  let targets: Directives[] = [defaults]
+  const aliases = new Map<string, Directives>()
+  const lines: { keyword: string; parts: string[]; number: number }[] = []
 
+  // Collect literal aliases first: a wildcard can precede or follow them.
   text.split(/\r?\n/).forEach((raw, index) => {
     const line = stripComment(raw).trim()
     if (!line) return
@@ -70,55 +114,72 @@ export function parseSshConfig(text: string, options: { defaultUsername?: string
     if (!prefix) return
     const keyword = prefix[1].toLowerCase()
     const parts = tokens(line.slice(prefix[0].length))
+    lines.push({ keyword, parts, number: index + 1 })
     if (keyword === 'host') {
-      const patterns = parts.filter(alias => !isConcrete(alias) && alias !== '*')
-      if (patterns.length) warnings.push(`第 ${index + 1} 行的通配主机“${patterns.join(', ')}”不会被导入。`)
-      targets = []
+      const exclusions = parts.filter(part => part.startsWith('!'))
       for (const alias of parts.filter(isConcrete)) {
-        const key = alias.toLowerCase()
-        if (aliases.has(key)) warnings.push(`主机别名“${alias}”重复出现，仅补充未指定的字段。`)
-        else aliases.set(key, { alias, directives: { ...defaults } })
-        targets.push(aliases.get(key)!.directives)
+        if (exclusions.some(pattern => matchesPattern(alias, pattern.slice(1)))) continue
+        if (aliases.has(alias)) warnings.push(`主机别名“${alias}”重复出现，仅补充未指定的字段。`)
+        else aliases.set(alias, { alias })
       }
-      if (parts.includes('*') && !patterns.length) targets = [defaults, ...Array.from(aliases.values(), entry => entry.directives)]
-      return
-    }
-    if (keyword === 'match') { targets = []; warnings.push(`第 ${index + 1} 行的 Match 条件块不会被导入。`); return }
-    if (!targets.length) return
-    if (keyword === 'include') { warnings.push(`第 ${index + 1} 行的 Include 未被展开，请单独导入该文件。`); return }
-    if (keyword === 'proxycommand') {
-      const unsupported = parts.join(' ').toLowerCase() !== 'none'
-      if (unsupported) warnings.push(`第 ${index + 1} 行的 ProxyCommand 不受支持，相关主机将跳过。`)
-      for (const target of targets) {
-        if (target.proxyJump !== undefined) continue
-        target.proxyJump = ''
-        target.unsupportedProxy = unsupported
-      }
-      return
-    }
-    const value = parts.join(' ')
-    const target: Directives = {}
-    if (keyword === 'hostname' && value) target.hostName = value
-    else if (keyword === 'user' && value) target.user = value
-    else if (keyword === 'identityfile' && value) target.identityFile = value
-    else if (keyword === 'proxyjump' && value) target.proxyJump = value.toLowerCase() === 'none' ? '' : value
-    else if (keyword === 'port') {
-      const port = parsePort(value, warnings, index + 1)
-      if (port !== undefined) target.port = port
-    }
-    // OpenSSH uses the first matching value, including globals before a Host block.
-    for (const destination of targets) {
-      Object.assign(destination, { ...target, ...destination })
     }
   })
 
-  const hosts = Array.from(aliases.values(), ({ alias, directives }) => ({
-    alias, address: directives.hostName || alias, port: directives.port ?? 22,
+  const all = Array.from(aliases.values())
+  let targets = all, inMatch = false
+  for (const { keyword, parts, number } of lines) {
+    if (keyword === 'host') {
+      inMatch = false
+      if (parts.every(isConcrete)) targets = parts.map(alias => aliases.get(alias)!)
+      else {
+        targets = all.filter(({ alias }) => matchesHost(alias, parts))
+        if (!targets.length && parts.some(part => part !== '*')) {
+          warnings.push(`第 ${number} 行的通配主机“${parts.join(' ')}”未匹配任何明确的主机别名。`)
+        }
+      }
+      continue
+    }
+    if (keyword === 'match') {
+      inMatch = true
+      targets = possibleMatchTargets(all, parts)
+      warnings.push(`第 ${number} 行的 Match 条件块未执行，无法确定代理路径的主机将跳过。`)
+      continue
+    }
+    const value = parts.join(' ')
+    if (keyword === 'include' || keyword === 'proxycommand' || keyword === 'proxyjump') {
+      const none = value.toLowerCase() === 'none'
+      if (keyword === 'include') warnings.push(`第 ${number} 行的 Include 未展开，无法确定代理路径的主机将跳过。`)
+      if (keyword === 'proxycommand' && !none) warnings.push(`第 ${number} 行的 ProxyCommand 不受支持，依赖该命令的主机将跳过。`)
+      if (keyword === 'proxyjump' && !value) warnings.push(`第 ${number} 行的 ProxyJump 缺少跳板机。`)
+      for (const target of targets) {
+        if (target.proxyIssue || target.proxyCommandNone || target.proxyJump) continue
+        if (keyword === 'proxyjump' && target.proxyJump !== undefined) continue
+        if (keyword === 'include') target.proxyIssue = 'Include 未展开'
+        else if (inMatch) target.proxyIssue = '无法确定 Match 条件下的代理路径'
+        else if (keyword === 'proxycommand') {
+          if (none) target.proxyCommandNone = true
+          else target.proxyIssue = '不支持 ProxyCommand'
+        } else if (!value) target.proxyIssue = 'ProxyJump 缺少跳板机'
+        else target.proxyJump = none ? '' : value
+      }
+      continue
+    }
+    if (inMatch || !targets.length) continue
+    const port = keyword === 'port' ? parsePort(value, warnings, number) : undefined
+    for (const target of targets) {
+      if (keyword === 'hostname' && value) target.hostName ??= value.replace(/%%|%h/g, token => token === '%%' ? '%' : target.alias)
+      else if (keyword === 'user' && value) target.user ??= value
+      else if (keyword === 'identityfile' && value) target.identityFile ??= value
+      else if (port !== undefined) target.port ??= port
+    }
+  }
+
+  const hosts = all.map(directives => ({
+    alias: directives.alias, address: directives.hostName || directives.alias, port: directives.port ?? 22,
     username: directives.user || options.defaultUsername || 'root',
     identityFile: directives.identityFile ?? '', proxyJump: directives.proxyJump ?? '',
-    ...(directives.unsupportedProxy && { unsupportedProxy: true })
+    ...(directives.proxyIssue && { unsupportedProxy: true, proxyIssue: directives.proxyIssue })
   }))
-  if (defaults.identityFile) warnings.push('IdentityFile 不会自动导入；请随后在“身份管理”中添加私钥。')
-  else if (hosts.some(host => host.identityFile)) warnings.push('部分主机引用了 IdentityFile；私钥需要单独导入。')
+  if (hosts.some(host => host.identityFile)) warnings.push('部分主机引用了 IdentityFile；私钥需要单独导入。')
   return { hosts, warnings }
 }

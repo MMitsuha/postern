@@ -17,6 +17,146 @@ function remoteFile(name: string): RemoteFile {
   return { name, size: 1, isDirectory: false, isSymlink: false, mode: 0o100644, modified: 1700000000 }
 }
 
+describe('SFTP file manager', () => {
+  const source = session('source', 'Source')
+  const target = session('destination', 'Destination')
+  const file = remoteFile('note.txt')
+  const folder = { ...remoteFile('data'), isDirectory: true, mode: 0o40755 }
+  const result = { names: ['data'], failed: [], cancelled: false }
+  async function open(files = [file, folder]) {
+    vi.spyOn(api, 'listFiles').mockResolvedValue(files)
+    render(<FilesPage session={source} sessions={[source, target]} notify={vi.fn()} onConnect={vi.fn()} />)
+    await screen.findByText(files[0].name)
+  }
+
+  it('transfers directories in both directions with the selected local root and relative path', async () => {
+    const local = { rootId: 'root', label: 'work', path: '', files: [{ ...folder, name: 'src' }] }
+    vi.spyOn(api, 'chooseLocalFolder').mockResolvedValue(local)
+    const list = vi.spyOn(api, 'listLocalFiles').mockResolvedValue({ ...local, path: 'src', files: [{ ...folder, name: 'project' }] })
+    const upload = vi.spyOn(api, 'uploadLocal').mockResolvedValue(result)
+    const download = vi.spyOn(api, 'download').mockResolvedValue(result)
+    await open()
+    fireEvent.click(screen.getByText('选择本地文件夹'))
+    fireEvent.click(await screen.findByText('src'))
+    const location = { rootId: 'root', path: 'src' }
+    expect(list).toHaveBeenCalledWith('source', location)
+    const row = (await screen.findByText('project')).closest('tr')!
+    const dataTransfer = { files: [], setData: vi.fn() }
+    fireEvent.dragStart(row, { dataTransfer })
+    fireEvent.drop(screen.getByLabelText('远程文件'), { dataTransfer })
+    expect(upload).toHaveBeenCalledWith('source', '/', location, ['project'], 'skip')
+    fireEvent.click(screen.getByLabelText('下载 data'))
+    expect(download).toHaveBeenCalledWith('source', ['/data'], 'skip', location)
+    await waitFor(() => expect(list).toHaveBeenCalledTimes(2))
+  })
+
+  it('confirms destructive conflicts and forwards external files only to the remote pane', async () => {
+    const upload = vi.spyOn(api, 'uploadDropped').mockResolvedValue(result)
+    await open()
+    const files = [new File(['hello'], 'data')]
+    fireEvent.change(screen.getByLabelText('同名处理'), { target: { value: 'overwrite' } })
+    fireEvent.drop(screen.getByLabelText('本地文件'), { dataTransfer: { files } })
+    expect(screen.queryByText('确认覆盖')).toBeNull()
+    fireEvent.drop(screen.getByLabelText('远程文件'), { dataTransfer: { files } })
+    expect(upload).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('确认覆盖'))
+    await waitFor(() => expect(upload).toHaveBeenCalledWith('source', '/', files, 'overwrite'))
+  })
+
+  it('keeps local navigation in flight when a download into its previous folder finishes', async () => {
+    const local = { rootId: 'root', label: 'work', path: '', files: [{ ...folder, name: 'src' }] }
+    vi.spyOn(api, 'chooseLocalFolder').mockResolvedValue(local)
+    let folderRead!: (value: typeof local) => void, downloaded!: (value: UploadResult) => void
+    const list = vi.spyOn(api, 'listLocalFiles').mockReturnValue(new Promise(resolve => { folderRead = resolve }))
+    vi.spyOn(api, 'download').mockReturnValue(new Promise(resolve => { downloaded = resolve }))
+    await open()
+    fireEvent.click(screen.getByText('选择本地文件夹'))
+    await screen.findByText('src')
+    fireEvent.click(screen.getByLabelText('下载 data'))
+    fireEvent.click(screen.getByText('src'))
+    await act(async () => downloaded(result))
+    await act(async () => folderRead({ ...local, path: 'src', files: [] }))
+    expect(list).toHaveBeenCalledTimes(1)
+    expect(screen.getByLabelText('本地目录路径')).toHaveProperty('value', '/src')
+  })
+
+  it('saves favorites per host and navigates to the selected folder', async () => {
+    await open()
+    fireEvent.click(screen.getByText('data'))
+    const path = screen.getByLabelText('远程目录路径')
+    await waitFor(() => expect(path).toHaveProperty('value', '/data'))
+    fireEvent.click(screen.getByLabelText('收藏当前目录'))
+    fireEvent.click(screen.getByLabelText('上级目录'))
+    await waitFor(() => expect(path).toHaveProperty('value', '/'))
+    fireEvent.change(screen.getByLabelText('收藏目录'), { target: { value: '/data' } })
+    await waitFor(() => expect(path).toHaveProperty('value', '/data'))
+    fireEvent.click(screen.getByLabelText('取消收藏目录'))
+    expect(screen.queryByLabelText('收藏目录')).toBeNull()
+  })
+
+  it('submits edited UTF-8 text with its revision, retaining the draft on a concurrent modification', async () => {
+    vi.spyOn(api, 'readRemoteText').mockResolvedValue({ text: 'old', revision: 'hash' })
+    const save = vi.spyOn(api, 'saveRemoteText').mockRejectedValue(new Error('文件已更改'))
+    await open()
+    fireEvent.click(screen.getByText('note.txt'))
+    fireEvent.click(screen.getByLabelText('编辑文本'))
+    const editor = await screen.findByLabelText('远程文件内容')
+    fireEvent.change(editor, { target: { value: '内容' } })
+    fireEvent.click(screen.getByText('保存'))
+    expect(save).toHaveBeenCalledWith('source', '/note.txt', { text: '内容', revision: 'hash' })
+    await screen.findByText('文件已更改')
+    expect(editor).toHaveProperty('value', '内容')
+    fireEvent.click(screen.getByText('取消'))
+    expect(screen.getByText('放弃更改')).toBeTruthy()
+  })
+
+  it('maps checkbox permissions to numeric chmod bits and refreshes the directory', async () => {
+    const chmod = vi.spyOn(api, 'chmod').mockResolvedValue()
+    await open()
+    fireEvent.click(screen.getByText('note.txt'))
+    fireEvent.click(screen.getByLabelText('修改权限'))
+    fireEvent.click(screen.getByLabelText('所有者执行'))
+    expect(screen.getByLabelText('八进制权限')).toHaveProperty('value', '744')
+    fireEvent.click(screen.getByText('应用'))
+    expect(chmod).toHaveBeenCalledWith('source', '/note.txt', 0o744)
+    await waitFor(() => expect(api.listFiles).toHaveBeenCalledTimes(2))
+  })
+
+  it('selects only filtered entries and copies them to a different session with a conflict policy', async () => {
+    const copy = vi.spyOn(api, 'copyRemote').mockResolvedValue(result)
+    await open()
+    fireEvent.change(screen.getByLabelText('搜索远程文件'), { target: { value: 'NOTE' } })
+    expect(screen.queryByText('data')).toBeNull()
+    fireEvent.click(screen.getByLabelText('全选文件'))
+    fireEvent.change(screen.getByLabelText('同名处理'), { target: { value: 'rename' } })
+    fireEvent.click(screen.getByLabelText('复制到其他主机'))
+    const path = screen.getByLabelText('目标目录')
+    await waitFor(() => expect(path).toHaveProperty('value', '/'))
+    fireEvent.change(path, { target: { value: '/docs' } })
+    fireEvent.click(screen.getByText('复制'))
+    await waitFor(() => expect(copy).toHaveBeenCalledWith('source', ['/note.txt'], 'destination', '/docs', 'rename'))
+  })
+
+  it('restores paused transfers, resumes them and retries failures under a fresh id', async () => {
+    const event: TransferEvent = { id: 'old', name: 'file', state: 'paused', sessionId: source.id, direction: 'upload', transferred: 1, total: 7 }
+    vi.spyOn(api, 'listTransfers').mockResolvedValue([event])
+    const subscribe = vi.spyOn(api, 'onTransfer')
+    const pause = vi.spyOn(api, 'pauseTransfer').mockResolvedValue()
+    const retry = vi.spyOn(api, 'retryTransfer').mockResolvedValue()
+    await open()
+    const [emit] = subscribe.mock.calls[0]
+    fireEvent.click(await screen.findByLabelText('继续 file'))
+    expect(pause).toHaveBeenCalledWith('old', false)
+    act(() => emit({ ...event, state: 'error' }))
+    fireEvent.click(screen.getByLabelText('重试 file'))
+    expect(retry).toHaveBeenCalledWith('old')
+    act(() => emit({ ...event, state: 'start', id: 'new' }))
+    await waitFor(() => expect(screen.queryByLabelText('重试 file')).toBeNull())
+    fireEvent.click(screen.getByLabelText('暂停 file'))
+    expect(pause).toHaveBeenLastCalledWith('new', true)
+  })
+})
+
 describe('SFTP transfer context', () => {
   it('blocks oversized downloads and deletions before submitting them', async () => {
     vi.spyOn(api, 'listFiles').mockResolvedValue(Array.from({ length: 101 }, (_, i) => remoteFile('file-' + i)))

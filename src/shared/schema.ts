@@ -15,6 +15,7 @@ export const hostSchema = z.object({
   group: z.string().trim().max(60), identityId: z.string().max(100),
   note: z.string().max(2000), favorite: z.boolean(),
   proxyJumpId: z.string().max(100).default(''),
+  routeReview: z.literal(true).optional(),
   startupCommand: z.string().max(4000).default(''),
   agentForward: z.boolean().default(false)
 })
@@ -120,11 +121,11 @@ export const identityInputSchema = z.object({
   keyBits: z.number().int().min(2048).max(8192).optional(),
   ecdsaCurve: z.union([z.literal(256), z.literal(384), z.literal(521)]).optional()
 })
-const targetSchema = hostSchema.pick({ address: true, port: true, username: true, identityId: true, proxyJumpId: true, agentForward: true, startupCommand: true })
+const targetSchema = hostSchema.pick({ address: true, port: true, username: true, identityId: true, proxyJumpId: true, agentForward: true, startupCommand: true, routeReview: true })
 type ConnectionTarget = z.infer<typeof targetSchema>
 export function sameConnectionTarget(a: ConnectionTarget, b: ConnectionTarget) {
   return a.address === b.address && a.port === b.port && a.username === b.username && a.identityId === b.identityId &&
-    a.proxyJumpId === b.proxyJumpId && a.agentForward === b.agentForward && a.startupCommand === b.startupCommand
+    a.proxyJumpId === b.proxyJumpId && a.agentForward === b.agentForward && a.startupCommand === b.startupCommand && a.routeReview === b.routeReview
 }
 const hostname = /^[a-z0-9_](?:[a-z0-9_-]{0,61}[a-z0-9_])?$/i
 const ipv4 = z.ipv4(), ipv6 = z.ipv6()
@@ -142,7 +143,8 @@ const sessionFields = {
   cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300)
 }
 export const connectSchema = z.union([
-  z.strictObject({ ...sessionFields, hostId: id, transportOnly: z.boolean().optional(), expectedTarget: targetSchema.optional() }),
+  z.strictObject({ ...sessionFields, hostId: id, transportOnly: z.boolean().optional(), expectedTarget: targetSchema.optional(),
+    expectedRoute: z.array(targetSchema.extend({ id })).max(maxChainLength - 1).optional() }),
   z.strictObject({ ...sessionFields, quickTarget: quickTargetSchema })
 ])
 export const forwardSchema = z.discriminatedUnion('kind', [

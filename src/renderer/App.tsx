@@ -15,6 +15,9 @@ import { HostSidebar, type HostMenuAnchor } from './components/HostSidebar'
 import { HostForm } from './components/HostForm'
 import { PasswordDialog } from './components/PasswordDialog'
 import { QuickConnect } from './components/QuickConnect'
+import { useHostUsage } from './host-usage'
+import { checkSelection, type HostBatchAction } from '../shared/host-batch'
+import { gatewayRoute, matchesRoute } from '../shared/connection-route'
 import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
 import { TerminalPane } from './components/TerminalPane'
@@ -61,6 +64,7 @@ export function App() {
   const view = route.view, active = route.sessionId ?? 'home'
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
+  const usage = useHostUsage(sessions, workspace?.hosts, workspaceRevision)
   const [splitLayout, setSplitLayout] = useState<SplitLayout | null>(null)
   const [rememberTabs, setRememberTabs] = useState(() => {
     try { return isDesktop && localStorage.getItem(restorePreference) !== 'off' } catch { return false }
@@ -89,7 +93,7 @@ export function App() {
   const [broadcastSource, setBroadcastSource] = useState<string | null>(null)
   const [group, setGroup] = useState<Session[]>([])
   const [quickOpen, setQuickOpen] = useState(false)
-  const [passwordRequest, setPasswordRequest] = useState<{ host: Session['host']; split?: SplitAnchor; tool?: Tool; retry?: string } | null>(null)
+  const [passwordRequest, setPasswordRequest] = useState<{ host: Session['host']; route: Host[]; split?: SplitAnchor; tool?: Tool; retry?: string; remaining?: { host: Host; route: Host[] }[] } | null>(null)
   const passwordHost = passwordRequest?.host
   const [toast, setToast] = useState<{ message: string; type: 'success' | 'error' } | null>(null)
   const [multilineSnippet, setMultilineSnippet] = useState<string | null>(null)
@@ -168,11 +172,10 @@ export function App() {
   }
   useEffect(() => {
     if (!passwordHost || passwordHost.temporary) return
-    const host = workspace?.hosts.find(item => item.id === passwordHost.id)
-    if (host && sameConnectionTarget(host, passwordHost)) return
+    if (matchesRoute(passwordHost, passwordRequest?.route, workspace?.hosts ?? [])) return
     setPasswordRequest(null)
     notify('主机连接配置已更改，请重新选择主机。', 'error')
-  }, [workspace, passwordHost, notify])
+  }, [workspace, passwordHost, passwordRequest, notify])
   useEffect(() => api.onSession(event => {
     if (event.type === 'prompt') { setPaletteOpen(false); setPrompts(current => [...current.filter(item => item.requestId !== event.requestId), event]) }
     else if (event.type === 'prompt-end') setPrompts(current => current.filter(item => item.requestId !== event.requestId))
@@ -283,16 +286,19 @@ export function App() {
     setQuickOpen(true)
   }
   function createSession(host: Session['host'], password?: string, split?: SplitAnchor, tool?: Tool, retry?: string) {
+    let route: Host[]
+    try { route = gatewayRoute(host, workspace?.hosts ?? []) }
+    catch (error) { notify(errorMessage(error), 'error'); return }
     if (retry) {
       setSessions(list => list.map(s => s.id === retry && (s.status === 'closed' || s.status === 'error' || s.status === 'restored')
-        ? { ...s, host, password, attempt: (s.attempt ?? 0) + 1, status: 'connecting', error: undefined } : s))
+        ? { ...s, host, route, password, attempt: (s.attempt ?? 0) + 1, status: 'connecting', error: undefined } : s))
       focusSession(retry)
       return retry
     }
     if (sessions.length >= 20) { notify('最多打开 20 个会话，请先关闭一个会话。', 'error'); return }
     if (split && !sessions.some(session => session.id === split.sessionId)) { notify('分屏的原会话已关闭。', 'error'); return }
     const id = crypto.randomUUID()
-    setSessions(list => [...list, { id, host, password, tool, status: 'connecting' }])
+    setSessions(list => [...list, { id, host, route, password, tool, status: 'connecting' }])
     setToolSessionId(id)
     if (!host.temporary) setSelected(host.id)
     if (tool) show(tool)
@@ -303,13 +309,16 @@ export function App() {
   function connectTunnel(host: Host, password?: string) {
     if (!isDesktop) { notify('请在桌面应用中建立隧道。', 'error'); return }
     const idle = sessions.find(s => s.tool === 'forwards' && s.host.id === host.id &&
-      sameConnectionTarget(s.host, host) && ['restored', 'closed', 'error'].includes(s.status))
+      matchesRoute(s.host, s.route, workspace?.hosts ?? []) && ['restored', 'closed', 'error'].includes(s.status))
     return createSession(host, password, undefined, 'forwards', idle?.id)
   }
   function connect(host: Session['host'], split?: SplitAnchor, tool?: Tool, retry?: string) {
     if (!isDesktop) { notify('请在桌面应用中连接 SSH 主机。', 'error'); return }
     if (host.local) createSession(host, undefined, split, undefined, retry)
-    else if (!host.identityId) setPasswordRequest({ host, split, tool, retry })
+    else if (!host.identityId) {
+      try { setPasswordRequest({ host, split, tool, retry, route: gatewayRoute(host, workspace?.hosts ?? []) }) }
+      catch (error) { notify(errorMessage(error), 'error') }
+    }
     else createSession(host, undefined, split, tool, retry)
   }
   function dropOnTerminal(target: Session, edge: SplitEdge) {
@@ -324,7 +333,7 @@ export function App() {
   }
   function duplicateBeside(target: Session, anchor: SplitAnchor) {
     const host = target.host.temporary ? target.host : workspace?.hosts.find(host => host.id === target.host.id)
-    if (!host || !sameConnectionTarget(host, target.host)) {
+    if (!host || (!target.host.temporary && !matchesRoute(target.host, target.route, workspace?.hosts ?? []))) {
       notify('原会话的连接配置已更改或移除，请从主机列表重新连接。', 'error')
       return
     }
@@ -376,11 +385,40 @@ export function App() {
   }
   function reconnect(session: Session) {
     const host = session.host.temporary ? session.host : workspace?.hosts.find(item => item.id === session.host.id)
-    if (!host || !sameConnectionTarget(host, session.host)) {
+    if (!host || (!session.host.temporary && !matchesRoute(session.host, session.route, workspace?.hosts ?? []))) {
       notify('原会话的连接配置已更改或移除，请从主机列表重新连接。', 'error')
       return
     }
     connect(host, undefined, session.tool, session.id)
+  }
+  async function batchHosts(hosts: Host[], action: HostBatchAction) {
+    if (!workspace || !hosts.length) return
+    checkSelection(workspace.hosts, hosts)
+    if (action.kind !== 'connect') {
+      const updated = await api.batchHosts(hosts, action)
+      setWorkspace(updated)
+      if (!updated.hosts.some(item => item.id === selected)) setSelected(updated.hosts[0]?.id ?? '')
+      notify(`已${action.kind === 'delete' ? '删除' : '更新'} ${hosts.length} 台主机`)
+      return
+    }
+    if (!isDesktop) throw new Error('请在桌面应用中批量连接。')
+    if (sessions.length + hosts.length > 20) throw new Error(`当前还可打开 ${20 - sessions.length} 个会话，请减少所选主机。`)
+    const targets = hosts.map(host => ({ host, route: gatewayRoute(host, workspace.hosts) }))
+    const [first, ...remaining] = targets.filter(item => !item.host.identityId)
+    for (const target of targets) if (target.host.identityId) createSession(target.host)
+    if (first) setPasswordRequest({ ...first, remaining })
+  }
+  function continueLogin(password: string) {
+    if (!passwordRequest || !workspace) return
+    const { host, route, split, tool, retry, remaining = [] } = passwordRequest
+    if (!host.temporary && !matchesRoute(host, route, workspace.hosts)) {
+      setPasswordRequest(null)
+      notify('连接路径已变更，请重新核对。', 'error')
+      return
+    }
+    const id = createSession(host, password, split, tool, retry)
+    const [next, ...rest] = remaining
+    setPasswordRequest(id && next ? { ...next, remaining: rest } : null)
   }
   async function favorite(host: Host) { try { setWorkspace(await api.saveHost({ ...host, favorite: !host.favorite }, host)) } catch (e) { notify(errorMessage(e), 'error') } }
   async function duplicateHost(host: Host) {
@@ -464,7 +502,7 @@ export function App() {
     { id: 'duplicate', label: '复制主机', icon: <Copy size={14} />, onSelect: () => void duplicateHost(menuHost) },
     { id: 'favorite', label: menuHost.favorite ? '取消收藏' : '加入收藏', icon: <Star size={14} className={menuHost.favorite ? 'star-filled' : ''} />, onSelect: () => void favorite(menuHost) },
     { id: 'copy-address', label: '复制主机地址', icon: <Copy size={14} />, separatorBefore: true, onSelect: () => void copyHostText(menuHost.address, '主机地址已复制') },
-    { id: 'copy-command', label: '复制 SSH 命令', icon: <SquareTerminal size={14} />, onSelect: () => void copyHostText(formatSshCommand(menuHost, platform === 'win32' ? 'powershell' : 'posix'), 'SSH 命令已复制') },
+    { id: 'copy-command', label: '复制 SSH 命令', disabled: !!menuHost.routeReview, icon: <SquareTerminal size={14} />, onSelect: () => void copyHostText(formatSshCommand(menuHost, platform === 'win32' ? 'powershell' : 'posix'), 'SSH 命令已复制') },
     { id: 'delete', label: '删除主机', icon: <Trash2 size={14} />, separatorBefore: true, danger: true, onSelect: () => setDeleteHost(menuHost) }
   ] : [{ id: 'add', label: '添加主机', icon: <Plus size={15} />, onSelect: () => setHostForm('new') }]
   const tabMenuItems: ContextMenuItem[] = tabMenu ? [
@@ -582,7 +620,7 @@ export function App() {
         onMenu={openHostMenu}
       />
       <main className="main-content" inert={drawerOpen}>
-        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection local={{ profiles: localProfiles, open: openLocal }} quickConnect={openQuickConnect} importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
+        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection usage={usage} onBatch={batchHosts} local={{ profiles: localProfiles, open: openLocal }} quickConnect={openQuickConnect} importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
         <SplitSurface sessions={sessions} layout={splitActive ? splitLayout : null} onChange={setSplitLayout}
           theme={workspace.settings.terminalTheme} active={view === 'workspace' && active !== 'home' ? active : ''}>
           {(session, visible, order) => session.status === 'restored' ? (!session.tool && <RestoredPane session={session}
@@ -609,7 +647,7 @@ export function App() {
               <Button onClick={() => reconnect(remoteSession)}><RotateCw size={14} />重新连接</Button></>}
           </div>}
           {tool === 'files' && remoteSession?.status === 'restored' ? <RestoredPane session={remoteSession} visible onReconnect={() => reconnect(remoteSession)} />
-            : tool === 'files' ? <FilesPage session={remoteSession} notify={notify} onConnect={() => show('workspace')} /> : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={connectTunnel} session={remoteSession} sessions={remoteSessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
+            : tool === 'files' ? <FilesPage sessions={remoteSessions} session={remoteSession} notify={notify} onConnect={() => show('workspace')} /> : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={connectTunnel} session={remoteSession} sessions={remoteSessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
         </PagePanel>)}
       </main>
     </div>
@@ -633,7 +671,7 @@ export function App() {
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
     <Presence>{hostForm && <HostForm key={hostForm === 'new' ? 'new' : `edit:${hostForm.id}`} host={hostForm === 'new' ? undefined : hostForm} workspace={workspace} onSave={next => { setWorkspace(next); if (hostForm === 'new') setSelected(next.hosts.at(-1)?.id ?? ''); notify('主机已保存') }} onClose={() => setHostForm(null)} />}</Presence>
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除。远程 SSH 主机上的文件会保留。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
-    <Presence>{passwordRequest && <PasswordDialog host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={password => { createSession(passwordRequest.host, password, passwordRequest.split, passwordRequest.tool, passwordRequest.retry); setPasswordRequest(null) }} />}</Presence>
+    <Presence>{passwordRequest && <PasswordDialog key={passwordRequest.host.id} host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={continueLogin} />}</Presence>
     {splitDraft && <SplitSessionDialog sessions={sessions.filter(s => !s.tool)} anchors={splitActive ? splitIds : undefined} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
     <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={closeSession.host.local ? `本地 ${closeSession.host.name} 会话将结束。` : `${closeSession.host.name} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
     <Presence>{bulkClose && bulkClose.length > 0 && <Modal title="关闭这些会话？" subtitle={`${bulkClose.length} 个会话及关联隧道将断开。`} onClose={() => setBulkClose(null)}><div className="modal-actions"><Button onClick={() => setBulkClose(null)}>继续工作</Button><Button variant="danger" onClick={() => closeMany(bulkClose)}>关闭 {bulkClose.length} 个会话</Button></div></Modal>}</Presence>
@@ -675,7 +713,7 @@ function ToolConnection({ session, onStatus }: { session: Session; onStatus: (id
       if (event.type === 'error') onStatus(id, 'error', event.data)
       if (event.type === 'closed') onStatus(id, 'closed')
     })
-    void api.connect({ sessionId: id, hostId: host.id, expectedTarget: host, password, transportOnly: true, cols: 80, rows: 24 })
+    void api.connect({ sessionId: id, hostId: host.id, expectedTarget: host, expectedRoute: session.route, password, transportOnly: true, cols: 80, rows: 24 })
       .catch(error => { if (alive) onStatus(id, 'error', errorMessage(error)) })
     return () => { alive = false; off() }
   }, [session.id, session.attempt, onStatus])
