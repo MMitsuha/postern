@@ -1,11 +1,11 @@
 import { execFileSync } from 'node:child_process'
-import { writeFileSync } from 'node:fs'
-import { fileURLToPath } from 'node:url'
+import { readFileSync, writeFileSync } from 'node:fs'
+import { Resvg } from '@resvg/resvg-js'
 
 const directory = new URL('../build/', import.meta.url)
-const source = fileURLToPath(new URL('../src/renderer/postern.svg', import.meta.url))
+const source = readFileSync(new URL('../src/renderer/postern.svg', import.meta.url))
 
-const png = execFileSync('magick', ['-background', 'none', source, '-strip', 'PNG32:-'])
+const png = new Resvg(source).render().asPng()
 const ico = execFileSync('magick', [
   'png:-', '-define', 'icon:auto-resize=256,128,64,48,32,24,16', 'ico:-'
 ], { input: png })

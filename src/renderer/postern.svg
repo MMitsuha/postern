@@ -2,36 +2,58 @@
      width="1024" height="1024" viewBox="0 0 512 512">
   <title>Postern</title>
   <defs>
-    <linearGradient id="porcelain" x2="0" y2="1">
-      <stop offset="0" stop-color="#ffffff"/>
-      <stop offset=".42" stop-color="#fbfbfc"/>
-      <stop offset=".94" stop-color="#eaeaec"/>
-      <stop offset="1" stop-color="#f8f8f9"/>
+    <path id="tile" d="M180 40H332C434 40 472 78 472 180V332C472 434 434 472 332 472H180C78 472 40 434 40 332V180C40 78 78 40 180 40Z"/>
+    <linearGradient id="edge" x2=".65" y2="1">
+      <stop stop-color="#7194b8"/>
+      <stop offset=".15" stop-color="#f5ffff"/>
+      <stop offset=".35" stop-color="#5085b0"/>
+      <stop offset=".56" stop-color="#17254b"/>
+      <stop offset=".77" stop-color="#498ed0"/>
+      <stop offset=".94" stop-color="#acfff9"/>
+      <stop offset="1" stop-color="#407caa"/>
     </linearGradient>
-    <linearGradient id="enamel" gradientUnits="userSpaceOnUse" x1="205" y1="109" x2="275" y2="392">
-      <stop offset="0" stop-color="#303852"/>
-      <stop offset=".4" stop-color="#424a65"/>
-      <stop offset="1" stop-color="#70768b"/>
+    <linearGradient id="ink" x2=".47" y2="1">
+      <stop stop-color="#80d9ef"/>
+      <stop offset=".22" stop-color="#25517c"/>
+      <stop offset=".54" stop-color="#0a1633"/>
+      <stop offset=".83" stop-color="#102660"/>
+      <stop offset="1" stop-color="#2468ac"/>
     </linearGradient>
-    <linearGradient id="rim" gradientUnits="userSpaceOnUse" x1="170" y1="116" x2="330" y2="391">
-      <stop offset="0" stop-color="#9da4b7"/>
-      <stop offset=".5" stop-color="#777f98"/>
-      <stop offset="1" stop-color="#9398a9"/>
+    <radialGradient id="aqua" cx=".92" cy=".98" r=".68">
+      <stop stop-color="#abffef"/>
+      <stop offset=".29" stop-color="#17cbd9" stop-opacity=".84"/>
+      <stop offset=".68" stop-color="#008bda" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#007ad9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="reflection" x2=".38" y2="1">
+      <stop stop-color="white" stop-opacity=".54"/>
+      <stop offset=".48" stop-color="#c3e9ff" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#b1d8ff" stop-opacity="0"/>
     </linearGradient>
-    <filter id="cast-shadow" x="-20%" y="-20%" width="140%" height="150%">
-      <feGaussianBlur stdDeviation="4"/>
+    <linearGradient id="light" x2=".2" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".55" stop-color="#f4fcff"/>
+      <stop offset="1" stop-color="#b9ecff"/>
+    </linearGradient>
+    <filter id="shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
     </filter>
-    <filter id="round-bevel" x="-10%" y="-10%" width="120%" height="120%">
-      <feGaussianBlur stdDeviation="1.7"/>
-    </filter>
-    <path id="tile" d="M256 4C359 4 410 4 449 31C491 60 508 102 508 180V332C508 410 491 452 449 481C410 508 359 508 256 508S102 508 63 481C21 452 4 410 4 332V180C4 102 21 60 63 31C102 4 153 4 256 4Z"/>
-    <path id="door" d="M92 382H420 M122 382V232a134 134 0 0 1 268 0v150 M199 218l45 40-45 40 M270 298h45"/>
+    <path id="prompt" d="M145 173L237 255L145 337M273 337H372"/>
   </defs>
-  <use xlink:href="#tile" fill="url(#porcelain)" stroke="#fafafb" stroke-width="3"/>
+  <use xlink:href="#tile" y="7" fill="#051b39" opacity=".32" filter="url(#shadow)"/>
+  <use xlink:href="#tile" fill="url(#edge)" stroke="#183964" stroke-opacity=".4" stroke-width="2"/>
+  <g transform="translate(256 256) scale(.978) translate(-256 -256)">
+    <use xlink:href="#tile" fill="url(#ink)"/>
+    <use xlink:href="#tile" fill="url(#aqua)"/>
+    <use xlink:href="#tile" fill="none" stroke="url(#edge)" stroke-width="3"/>
+  </g>
+  <path d="M54 308V180Q54 54 180 54H332Q447 54 456 158C320 159 204 287 54 308Z" fill="url(#reflection)"/>
+  <path d="M52 238V180Q52 52 180 52H332Q460 52 460 180V238" fill="none" stroke="url(#reflection)" stroke-width="5"/>
+  <path d="M54 336Q54 458 180 458H332Q458 458 458 332" fill="none" stroke="url(#aqua)" stroke-width="6"/>
   <g fill="none" stroke-linecap="round" stroke-linejoin="round">
-    <use xlink:href="#door" stroke="#c7c8d0" stroke-width="26" transform="translate(1 5)" filter="url(#cast-shadow)"/>
-    <use xlink:href="#door" stroke="#626980" stroke-width="28"/>
-    <use xlink:href="#door" stroke="url(#rim)" stroke-width="25" transform="translate(-.5 -1)"/>
-    <use xlink:href="#door" stroke="url(#enamel)" stroke-width="18" transform="translate(.5 1)" filter="url(#round-bevel)"/>
+    <use xlink:href="#prompt" y="8" stroke="#001233" stroke-width="50" opacity=".6" filter="url(#shadow)"/>
+    <use xlink:href="#prompt" y="2" stroke="#71badf" stroke-width="47"/>
+    <use xlink:href="#prompt" stroke="white" stroke-width="46"/>
+    <use xlink:href="#prompt" y="1" stroke="url(#light)" stroke-width="43"/>
   </g>
 </svg>
