@@ -1,0 +1,19 @@
+.ops-summary, .ops-row { display: flex; align-items: center; gap: 12px; }
+.ops-summary { justify-content: space-between; font-size: 13px; }
+.ops-targets, .ops-results { overflow-y: auto; max-height: min(360px, 35vh); }
+.ops-results { max-height: 52vh; }
+.ops-row { padding: 11px 8px; border-top: 1px solid var(--line); font-size: 13px; }
+label.ops-row { cursor: pointer; }
+label.ops-row:has(:checked) { background: var(--brass-soft); }
+.ops-number { font: 12px var(--mono); color: var(--muted); }
+.ops-host { display: grid; gap: 3px; flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.ops-host small { font: 12px var(--mono); color: var(--muted); }
+.ops-dialog .code-block { font: 12px/1.55 var(--mono); white-space: pre-wrap; overflow-wrap: anywhere; max-height: 190px; overflow: auto; margin: 0; padding: 12px; background: var(--paper); }
+.ops-dialog .ops-command { max-height: 126px; }
+.ops-warning { font-size: 13px; line-height: 1.6; color: var(--red); }
+.ops-ok { color: var(--green); }
+.broadcast-bar { display: flex; align-items: center; gap: 10px; padding: 7px 15px; font-size: 13px; background: var(--red-soft); border-top: 1px solid var(--red); color: var(--red); }
+.broadcast-bar strong, .broadcast-bar button { flex: none; }
+.broadcast-bar span { flex: 1; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.broadcast-bar button { display: flex; align-items: center; gap: 5px; padding: 5px 10px; color: inherit; border: 1px solid currentColor; border-radius: 5px; }
+.session-tab .broadcast-mark, .toolbar-actions .broadcast-mark { color: var(--red); }

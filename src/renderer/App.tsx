@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
-  Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
+  Radio, Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
 } from 'lucide-react'
 import { sameConnectionTarget, type Workspace, type Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
@@ -18,6 +18,8 @@ import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
 import { TerminalPane } from './components/TerminalPane'
 import { duplicatePane, SplitSessionDialog, type SplitPair } from './components/SplitSessionDialog'
+import { canBroadcast, type Broadcast, type Paste } from './broadcast'
+import { OperationsDialog } from './components/OperationsDialog'
 import { SplitSurface } from './components/SplitSurface'
 import { insertPane, paneIds, siblingPane, withoutPane, type SplitLayout } from './split-layout'
 import { SESSION_DRAG_TYPE, type SplitEdge } from './split-drop'
@@ -82,6 +84,8 @@ export function App() {
     sidebarToggleRef.current?.focus({ preventScroll: true })
   }, [])
   const [hostForm, setHostForm] = useState<Host | 'new' | null>(null), [deleteHost, setDeleteHost] = useState<Host | null>(null), [closeSession, setCloseSession] = useState<Session | null>(null)
+  const [broadcastSource, setBroadcastSource] = useState<string | null>(null)
+  const [group, setGroup] = useState<Session[]>([])
   const [quickOpen, setQuickOpen] = useState(false)
   const [passwordRequest, setPasswordRequest] = useState<{ host: Session['host']; split?: SplitAnchor; tool?: Tool; retry?: string } | null>(null)
   const passwordHost = passwordRequest?.host
@@ -92,7 +96,7 @@ export function App() {
   const [bulkClose, setBulkClose] = useState<Session[] | null>(null)
   const [prompts, setPrompts] = useState<PromptRequest[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false), [notice, setNotice] = useState<Notice | null>(null)
-  const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, (text: string) => void>())
+  const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, Paste>())
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { setToast({ message, type }); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), type === 'error' ? 9000 : 4000) }, [])
   useEffect(() => {
     let active = true
@@ -103,6 +107,7 @@ export function App() {
       latest = event.workspace
       if (event.type === 'switched') {
         switched = true
+        setBroadcastSource(null); setGroup([])
         setResumeGroup(null)
         setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId('')
         setHostForm(null); setDeleteHost(null); setPasswordRequest(null); setHostMenu(null); setQuickOpen(false)
@@ -194,7 +199,25 @@ export function App() {
     setSessions(list => list.map(session => session.id === id ? { ...session, status: session.status === 'error' && status === 'closed' ? 'error' : status, error: error ?? session.error, password: undefined } : session))
     if (status === 'closed' || status === 'error') setForwards(list => list.filter(tunnel => tunnel.sessionId !== id))
   }, [])
-  const registerPaste = useCallback((id: string, fn: ((text: string) => void) | null) => { if (fn) pastes.current.set(id, fn); else pastes.current.delete(id) }, [])
+  const registerPaste = useCallback((id: string, fn: Paste | null) => { if (fn) pastes.current.set(id, fn); else pastes.current.delete(id) }, [])
+  const broadcasting = view === 'workspace' && canBroadcast(group, sessions, active)
+  useLayoutEffect(() => {
+    if (group.length && !broadcasting) {
+      setGroup([])
+      notify('输入广播已停止')
+    }
+  }, [group, broadcasting, notify])
+  const broadcast: Broadcast | null = broadcasting ? {
+    targets: group,
+    paste: (text, sourceId) => {
+      if (sourceId !== active || group.some(s => !pastes.current.has(s.id))) return
+      for (const s of group) pastes.current.get(s.id)!(text, s.id === sourceId)
+    }
+  } : null
+  function toggleBroadcast(id: string) {
+    if (broadcast) { setGroup([]); return }
+    setBroadcastSource(id)
+  }
   const prompt = prompts[0] ?? null
   const currentSession = sessions.find(session => session.id === (route.sessionId ?? toolSessionId))
   const focusedSession = view === 'workspace' ? sessions.find(session => session.id === active) : undefined
@@ -453,6 +476,7 @@ export function App() {
     { id: 'action-new-host', label: '添加主机', group: '操作', icon: <Plus size={15} />, run: () => setHostForm('new') },
     { id: 'action-import-config', label: '导入 OpenSSH 配置', group: '操作', icon: <Download size={15} />, run: () => void importConfig() },
     { id: 'action-import-hosts', label: '导入 known_hosts', group: '操作', icon: <FileKey size={15} />, run: () => void importKnownHosts() },
+    ...(focusedSession?.status === 'connected' ? [{ id: 'action-broadcast', label: broadcasting ? '停止广播' : '广播输入', group: '当前会话', icon: <Radio size={15} />, run: () => toggleBroadcast(focusedSession.id) }] : []),
     ...(focusedSession ? [{ id: 'action-split', label: splitActive ? '继续分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: () => openSplit() }] : []),
     ...(splitActive ? [{ id: 'action-exit-split', label: '退出分屏', group: '当前会话', icon: <SquareTerminal size={15} />, run: () => setSplitLayout(null) }] : []),
     ...(currentSession && !currentSession.tool ? [
@@ -509,6 +533,7 @@ export function App() {
           <span className="tab-number">{String(index + 1).padStart(2, '0')}</span>
           {session.tool === 'files' ? <FolderOpen size={13} /> : session.tool && <ArrowLeftRight size={13} />}
           <span className="tab-name">{session.host.name}</span>
+          {broadcast?.targets.some(s => s.id === session.id) && <Radio size={14} className="broadcast-mark" aria-label="正在广播" />}
           {session.status === 'restored' && <RotateCw size={12} role="img" aria-label="待连接" />}
           {splitIds?.includes(session.id) && <Columns2 size={11} className="split-mark" role="img" aria-label="分屏中" />}
           {(session.status === 'connected' || session.status === 'connecting') && <span className={`status-dot ${session.status === 'connected' ? 'online' : 'connecting'}`} />}
@@ -551,12 +576,14 @@ export function App() {
             visible={visible} splitOrder={order}
             draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
             settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste}
+            broadcast={broadcast?.targets.some(s => s.id === session.id) ? broadcast : null}
+            onBroadcast={() => toggleBroadcast(session.id)}
             onFocus={() => focusSession(session.id)} onToggleSplit={() => openSplit(session)}
             onReconnect={session => reconnect(session)} onFiles={() => show('files')} />}
         </SplitSurface>
         <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
         <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
-        <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && !currentSession.tool && currentSession.status === 'connected'} onInsert={command => { if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command)); else pasteSnippet(command) }} /></PagePanel>
+        <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage sessions={sessions} workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && !currentSession.tool && currentSession.status === 'connected'} onInsert={command => { if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command)); else pasteSnippet(command) }} /></PagePanel>
         <PagePanel key={`settings-${workspaceRevision}`} active={view === 'settings'}><SettingsPage rememberTabs={rememberTabs} onRememberTabs={toggleRestore} workspace={workspace} update={setWorkspace} notify={notify} secureStorage={secureStorage} version={version} platform={platform} active={view === 'settings'} /></PagePanel>
         {(['files', 'forwards'] as const).map(tool => <PagePanel key={`${tool}-${workspaceRevision}`} active={view === tool}>
           {sessions.length > 0 && <div className="context-session"><span>当前会话</span><select aria-label="选择工具使用的会话" value={currentSession?.id || ''} onChange={event => setToolSessionId(event.target.value)}><option value="" disabled>选择一个 SSH 会话</option>{sessions.map(session => <option key={session.id} value={session.id}>{session.host.name} · {session.status === 'connected' ? '已连接' : '未连接'}</option>)}</select></div>}
@@ -569,6 +596,20 @@ export function App() {
         </PagePanel>)}
       </main>
     </div>
+    {broadcast && <div className="broadcast-bar" role="status">
+      <Radio size={16} /><strong>广播中 · {group.length} 个终端</strong>
+      <span title={group.map(s => s.host.username + '@' + s.host.address + ':' + s.host.port).join('\n')}>{group.map(s => s.host.name).join('、')}</span>
+      <button onClick={() => setGroup([])}><X size={14} />停止广播</button>
+    </div>}
+    {broadcastSource && <OperationsDialog sessions={sessions} sourceId={broadcastSource}
+      onClose={() => setBroadcastSource(null)} onBroadcast={ids => {
+        const targets = sessions.filter(s => ids.includes(s.id))
+        if (targets.length === ids.length && canBroadcast(targets, sessions, broadcastSource)) {
+          focusSession(broadcastSource)
+          setGroup(targets)
+        }
+        setBroadcastSource(null)
+      }} />}
     <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{resumable.length > 1 && <span className="statusbar-split"><button onClick={() => setResumeGroup(resumable)}>批量重连 ({resumable.length})</button></span>}{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitLayout(null)}>退出</button></span>}{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={`${tabMenu.session.host.username}@${tabMenu.session.host.address}:${tabMenu.session.host.port}`} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>

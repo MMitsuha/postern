@@ -3,9 +3,10 @@ import { Terminal } from '@xterm/xterm'
 import type { IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
-import { Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2 } from 'lucide-react'
+import { Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
+import { isUserInput, type Broadcast, type Paste } from '../broadcast'
 import type { Notify, Session } from '../types'
 import type { Settings } from '../../shared/schema'
 import { terminalFonts } from '../../shared/terminal-fonts'
@@ -28,15 +29,20 @@ function beep(): void {
   } catch { /* audio is optional */ }
 }
 
-export function TerminalPane({ session, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
+export function TerminalPane({ session, broadcast, onBroadcast, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
+  broadcast: Broadcast | null; onBroadcast: () => void
   session: Session; platform: string; active: boolean; visible: boolean; settings: Settings; notify: Notify
   onStatus: (id: string, status: Session['status'], error?: string) => void
-  onReconnect: (session: Session) => void; onFiles: () => void; registerPaste: (id: string, fn: ((text: string) => void) | null) => void
+  onReconnect: (session: Session) => void; onFiles: () => void; registerPaste: (id: string, fn: Paste | null) => void
   onFocus: () => void; onToggleSplit: () => void; splitOrder?: number
   draggedSessionId: string | null; onSplitDrop: (edge: SplitEdge) => void
 }) {
   const container = useRef<HTMLDivElement>(null), terminal = useRef<Terminal | null>(null), fit = useRef<FitAddon | null>(null), searchAddon = useRef<SearchAddon | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
+  const input = useRef({ active, broadcast })
+  input.current = { active, broadcast }
+  const inserting = useRef(false)
+  const pasteGroup = useRef<Session[] | undefined>(undefined)
   const settingsRef = useRef(settings)
   settingsRef.current = settings
   const [searchOpen, setSearchOpen] = useState(false), [query, setQuery] = useState('')
@@ -48,8 +54,26 @@ export function TerminalPane({ session, platform, active, visible, settings, not
   function paste(text: string) {
     const term = terminal.current
     if (!term || !text) return
-    if (settingsRef.current.pasteConfirm && /[\r\n]/.test(text)) { setPendingPaste(text); return }
-    term.paste(text); term.focus()
+    const targets = input.current.broadcast?.targets
+    if (targets || (settingsRef.current.pasteConfirm && /[\r\n]/.test(text))) {
+      pasteGroup.current = targets
+      setPendingPaste(text)
+      return
+    }
+    insert(text)
+  }
+  function insert(text: string, focus = true) {
+    inserting.current = true
+    try { terminal.current?.paste(text) } finally { inserting.current = false }
+    if (focus) terminal.current?.focus()
+  }
+  function confirmPaste() {
+    const group = input.current.broadcast
+    if (pendingPaste !== null && pasteGroup.current === group?.targets) {
+      if (group) group.paste(pendingPaste, session.id)
+      else insert(pendingPaste)
+    } else notify('接收终端已变化，已取消粘贴。', 'error')
+    setPendingPaste(null)
   }
   async function pasteFromClipboard() {
     try { paste(await api.readClipboard()) }
@@ -89,7 +113,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     terminal.current = term; fit.current = addon; searchAddon.current = search
     term.loadAddon(addon); term.loadAddon(search)
     term.open(container.current!); addon.fit()
-    registerPaste(s.id, text => { term.paste(text); term.focus() })
+    registerPaste(s.id, insert)
     const resize = new ResizeObserver(() => { if (container.current?.offsetWidth) addon.fit() })
     resize.observe(container.current!)
     let copiedTimer: ReturnType<typeof setTimeout> | null = null
@@ -101,7 +125,16 @@ export function TerminalPane({ session, platform, active, visible, settings, not
       else if (event.type === 'error') { term.writeln(`\r\n\x1b[31m${event.data}\x1b[0m`); onStatus(s.id, 'error', event.data); setLogPath('') }
       else if (event.type === 'closed') { term.writeln('\r\n\x1b[90m连接已关闭。\x1b[0m'); onStatus(s.id, 'closed'); setLogPath('') }
     })
-    disposables.push(term.onData(data => api.write(s.id, data)))
+    let key: string | undefined
+    disposables.push(term.onKey(event => { key = event.key }))
+    disposables.push(term.onData(data => {
+      const pressed = key
+      key = undefined
+      api.write(s.id, data)
+      const { active, broadcast } = input.current
+      if (!active || !broadcast || inserting.current || !isUserInput(data, pressed)) return
+      for (const peer of broadcast.targets) if (peer.id !== s.id) api.write(peer.id, data)
+    }))
     disposables.push(term.onResize(({ cols, rows }) => api.resize(s.id, cols, rows)))
     disposables.push(term.onBell(() => { if (settingsRef.current.terminalBell) beep() }))
     disposables.push(term.onSelectionChange(() => {
@@ -131,8 +164,8 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     const containerElement = container.current!
     const onPasteCapture = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData('text')
-      if (!text || !settingsRef.current.pasteConfirm || !/[\r\n]/.test(text)) return
-      event.preventDefault(); event.stopImmediatePropagation(); setPendingPaste(text)
+      if (!text || (!input.current.broadcast && (!settingsRef.current.pasteConfirm || !/[\r\n]/.test(text)))) return
+      event.preventDefault(); event.stopImmediatePropagation(); paste(text)
     }
     containerElement.addEventListener('paste', onPasteCapture, true)
     term.attachCustomKeyEventHandler(event => {
@@ -186,7 +219,7 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     if (!visible || !terminal.current) return
     const frame = requestAnimationFrame(() => { fit.current?.fit(); if (active) terminal.current?.focus() })
     return () => cancelAnimationFrame(frame)
-  }, [active, visible, splitOrder])
+  }, [active, visible, splitOrder, broadcast?.targets])
   useEffect(() => {
     const term = terminal.current
     if (!term) return
@@ -251,6 +284,8 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     <div className="terminal-toolbar">
       <div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.username}@{session.host.address}</span><span className="tag" role="status">{connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span>{logPath && <span className="tag log-active" title={logPath}><ScrollText size={11} />记录中</span>}</div>
       <div className="toolbar-actions">
+        <IconButton label={broadcast ? '停止输入广播' : '广播输入'} disabled={!connected} aria-pressed={!!broadcast}
+          className={broadcast ? 'broadcast-mark' : ''} onClick={onBroadcast}><Radio size={16} /></IconButton>
         <IconButton label={splitOrder ? '继续分屏' : '分屏显示'} onClick={onToggleSplit}><Columns2 size={15} /></IconButton>
         <IconButton label={`搜索终端 (${platform === 'darwin' ? '⌘F' : 'Ctrl+Shift+F'})`} onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton>
         <IconButton label={logPath ? '停止记录会话日志' : '记录会话日志'} aria-pressed={!!logPath} className={logPath ? 'active' : ''} onClick={() => void toggleLog()}><ScrollText size={15} /></IconButton>
@@ -270,6 +305,6 @@ export function TerminalPane({ session, platform, active, visible, settings, not
     {visible && draggedSessionId && <SplitDropTarget key={draggedSessionId} draggedSessionId={draggedSessionId} sameSession={draggedSessionId === session.id} onDrop={onSplitDrop} />}
     <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={`${session.host.username}@${session.host.address}`} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
     <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>
-    <Presence>{pendingPaste !== null && <Modal title="粘贴多行内容？" subtitle="终端可能立即执行粘贴内容中的命令，请先检查。" onClose={() => { setPendingPaste(null); terminal.current?.focus() }} wide><div className="form-body"><pre className="code-block paste-preview">{pendingPaste.length > 4000 ? `${pendingPaste.slice(0, 4000)}\n…` : pendingPaste}</pre><div className="modal-actions"><Button onClick={() => { setPendingPaste(null); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => { terminal.current?.paste(pendingPaste); setPendingPaste(null); terminal.current?.focus() }}>粘贴</Button></div></div></Modal>}</Presence>
+    <Presence>{pendingPaste !== null && <Modal title={pasteGroup.current ? `广播粘贴到 ${pasteGroup.current.length} 个终端？` : '粘贴多行内容？'} subtitle={pasteGroup.current ? pasteGroup.current.map(s => s.host.name).join('、') + '。内容可能立即执行。' : '终端可能立即执行粘贴内容中的命令，请先检查。'} onClose={() => { setPendingPaste(null); terminal.current?.focus() }} wide><div className="form-body"><pre className="code-block paste-preview">{pendingPaste.length > 4000 ? `${pendingPaste.slice(0, 4000)}\n…` : pendingPaste}</pre><div className="modal-actions"><Button onClick={() => { setPendingPaste(null); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={confirmPaste}>粘贴</Button></div></div></Modal>}</Presence>
   </section>
 }

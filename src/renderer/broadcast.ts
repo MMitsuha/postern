@@ -1,0 +1,16 @@
+import type { Session } from './types'
+
+export function canBroadcast(group: Session[], sessions: Session[], active: string) {
+  return group.length > 1 && group.some(item => item.id === active) && group.every(item =>
+    sessions.some(s => s.id === item.id && s.attempt === item.attempt && s.status === 'connected' && !s.tool))
+}
+
+// xterm also emits cursor, focus, and device reports through onData. Only
+// mirror control sequences paired with an actual key event. IME text can
+// arrive without a key event.
+export function isUserInput(data: string, key: string | undefined) {
+  return data === key || (data.length > 0 && !/[\u0000-\u001f\u007f-\u009f]/.test(data))
+}
+
+export type Paste = (text: string, focus?: boolean) => void
+export type Broadcast = { targets: Session[]; paste: (text: string, sourceId: string) => void }

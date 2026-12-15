@@ -81,7 +81,7 @@ describe('edit baselines', () => {
   it('submits the original snippet even when sync has already removed it', async () => {
     const snippet = { id: 'snippet', name: 'Working directory', command: 'pwd', group: '' }
     const save = vi.spyOn(api, 'saveSnippet').mockRejectedValue(new Error('命令片段已删除'))
-    const props = { update: vi.fn(), notify: vi.fn(), onInsert: vi.fn(), hasSession: false }
+    const props = { update: vi.fn(), notify: vi.fn(), onInsert: vi.fn(), hasSession: false, sessions: [] }
     const view = render(<SnippetsPage {...props} workspace={{ ...workspace, snippets: [snippet] }} />)
     fireEvent.click(screen.getByRole('button', { name: '编辑 Working directory' }))
     fireEvent.change(screen.getByLabelText('命令'), { target: { value: 'date' } })

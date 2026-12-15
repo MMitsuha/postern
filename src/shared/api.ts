@@ -4,6 +4,10 @@ import type { Tunnel } from './schema'
 import type { UpdateInfo } from './update'
 
 export type KeyboardPrompt = { prompt: string; echo: boolean }
+export type SnippetRun = { sessionId: string; requestId: string; snippetId: string; command: string }
+export type SnippetResult = {
+  code: number | null; output: string; truncated: boolean; cancelled: boolean; timedOut: boolean
+}
 export type SessionEvent =
   | { sessionId: string; type: 'data'; data?: string }
   | { sessionId: string; type: 'ready' }
@@ -44,6 +48,8 @@ export interface PosternAPI {
   deleteHost(id: string): Promise<Workspace>
   saveSnippet(snippet: Snippet, original?: Snippet): Promise<Workspace>
   deleteSnippet(id: string): Promise<Workspace>
+  runSnippet(input: SnippetRun): Promise<SnippetResult>
+  cancelSnippet(sessionId: string, requestId: string): Promise<void>
   createIdentity(input: IdentityInput): Promise<Workspace>
   renameIdentity(id: string, name: string): Promise<Workspace>
   deleteIdentity(id: string, original?: Identity): Promise<Workspace>

@@ -41,6 +41,15 @@ beforeAll(async () => {
         const session = accept()
         session.on('pty', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('window-change', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
+        session.on('exec', (accept, _reject, { command }) => {
+          const channel = accept()
+          channel.on('error', () => {})
+          if (command === 'wait') return
+          if (command === 'fail') channel.stderr.write('fixture error')
+          else channel.write(command === 'large' ? 'a'.repeat(100000) : 'out:' + command)
+          channel.exit(command === 'fail' ? 7 : 0)
+          channel.end()
+        })
         session.on('shell', accept => {
           shellRequests++
           const stream = accept(); stream.write('real-ssh-ready\r\n')
@@ -159,6 +168,35 @@ describe('real SSH transport against a loopback server', () => {
       service.disconnect(input.sessionId)
       store.knownHosts[`[127.0.0.1]:${port}`] = 'SHA256:' + 'a'.repeat(43)
       await expect(service.connect(quick)).rejects.toThrow('指纹发生变化')
+    } finally { service.closeAll() }
+  })
+  it('executes only reviewed snippets on live terminals and reports bounded results separately', async () => {
+    const { service, store, input, events } = harness()
+    store.workspace.snippets = ['pwd', 'fail', 'large', 'wait'].map(command => ({ id: command, name: command, group: '', command }))
+    const run = (command: string, sessionId = input.sessionId) => service.runSnippet({ sessionId, snippetId: command, command, requestId: command })
+    try {
+      await service.connect(input)
+      const secondId = crypto.randomUUID()
+      await service.connect({ ...input, sessionId: secondId })
+      const [ok, failed] = await Promise.all([run('pwd'), run('fail', secondId)])
+      expect(ok).toMatchObject({ code: 0, output: 'out:pwd', truncated: false })
+      expect(failed).toMatchObject({ code: 7, output: 'fixture error' })
+      const large = await run('large')
+      expect(large.truncated).toBe(true)
+      expect(large.output.length).toBeLessThanOrEqual(65536)
+      store.workspace.snippets[0].command = 'changed'
+      await expect(run('pwd')).rejects.toThrow(/片段/)
+      const pending = run('wait')
+      await expect(run('fail')).rejects.toThrow(/执行/)
+      service.cancelSnippet(input.sessionId, 'wait')
+      await expect(pending).resolves.toMatchObject({ cancelled: true })
+      service.write(input.sessionId, 'still-live')
+      await until(() => events.some(e => e.type === 'data' && e.data?.includes('still-live')))
+      const stopped = run('wait')
+      service.disconnect(input.sessionId)
+      await expect(stopped).resolves.toMatchObject({ cancelled: true })
+      await service.connect({ ...input, transportOnly: true })
+      await expect(run('fail')).rejects.toThrow(/终端/)
     } finally { service.closeAll() }
   })
   it('verifies, pins and connects, receives output, sends input and resizes a PTY', async () => {

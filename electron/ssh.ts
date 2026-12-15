@@ -4,7 +4,7 @@ import { connect as connectSocket, createServer, type Server, type Socket } from
 import { posix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { maxChainLength as MAX_CHAIN, sameConnectionTarget, type ConnectInput, type ForwardInput, type Host, type Secret } from '../src/shared/schema'
-import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent } from '../src/shared/api'
+import type { Forward, KeyboardPrompt, RemoteFile, SessionEvent, SnippetResult, SnippetRun } from '../src/shared/api'
 import type { Store } from './store'
 import { startSocksProxy } from './socks'
 import { quickHost } from '../src/shared/quick-connect'
@@ -19,6 +19,7 @@ type Session = {
   hops: Client[]
   stream?: ClientChannel
   sftp?: SFTPWrapper
+  run?: { id: string; cancel: () => void }
   ready: boolean
   prompt?: Prompt
   cancelReason?: string
@@ -278,6 +279,57 @@ export class SSHService {
   }
   private isCurrent(id: string, session: Session): boolean { return this.sessions.get(id) === session }
   describe(id: string): Host | undefined { return this.sessions.get(id)?.host }
+  async runSnippet({ sessionId, requestId, snippetId, command }: SnippetRun): Promise<SnippetResult> {
+    const session = this.sessions.get(sessionId)
+    if (!session?.ready || !session.stream) throw new Error('终端未连接。')
+    if (session.run) throw new Error('此终端正在执行其他片段。')
+    const snippet = this.store.workspace.snippets.find(item => item.id === snippetId)
+    if (!snippet || snippet.command !== command) throw new Error('片段已变更或删除，请重新确认。')
+    if (!command.trim() || command.includes('\0')) throw new Error('命令片段无效。')
+    return new Promise((resolve, reject) => {
+      let stream: ClientChannel | undefined
+      let finished = false, length = 0, truncated = false
+      const chunks: Buffer[] = []
+      const append = (chunk: Buffer) => {
+        if (finished) return
+        const remaining = 65536 - length
+        if (chunk.length > remaining) truncated = true
+        if (remaining > 0) {
+          const part = chunk.subarray(0, remaining)
+          chunks.push(part)
+          length += part.length
+        }
+      }
+      const finish = (code: number | null, reason?: 'cancel' | 'timeout' | Error) => {
+        if (finished) return
+        finished = true
+        clearTimeout(timer)
+        session.run = undefined
+        if (reason && stream) stream.close()
+        if (reason instanceof Error) { reject(reason); return }
+        resolve({ code, output: Buffer.concat(chunks).toString('utf8'), truncated,
+          cancelled: reason === 'cancel', timedOut: reason === 'timeout' })
+      }
+      const timer = setTimeout(() => finish(null, 'timeout'), 60_000)
+      session.run = { id: requestId, cancel: () => finish(null, 'cancel') }
+      try {
+        session.client.exec(command.replace(/\r\n?/g, '\n'), (error, channel) => {
+          if (error) { finish(null, error); return }
+          channel.on('error', (err: Error) => finish(null, err))
+          if (finished) { channel.close(); return }
+          stream = channel
+          channel.on('data', append)
+          channel.stderr.on('data', append)
+          channel.on('close', (code?: number) => finish(code ?? null))
+          channel.end()
+        })
+      } catch (error) { finish(null, error as Error) }
+    })
+  }
+  cancelSnippet(sessionId: string, requestId: string) {
+    const run = this.sessions.get(sessionId)?.run
+    if (run?.id === requestId) run.cancel()
+  }
   write(id: string, data: string): void { this.sessions.get(id)?.stream?.write(data) }
   resize(id: string, cols: number, rows: number): void { this.sessions.get(id)?.stream?.setWindow(rows, cols, 0, 0) }
   disconnect(id: string): void {
@@ -287,6 +339,7 @@ export class SSHService {
   private disconnectSession(id: string, session: Session): void {
     if (!this.isCurrent(id, session)) return
     this.sessions.delete(id)
+    session.run?.cancel()
     session.prompt?.respond([])
     for (const [key, value] of this.forwards) if (value.info.sessionId === id) this.stopForward(key)
     session.sftp?.end(); session.stream?.close(); session.client.end()

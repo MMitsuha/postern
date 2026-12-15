@@ -37,6 +37,7 @@ const browserAPI: PosternAPI = {
     return save()
   },
   deleteSnippet: async id => { preview.snippets = preview.snippets.filter(s => s.id !== id); return save() },
+  runSnippet: async () => desktop(), cancelSnippet: async () => desktop(),
   saveSettings: async settings => { preview.settings = settings; return save() },
   syncInspect: async () => desktop(),
   syncStatus: async () => desktop(), syncLogin: async () => desktop(), syncRegister: async () => desktop(),

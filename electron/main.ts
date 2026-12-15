@@ -326,6 +326,10 @@ function registerIpc(): void {
     catch (error) { log('warn', `SSH session ${input.sessionId} failed: ${message(error)}`); throw error }
   })
   handle('ssh:disconnect', idSchema, async id => { await sessionLogs.stop(id); transfers.cancelForSession(id); ssh.disconnect(id) })
+  handle('snippet:run', z.strictObject({
+    sessionId: idSchema, requestId: idSchema, snippetId: idSchema, command: snippetSchema.shape.command
+  }), input => ssh.runSnippet(input))
+  handle('snippet:cancel', z.strictObject({ sessionId: idSchema, requestId: idSchema }), input => ssh.cancelSnippet(input.sessionId, input.requestId))
   handle('ssh:prompt-answer', promptInput, input => ssh.answerPrompt(input.sessionId, input.requestId, input.responses))
   handle('ssh:prompt-cancel', z.object({ sessionId: idSchema, requestId: idSchema }), input => ssh.cancelPrompt(input.sessionId, input.requestId))
   handle('session:log-start', idSchema, async id => {
