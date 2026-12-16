@@ -4,7 +4,14 @@ import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:dartssh2/dartssh2.dart';
-import 'package:file_picker/file_picker.dart';
+
+import 'dart:io';
+
+import 'package:path_provider/path_provider.dart';
+import 'package:share_plus/share_plus.dart' show SharePlus, ShareParams;
+
+import 'transfer.dart';
+
 import 'package:file_selector/file_selector.dart';
 import 'package:flutter/foundation.dart' show listEquals;
 import 'package:material_ui/material_ui.dart';
@@ -12,7 +19,7 @@ import 'package:material_ui/material_ui.dart';
 import 'connection.dart';
 import 'dialogs.dart';
 
-const maxTransfer = 32 * 1024 * 1024, maxText = 1024 * 1024;
+const maxText = 1024 * 1024;
 bool validName(String s) =>
     s.isNotEmpty &&
     s != '.' &&
@@ -48,7 +55,7 @@ Future<void> writeNew(
   Uint8List bytes, {
   SftpFileMode? mode,
 }) async {
-  if (bytes.length > maxTransfer) throw const FormatException('文件超过 32 MiB。');
+  if (bytes.length > maxText) throw const FormatException('文本超过 1 MiB。');
   final file = await client.open(
     path,
     mode:
@@ -113,6 +120,34 @@ class RemoteFiles extends StatefulWidget {
 }
 
 class _RemoteFilesState extends State<RemoteFiles> {
+  MobileTransfer? transfer;
+  int done = 0, total = 0;
+  bool checking = false;
+  Future<MobileTransfer> start() async {
+    final cache = await getTemporaryDirectory();
+    if (!mounted) throw const FormatException('文件页已关闭');
+    final task = MobileTransfer(
+      client!,
+      Directory('${cache.path}/postern-parts'),
+      widget.connection.transferScope,
+      (n, size, verify) {
+        if (mounted) {
+          setState(() {
+            done = n;
+            total = size;
+            checking = verify;
+          });
+        }
+      },
+    );
+    setState(() {
+      transfer = task;
+      done = total = 0;
+      checking = false;
+    });
+    return task;
+  }
+
   SftpClient? client;
   String path = '.', error = '';
   List<SftpName> items = [];
@@ -125,6 +160,7 @@ class _RemoteFilesState extends State<RemoteFiles> {
 
   @override
   void dispose() {
+    transfer?.paused = true;
     unawaited(client?.close().catchError((_) {}));
     super.dispose();
   }
@@ -146,7 +182,12 @@ class _RemoteFilesState extends State<RemoteFiles> {
         );
       }
     } finally {
-      if (mounted) setState(() => busy = false);
+      if (mounted) {
+        setState(() {
+          busy = false;
+          transfer = null;
+        });
+      }
     }
   }
 
@@ -177,16 +218,13 @@ class _RemoteFilesState extends State<RemoteFiles> {
   Future<void> upload() async {
     final file = await openFile();
     if (file == null || !mounted) return;
-    if (await file.length() > maxTransfer) {
-      throw const FormatException('上传文件超过 32 MiB。');
-    }
     final target = childPath(path, file.name);
     if (!mounted ||
         !await confirm(context, '上传文件？', target, '上传') ||
         !mounted) {
       return;
     }
-    await writeNew(client!, target, await file.readAsBytes());
+    await (await start()).upload(File(file.path), target);
     if (mounted) await load(path);
   }
 
@@ -202,15 +240,19 @@ class _RemoteFilesState extends State<RemoteFiles> {
       if (mounted) await load(path);
       return;
     }
-    final bytes = await readFileBytes(
-      s,
-      target,
-      action == 'edit' ? maxText : maxTransfer,
-    );
-    if (!mounted) return;
     if (action == 'download') {
-      await FilePicker.saveFile(fileName: item.filename, bytes: bytes);
+      final file = await (await start()).download(target, item.filename);
+      if (!mounted) return;
+      final box = context.findRenderObject()! as RenderBox;
+      await SharePlus.instance.share(
+        ShareParams(
+          files: [XFile(file.path)],
+          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+        ),
+      );
     } else {
+      final bytes = await readFileBytes(s, target, maxText);
+      if (!mounted) return;
       if (bytes.contains(0)) throw const FormatException('仅支持 UTF-8 文本。');
       final original = utf8.decode(bytes);
       await Navigator.push(
@@ -283,7 +325,18 @@ class _RemoteFilesState extends State<RemoteFiles> {
                 ? null
                 : () => run(() => load('$path/..')),
           ),
-          if (busy) const LinearProgressIndicator(),
+          if (busy)
+            LinearProgressIndicator(value: total == 0 ? null : done / total),
+          if (transfer != null)
+            ListTile(
+              title: Text(
+                '${checking ? "核对断点" : "传输"} · ${(done / 1048576).toStringAsFixed(2)} / ${(total / 1048576).toStringAsFixed(2)} MiB',
+              ),
+              trailing: TextButton(
+                onPressed: () => transfer?.paused = true,
+                child: const Text('暂停'),
+              ),
+            ),
           if (error.isNotEmpty)
             Padding(padding: const EdgeInsets.all(12), child: Text(error)),
           if (!busy && error.isEmpty && items.isEmpty) const Text('空文件夹'),

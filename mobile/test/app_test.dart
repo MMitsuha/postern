@@ -19,6 +19,9 @@ void main() {
   testWidgets(
     'returning home keeps terminal widgets alive and each tab closes independently',
     (tester) async {
+      tester.view.devicePixelRatio = 1;
+      tester.view.physicalSize = const Size(1152, 760);
+      addTearDown(tester.view.reset);
       final vault = MemoryVault();
       vault.hosts = [
         for (final label in ['alpha', 'beta'])
@@ -46,6 +49,12 @@ void main() {
       await tester.pump(const Duration(milliseconds: 400));
       await open('beta');
       expect(find.byType(Console, skipOffstage: false), findsNWidgets(2));
+      await tester.tap(find.byTooltip('左右分屏'));
+      await tester.pump();
+      expect(find.byType(Console), findsNWidgets(2));
+      expect(tester.getSize(find.byType(Console).first).width, lessThan(600));
+      await tester.tap(find.byTooltip('结束分屏'));
+      await tester.pump();
       await tester.tap(find.text('1 · alpha'));
       await tester.pump();
       expect(tester.state(find.byType(Console)), same(first));

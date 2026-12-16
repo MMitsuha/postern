@@ -113,7 +113,7 @@ class _LoginState extends State<LoginDialog> {
                   icon: const Icon(Icons.key),
                   onPressed: () => Navigator.pop(context, credential.login),
                   label: Text(
-                    '使用同步${credential.login.keyText == null ? "密码" : "私钥"}：${credential.name}',
+                    '使用已保存${credential.login.keyText == null ? "密码" : "私钥"}：${credential.name}',
                   ),
                 ),
               ),
@@ -196,6 +196,12 @@ class _HostEditorState extends State<HostEditor> {
   late final Map<String, dynamic> fields =
       widget.original?.toMap() ?? {'port': 22};
   String? error;
+  late String mode = widget.original?.mosh == true
+      ? 'mosh'
+      : widget.original?.proxy?['kind'] ?? 'ssh';
+  late String proxyAddress = widget.original?.proxy?['address'] ?? '';
+  late String proxyPort = widget.original?.proxy?['port']?.toString() ?? '';
+  late String proxyUser = widget.original?.proxy?['user'] ?? '';
   Widget field(String key, String label, {bool number = false}) => Padding(
     padding: const EdgeInsets.only(bottom: 16),
     child: TextFormField(
@@ -213,6 +219,17 @@ class _HostEditorState extends State<HostEditor> {
   );
   void submit() {
     try {
+      fields.remove('proxy');
+      fields.remove('transport');
+      if (mode == 'mosh') fields['transport'] = 'mosh';
+      if (['socks5', 'http'].contains(mode)) {
+        fields['proxy'] = {
+          'kind': mode,
+          'address': proxyAddress.trim(),
+          'port': int.tryParse(proxyPort) ?? 0,
+          'user': proxyUser.trim(),
+        };
+      }
       final host = Host.fromMap({
         ...fields,
         'port': int.tryParse(fields['port'].toString()) ?? 0,
@@ -273,6 +290,39 @@ class _HostEditorState extends State<HostEditor> {
               value: fields['favorite'] == true,
               onChanged: (v) => setState(() => fields['favorite'] = v),
             ),
+          ],
+          if (!widget.lockTarget) ...[
+            DropdownButtonFormField<String>(
+              initialValue: mode,
+              decoration: const InputDecoration(labelText: '连接方式'),
+              items: const [
+                DropdownMenuItem(value: 'ssh', child: Text('SSH')),
+                DropdownMenuItem(value: 'mosh', child: Text('Mosh · 直连 UDP')),
+                DropdownMenuItem(value: 'http', child: Text('HTTP CONNECT')),
+                DropdownMenuItem(value: 'socks5', child: Text('SOCKS5')),
+              ],
+              onChanged: (s) => setState(() => mode = s!),
+            ),
+            if (mode == 'mosh') const Text('需要可达的 UDP 端口和远端 mosh-server。'),
+            if (['http', 'socks5'].contains(mode)) ...[
+              TextFormField(
+                initialValue: proxyAddress,
+                decoration: const InputDecoration(labelText: '代理地址'),
+                onChanged: (v) => proxyAddress = v,
+              ),
+              TextFormField(
+                initialValue: proxyPort,
+                decoration: const InputDecoration(labelText: '代理端口'),
+                keyboardType: TextInputType.number,
+                onChanged: (v) => proxyPort = v,
+              ),
+              TextFormField(
+                initialValue: proxyUser,
+                decoration: const InputDecoration(labelText: '代理用户名（可选）'),
+                onChanged: (v) => proxyUser = v,
+              ),
+              const Text('仅在可信网络中使用，代理认证本身未加密。'),
+            ],
           ],
           if (error != null)
             Text(

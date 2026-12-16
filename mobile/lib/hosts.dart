@@ -15,6 +15,8 @@ String randomId(int bytes) =>
 
 class Host {
   final String id, name, address, username, group, proxyJumpId;
+  final Map<String, dynamic>? proxy;
+  final bool mosh;
   final List<String> tags;
   final int port;
   final bool favorite;
@@ -28,6 +30,8 @@ class Host {
     this.favorite,
     this.proxyJumpId,
     this.tags,
+    this.proxy,
+    this.mosh,
   );
   String get key => jsonEncode([address.toLowerCase(), port, username]);
   String get pinKey => '[${address.toLowerCase()}]:$port';
@@ -35,7 +39,25 @@ class Host {
       '$username@${address.contains(':') ? '[$address]' : address}:$port';
 
   factory Host.fromMap(Map<String, dynamic> map) {
-    if (map['proxy'] != null || map['transport'] != null) {
+    final proxy = map['proxy'], mosh = map['transport'] == 'mosh';
+    final jump = (map['proxyJumpId'] ?? '') != '';
+    if (proxy != null) {
+      if (jump ||
+          mosh ||
+          proxy is! Map<String, dynamic> ||
+          !['socks5', 'http'].contains(proxy['kind']) ||
+          proxy['address'] is! String ||
+          !RegExp(r'^[a-zA-Z0-9.:%_\-]{1,253}$').hasMatch(proxy['address']) ||
+          proxy['port'] is! int ||
+          proxy['port'] < 1 ||
+          proxy['port'] > 65535 ||
+          proxy['user'] is! String ||
+          proxy['user'].length > 255 ||
+          RegExp(r'[:\r\n]').hasMatch(proxy['user'])) {
+        throw const FormatException('代理只支持第一跳，请检查代理地址和端口。');
+      }
+    }
+    if (mosh && jump || (map['transport'] != null && !mosh)) {
       throw const FormatException('此连接方式需要在桌面使用');
     }
     if ((map['routeReview'] ?? false) != false) {
@@ -78,6 +100,8 @@ class Host {
       map['favorite'] == true,
       map['proxyJumpId'] ?? '',
       tags,
+      proxy,
+      mosh,
     );
   }
   Map<String, dynamic> toMap() => {
@@ -88,6 +112,8 @@ class Host {
     'port': port,
     'username': username,
     'group': group,
+    if (proxy != null) 'proxy': proxy,
+    if (mosh) 'transport': 'mosh',
     if (tags.isNotEmpty) 'tags': tags,
     'favorite': favorite,
   };

@@ -1,5 +1,6 @@
 import 'dart:isolate';
 
+import 'package:flutter/services.dart';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -8,7 +9,11 @@ import 'console.dart';
 import 'connection.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
+import 'identities.dart';
+import 'team_page.dart';
+import 'team.dart';
 import 'sync_page.dart';
+import 'session_tools.dart';
 import 'vault.dart';
 import 'workspace.dart';
 
@@ -62,10 +67,21 @@ class _HostsPageState extends State<HostsPage> {
   String query = '';
   final sessions = <List<Hop>>[];
   int active = 0;
+  int pinned = 0;
+  void split() {
+    if (sessions.length < 2 || active == 0) return;
+    setState(() {
+      pinned = pinned == 0 ? (active == 1 ? 2 : 1) : 0;
+    });
+  }
 
   void select(int index) {
     FocusManager.instance.primaryFocus?.unfocus();
-    setState(() => active = index);
+    setState(() {
+      if (index == pinned) pinned = active;
+      if (index == 0) pinned = 0;
+      active = index;
+    });
   }
 
   Future<void> closeSession(List<Hop> route) async {
@@ -77,23 +93,30 @@ class _HostsPageState extends State<HostsPage> {
       final index = sessions.indexOf(route);
       if (index < 0) return;
       sessions.removeAt(index);
+      pinned = 0;
       if (active > index) active--;
     });
   }
 
   void closeAll() {
     sessions.clear();
+    pinned = 0;
     active = 0;
   }
 
   @override
   void initState() {
     super.initState();
+    vault.onAccountClosed = () {
+      LiveLink.stopAll();
+      if (mounted) setState(closeAll);
+    };
     load();
   }
 
   @override
   void dispose() {
+    vault.onAccountClosed = null;
     search.dispose();
     super.dispose();
   }
@@ -287,6 +310,12 @@ class _HostsPageState extends State<HostsPage> {
 
   Future<void> action(String action, Host h) async {
     switch (action) {
+      case 'tools':
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => SessionTools(null, vault, h)),
+        );
+        if (mounted) setState(() {});
       case 'edit':
         await edit(original: h);
       case 'favorite':
@@ -334,23 +363,84 @@ class _HostsPageState extends State<HostsPage> {
         if (!popped && active != 0) select(0);
       },
       child: Scaffold(
-        body: IndexedStack(
-          index: active,
-          children: [
-            ExcludeFocus(excluding: active != 0, child: inventory(context)),
-            for (final (index, route) in sessions.indexed)
-              ExcludeFocus(
-                key: ObjectKey(route),
-                excluding: active != index + 1,
-                child: Console(
-                  route,
-                  vault,
-                  active: active == index + 1,
-                  home: () => select(0),
-                  close: () => closeSession(route),
-                ),
-              ),
-          ],
+        body: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.tab, control: true): () =>
+                select(sessions.isEmpty ? 0 : active % sessions.length + 1),
+            const SingleActivator(
+              LogicalKeyboardKey.keyD,
+              control: true,
+              shift: true,
+            ): split,
+            const SingleActivator(
+              LogicalKeyboardKey.keyW,
+              control: true,
+              shift: true,
+            ): () {
+              if (active > 0) closeSession(sessions[active - 1]);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyH,
+              control: true,
+              shift: true,
+            ): () =>
+                select(0),
+          },
+          child: LayoutBuilder(
+            builder: (context, size) {
+              final dual =
+                  size.maxWidth >= 800 &&
+                  pinned > 0 &&
+                  pinned != active &&
+                  active > 0;
+              final width = dual ? (size.maxWidth - 2) / 2 : size.maxWidth;
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: Offstage(
+                      offstage: active != 0,
+                      child: ExcludeFocus(
+                        excluding: active != 0,
+                        child: inventory(context),
+                      ),
+                    ),
+                  ),
+                  for (final (index, route) in sessions.indexed)
+                    Positioned(
+                      key: ObjectKey(route),
+                      top: 0,
+                      bottom: 0,
+                      width: width,
+                      left: dual && index + 1 == active ? width + 2 : 0,
+                      child: Offstage(
+                        offstage:
+                            active != index + 1 &&
+                            (!dual || pinned != index + 1),
+                        child: Listener(
+                          onPointerDown: (_) {
+                            if (dual && pinned == index + 1) {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                            }
+                          },
+                          child: ExcludeFocus(
+                            excluding:
+                                active != index + 1 &&
+                                (!dual || pinned != index + 1),
+                            child: Console(
+                              route,
+                              vault,
+                              active: active == index + 1,
+                              home: () => select(0),
+                              close: () => closeSession(route),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
         ),
         bottomNavigationBar: sessions.isEmpty
             ? null
@@ -367,6 +457,18 @@ class _HostsPageState extends State<HostsPage> {
                         onPressed: () => select(0),
                         icon: const Icon(Icons.dns_outlined),
                       ),
+                      if (MediaQuery.sizeOf(context).width >= 800 &&
+                          sessions.length >= 2 &&
+                          active > 0)
+                        IconButton(
+                          tooltip: pinned == 0 ? '左右分屏' : '结束分屏',
+                          onPressed: split,
+                          icon: Icon(
+                            pinned == 0
+                                ? Icons.vertical_split
+                                : Icons.close_fullscreen,
+                          ),
+                        ),
                       for (final (index, route) in sessions.indexed)
                         Padding(
                           padding: const EdgeInsets.only(right: 6),
@@ -420,6 +522,30 @@ class _HostsPageState extends State<HostsPage> {
         ),
         centerTitle: false,
         actions: [
+          PopupMenuButton<String>(
+            tooltip: '工作区工具',
+            enabled: !busy && !failed,
+            onSelected: (value) async {
+              final before = vault.account;
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      value == 'team' ? TeamPage(vault) : Identities(vault),
+                ),
+              );
+              if (mounted) {
+                setState(() {
+                  if (before != null && vault.account == null) closeAll();
+                });
+              }
+            },
+            itemBuilder: (_) => [
+              if (vault.account != null)
+                const PopupMenuItem(value: 'team', child: Text('团队工作区')),
+              const PopupMenuItem(value: 'identities', child: Text('身份与密钥')),
+            ],
+          ),
           if (AppLock.of(context) case final lock?)
             IconButton(
               tooltip: '应用锁',
@@ -586,6 +712,10 @@ class _HostsPageState extends State<HostsPage> {
                                             const PopupMenuItem(
                                               value: 'edit',
                                               child: Text('编辑'),
+                                            ),
+                                            const PopupMenuItem(
+                                              value: 'tools',
+                                              child: Text('片段与转发'),
                                             ),
                                             if (vault.pins.containsKey(
                                               h.pinKey,

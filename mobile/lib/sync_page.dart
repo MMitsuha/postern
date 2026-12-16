@@ -36,13 +36,14 @@ class _SyncPageState extends State<SyncPage> {
       device = TextEditingController(
         text: Platform.isIOS ? 'Postern iOS' : 'Postern Android',
       );
-  bool busy = false, mergeLocal = false;
+  bool busy = false, mergeLocal = false, register = false;
+  final repeat = TextEditingController();
   String? error, status;
   Vault get vault => widget.vault;
 
   @override
   void dispose() {
-    for (final field in [server, username, password, phrase, device]) {
+    for (final field in [server, username, password, phrase, device, repeat]) {
       field.dispose();
     }
     super.dispose();
@@ -107,6 +108,9 @@ class _SyncPageState extends State<SyncPage> {
         await vault.logout(discard: discard);
         status = '已退出，已恢复本机主机库。';
       } else {
+        if (vault.account == null && register && repeat.text != phrase.text) {
+          throw const SyncError('两次同步口令不同。');
+        }
         final login = vault.account != null
             ? null
             : await SyncAccount.login(
@@ -115,6 +119,7 @@ class _SyncPageState extends State<SyncPage> {
                 password: password.text,
                 phrase: phrase.text,
                 device: device.text,
+                register: register,
               );
         final conflicts = await vault.sync(
           login: login,
@@ -123,6 +128,8 @@ class _SyncPageState extends State<SyncPage> {
         status = syncStatus(vault, conflicts);
         password.clear();
         phrase.clear();
+        repeat.clear();
+        register = false;
         mergeLocal = false;
       }
     } on SyncError catch (e) {
@@ -138,6 +145,15 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<bool> exportDraftFile() async {
     try {
+      if (vault.edits.any((row) => row['collection'] == 'identities') &&
+          !await confirm(
+            context,
+            '导出含凭据的加密草稿？',
+            '身份变更可能包含新旧密码、私钥和口令。请妥善保存导出文件，与同步口令分开存放。',
+            '加密导出',
+          )) {
+        return false;
+      }
       return await FilePicker.saveFile(
             fileName:
                 'offline-${DateTime.now().millisecondsSinceEpoch}.postern-draft',
@@ -215,10 +231,25 @@ class _SyncPageState extends State<SyncPage> {
                   padding: const EdgeInsets.all(20),
                   children: [
                     if (account == null) ...[
+                      SegmentedButton<bool>(
+                        segments: const [
+                          ButtonSegment(value: false, label: Text('登录')),
+                          ButtonSegment(value: true, label: Text('注册新账号')),
+                        ],
+                        selected: {register},
+                        onSelectionChanged: (v) =>
+                            setState(() => register = v.first),
+                      ),
+                      const SizedBox(height: 16),
                       field(server, '同步服务器（https://）'),
                       field(username, '账号'),
                       field(password, '账号密码', secret: true),
-                      field(phrase, '同步口令（与桌面端一致）', secret: true),
+                      field(
+                        phrase,
+                        register ? '独立同步口令（至少 12 位）' : '同步口令',
+                        secret: true,
+                      ),
+                      if (register) field(repeat, '确认同步口令', secret: true),
                       field(device, '设备名称（英文或数字）'),
                       if (vault.hosts.isNotEmpty)
                         SwitchListTile(
@@ -285,7 +316,11 @@ class _SyncPageState extends State<SyncPage> {
                     FilledButton.icon(
                       onPressed: busy ? null : () => run(),
                       icon: const Icon(Icons.sync),
-                      label: Text(account == null ? '登录并同步' : '立即同步'),
+                      label: Text(
+                        account == null
+                            ? (register ? '注册并初始化加密工作区' : '登录并同步')
+                            : '立即同步',
+                      ),
                     ),
                     if (account != null)
                       TextButton(

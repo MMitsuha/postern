@@ -5,11 +5,87 @@ import 'dart:io';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:postern/hosts.dart';
+import 'package:postern/team.dart';
 import 'package:postern/sync.dart';
 import 'package:postern/vault.dart';
 import 'package:postern/workspace.dart';
 
 void main() {
+  test(
+    'local bindings stay on rename and are cleared on host replacement',
+    () async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final vault = Vault();
+      final host = Host.fromMap({
+        'id': 'a',
+        'name': 'server',
+        'address': 'a.test',
+        'username': 'a',
+      });
+      await vault.save([host]);
+      await vault.changeItem('identities', 'i', {
+        'id': 'i',
+        'name': 'local',
+        'kind': 'password',
+        'secret': {'password': 'fixture'},
+      });
+      await vault.changeItem('binding', host.id, {'identityId': 'i'});
+      final renamed = Host.fromMap({...host.toMap(), 'name': 'renamed'});
+      await vault.save([renamed]);
+      expect(vault.credential(renamed)?.login.secret, 'fixture');
+      final changed = Host.fromMap({...renamed.toMap(), 'address': 'b.test'});
+      await vault.save([changed]);
+      await vault.load();
+      expect(vault.credential(changed), isNull);
+      await vault.changeItem('identities', 'i', null);
+    },
+  );
+
+  test(
+    'collection merge ignores nested key order but rejects conflicting changes',
+    () {
+      final original = {
+        'id': 't',
+        'name': 'old',
+        'hostId': 'a',
+        'route': {'kind': 'dynamic', 'localPort': 10080},
+      };
+      final remote = Workspace({
+        ...emptyWorkspace,
+        'hosts': [
+          {
+            'id': 'a',
+            'name': 'a',
+            'address': 'a.test',
+            'username': 'a',
+            'identityId': '',
+          },
+        ],
+        'tunnels': [
+          {
+            ...original,
+            'route': {'localPort': 10080, 'kind': 'dynamic'},
+          },
+        ],
+      });
+      final change = {
+        'id': 't',
+        'collection': 'tunnels',
+        'before': original,
+        'after': {...original, 'name': 'new'},
+      };
+      final result = applyEdits(remote, [change]);
+      expect(result.conflicts, 0);
+      expect(result.workspace.document['tunnels'].single['name'], 'new');
+      expect(
+        applyEdits(result.workspace, [
+          {...change, 'after': null},
+        ]).conflicts,
+        1,
+      );
+    },
+  );
+
   test(
     'allows HTTPS or loopback, rejects embedded credentials and parameters',
     () {
@@ -121,6 +197,124 @@ void main() {
       }
 
       final url = 'http://127.0.0.1:${await read()}';
+      final mobile = Vault();
+      Future<SyncAccount> phone(String username) => SyncAccount.login(
+        server: url,
+        username: username,
+        password: 'phone-test-password',
+        phrase: 'device-passphrase',
+        device: 'test',
+        register: true,
+      );
+      await mobile.save([
+        Host.fromMap({'address': 'phone-host.test', 'username': 'test'}),
+      ]);
+      await mobile.sync(login: await phone('phone'), mergeLocal: true);
+      final mobileId = mobile.hosts.single.id;
+      await mobile.changeItem('identities', 'test', {
+        'id': 'test',
+        'kind': 'password',
+        'username': 'test',
+        'name': 'demo',
+        'createdAt': '',
+        'publicKey': '',
+        'fingerprint': '',
+        'secret': {'password': 'one'},
+      });
+      await mobile.changeItem('binding', mobileId, {'identityId': 'test'});
+      await mobile.changeItem('snippets', 'snip', {
+        'id': 'snip',
+        'name': 'time',
+        'command': 'date',
+        'group': '',
+      });
+      await mobile.changeItem('tunnels', 'port', {
+        'id': 'port',
+        'name': 'proxy',
+        'hostId': mobileId,
+        'favorite': false,
+        'route': {'kind': 'dynamic', 'localPort': 4500},
+      });
+      await command('mobile');
+      await mobile.sync();
+      expect(mobile.items('snippets').single['command'], 'pwd');
+      expect(mobile.items('tunnels').single['route']['localPort'], 4501);
+      final api = TeamClient(mobile.account!);
+      await api.list();
+      await command('invite');
+      final team = (await api.list()).single['id'];
+      final data = await api.view(team);
+      final secret = await api.resolve(team, data['items'][0]);
+      expect(secret?['password'], 'team-private');
+      final friend = TeamClient(await phone('friend'));
+      await friend.list();
+      final peer = friend.me;
+      await api.publish(data, {
+        'kind': 'snippet',
+        'name': 'time',
+        'command': 'date',
+        'group': '',
+      });
+      expect((await api.view(team))['items'].length, 2);
+      final created = await api.account.team({
+        'op': 'create',
+        'name': 'collaboration',
+      });
+      final teamId = created['id'];
+      await api.account.team({
+        'op': 'invite',
+        'team': teamId,
+        'revision': 1,
+        'key': peer,
+        'role': 'viewer',
+        'data': {},
+      });
+      final output = StringBuffer(), inputs = StringBuffer();
+      final link = await LiveLink.start(
+        api,
+        await api.view(teamId),
+        [peer],
+        inputs.write,
+        () {},
+        (_) {},
+      );
+      await link.connect();
+      final room = (await friend.view(teamId))['rooms'][0];
+      final guest = await LiveLink.join(
+        friend,
+        room,
+        output.write,
+        () {},
+        (_) {},
+      );
+      await guest.connect();
+      Future<void> waitUntil(bool Function() condition) async {
+        for (int n = 0; n < 100; n++) {
+          if (condition()) return;
+          await Future<void>.delayed(const Duration(milliseconds: 40));
+        }
+        fail('协作消息未收到');
+      }
+
+      try {
+        expect(guest.writable, isFalse);
+        link.enqueue('hello');
+        await waitUntil(() => output.toString() == 'hello');
+        await link.handover(peer);
+        await waitUntil(() => guest.writable);
+        guest.enqueue('date');
+        await waitUntil(() => inputs.toString() == 'date');
+        LiveLink.stopAll();
+        expect(link.stopped && guest.stopped, isTrue);
+      } finally {
+        guest.stop();
+        link.stop();
+      }
+      await mobile.changeItem('snippets', 'snip', null);
+      await mobile.changeItem('tunnels', 'port', null);
+      expect(mobile.items('snippets'), isEmpty);
+      expect(mobile.items('tunnels'), isEmpty);
+      await mobile.logout();
       final vault = Vault();
       final standalone = Host.fromMap({
         'address': 'local.example',
@@ -179,9 +373,12 @@ void main() {
         account.decryptDraft(draft).single['after']['address'],
         'offline.example',
       );
+      var closed = false;
+      restored.onAccountClosed = () => closed = true;
       await command('revoke');
       await expectLater(restored.sync(), throwsA(isA<Revoked>()));
       expect(restored.account, isNull);
+      expect(closed, isTrue);
       expect(await restored.storage.read(key: account.recoveryId), isNotNull);
       expect(restored.hosts.single.id, standalone.id);
       await restored.sync(login: await login('test-only-sync-passphrase'));

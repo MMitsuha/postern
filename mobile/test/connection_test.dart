@@ -1,16 +1,53 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:crypto/crypto.dart';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:postern/connection.dart';
 import 'package:postern/files.dart';
+import 'package:postern/transfer.dart';
+import 'package:postern/identities.dart';
+import 'package:postern/assistant.dart';
 import 'package:postern/hosts.dart';
 
 void main() {
+  test('generated private key reimports and command suggestions exclude password prompts', () {
+    final pair = keyData('', '', true);
+    expect(
+      keyData(pair['secret']['privateKey'], '', false)['publicKey'],
+      pair['publicKey'],
+    );
+    expect(
+      complete('docker logs --ta', [], []),
+      contains('docker logs --tail'),
+    );
+    expect(shellCommand('Password: test'), isEmpty);
+    expect(shellCommand(r'ops@host $ git status'), 'git status');
+    expect(
+      shellCommand(r'ops@host $ curl -H "Authorization: Bearer secret"'),
+      isEmpty,
+    );
+    expect(
+      complete(
+        'git s',
+        ['git status'],
+        ['git show', 'git status', 'git status\ndate'],
+      ),
+      ['git status', 'git show', 'git switch'],
+    );
+  });
   test(
     'opens an SSH PTY, validates a saved pin and rejects a changed host key',
     () async {
-      final server = await Process.start('node', ['test/fixture.mjs']);
+      final udp = await RawDatagramSocket.bind(InternetAddress.loopbackIPv4, 0);
+      addTearDown(udp.close);
+      final server = await Process.start(
+        'node',
+        ['test/fixture.mjs'],
+        environment: {'TEST_MOSH_PORT': udp.port.toString()},
+      );
       addTearDown(() async {
         server.kill();
         await server.exitCode;
@@ -39,6 +76,30 @@ void main() {
       channel.resizeTerminal(97, 31);
       channel.write(utf8.encode('test'));
       expect(utf8.decode(await channel.stdout.first), 'echo:test');
+      final moshConn = Connection();
+      addTearDown(moshConn.close);
+      final hostMosh = Host.fromMap({...host.toMap(), 'transport': 'mosh'});
+      final session = await moshConn.openMosh(
+        [(host: hostMosh, secret: 'fixture-only', privateKey: null)],
+        (_) => pin,
+        (_, actual) => actual == pin,
+        (_, _) async => false,
+      );
+      session.send(utf8.encode('hello-mosh'));
+      final datagram = await udp
+          .where((event) => event == RawSocketEvent.read)
+          .map((_) => udp.receive())
+          .where((packet) => packet != null)
+          .cast<Datagram>()
+          .first
+          .timeout(const Duration(seconds: 4));
+      expect(datagram.data.length, greaterThan(16));
+      expect(
+        utf8.decode(datagram.data, allowMalformed: true),
+        isNot(contains('hello-mosh')),
+      );
+      await session.rehome();
+      moshConn.close();
       final available = await ServerSocket.bind(
         InternetAddress.loopbackIPv4,
         0,
@@ -118,6 +179,53 @@ void main() {
       expect(
         utf8.decode(await readFileBytes(sftp, '/readme', maxText)),
         'updated',
+      );
+      final temp = await Directory.systemTemp.createTemp('mobile-transfer-');
+      addTearDown(() => temp.delete(recursive: true));
+      final source = File('${temp.path}/file');
+      final output = source.openWrite();
+      for (int i = 0; i < 132; i++) {
+        output.add(Uint8List(blockSize)..fillRange(0, blockSize, i));
+        await output.flush();
+      }
+      await output.close();
+      late MobileTransfer transfer;
+      bool pause = true;
+      int verifiedBytes = 0;
+      MobileTransfer create() => MobileTransfer(
+        sftp,
+        temp,
+        first.transferScope,
+        (done, total, checking) {
+          if (checking) {
+            verifiedBytes = done;
+          } else if (pause && done >= blockSize) {
+            transfer.paused = true;
+          }
+        },
+      );
+      transfer = create();
+      await expectLater(
+        transfer.upload(source, '/large'),
+        throwsFormatException,
+      );
+      pause = false;
+      await create().upload(source, '/large');
+      expect(verifiedBytes, blockSize);
+      verifiedBytes = 0;
+      pause = true;
+      transfer = create();
+      await expectLater(
+        transfer.download('/large', 'large'),
+        throwsFormatException,
+      );
+      pause = false;
+      final saved = await create().download('/large', 'large');
+      expect(verifiedBytes, blockSize);
+      expect(await saved.length(), 33 * 1024 * 1024);
+      expect(
+        await sha256.bind(saved.openRead()).single,
+        await sha256.bind(source.openRead()).single,
       );
       await sftp.close();
       first.close();

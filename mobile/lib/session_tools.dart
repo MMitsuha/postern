@@ -7,10 +7,11 @@ import 'dialogs.dart';
 import 'hosts.dart';
 import 'tunnels.dart';
 import 'vault.dart';
+import 'workspace.dart';
 
 class SessionTools extends StatefulWidget {
   final Vault vault;
-  final Connection connection;
+  final Connection? connection;
   final Host host;
   const SessionTools(this.connection, this.vault, this.host, {super.key});
   @override
@@ -40,7 +41,11 @@ class _SessionToolsState extends State<SessionTools> {
     try {
       await operation();
     } catch (e) {
-      error = e is FormatException ? e.message : '操作失败，请检查连接、端口占用和设备安全存储。';
+      error = e is SyncError
+          ? e.message
+          : e is FormatException
+          ? e.message
+          : '操作失败，请检查连接、端口占用和设备安全存储。';
     } finally {
       if (mounted) setState(() => busy = false);
     }
@@ -51,7 +56,36 @@ class _SessionToolsState extends State<SessionTools> {
     local = next;
   }
 
-  Future<void> edit(bool snippet, [Rule? original]) async {
+  bool canSync(bool snippet) =>
+      widget.vault.account != null &&
+      (snippet ||
+          widget.vault.account!.base.hosts[widget.host.id]?.endpoint ==
+              widget.host.endpoint);
+  Future<void> publish(bool snippet, Rule data) async {
+    final id = data['id'] ?? randomId(16);
+    final route = data['route'];
+    if (!snippet) {
+      final host = route['remoteHost'] ?? route['targetHost'];
+      if (host != null &&
+          (!RegExp(r'^[a-zA-Z0-9.:%_\-]{1,253}$').hasMatch(host))) {
+        throw const FormatException('目标地址无效。');
+      }
+    }
+    await widget.vault.changeItem(snippet ? 'snippets' : 'tunnels', id, {
+      'id': id,
+      'name': data['name'],
+      if (snippet) ...{
+        'command': data['command'],
+        'group': data['group'] ?? '',
+      } else ...{
+        'route': route,
+        'hostId': widget.host.id,
+        'favorite': data['favorite'] ?? false,
+      },
+    });
+  }
+
+  Future<void> edit(bool snippet, [Rule? original, bool synced = false]) async {
     final item = await Navigator.push<Rule>(
       context,
       MaterialPageRoute(
@@ -59,12 +93,30 @@ class _SessionToolsState extends State<SessionTools> {
       ),
     );
     if (item == null || !mounted) return;
-    await run(() => save([...local.where((r) => r != original), item]));
+    await run(
+      () => synced
+          ? publish(snippet, item)
+          : save([...local.where((r) => r != original), item]),
+    );
   }
 
   Future<void> remove(Rule row) async {
-    if (await confirm(context, '移除本机记录？', row['name'], '移除') && mounted) {
-      await run(() => save(local.where((item) => item != row).toList()));
+    if (await confirm(
+          context,
+          local.contains(row) ? '移除本机记录？' : '从所有设备移除此记录？',
+          row['name'],
+          '移除',
+        ) &&
+        mounted) {
+      await run(
+        () => local.contains(row)
+            ? save(local.where((item) => item != row).toList())
+            : widget.vault.changeItem(
+                row['route'] == null ? 'snippets' : 'tunnels',
+                row['id'],
+                null,
+              ),
+      );
     }
   }
 
@@ -95,12 +147,12 @@ class _SessionToolsState extends State<SessionTools> {
           '启动',
         ) &&
         mounted) {
-      await run(() => widget.connection.startTunnel(row['name'], route));
+      await run(() => widget.connection!.startTunnel(row['name'], route));
     }
   }
 
   Widget page(bool snippet) {
-    final doc = widget.vault.account?.base.document;
+    final doc = widget.vault.working?.document;
     final synced = List<Rule>.from(
       doc?[snippet ? 'snippets' : 'tunnels'] ?? [],
     );
@@ -121,7 +173,7 @@ class _SessionToolsState extends State<SessionTools> {
       padding: const EdgeInsets.all(12),
       children: [
         if (!snippet)
-          for (final t in widget.connection.tunnels)
+          for (final t in widget.connection?.tunnels ?? const <Tunnel>[])
             ListTile(
               leading: const Icon(Icons.play_circle),
               title: Text(t.name),
@@ -129,7 +181,7 @@ class _SessionToolsState extends State<SessionTools> {
               trailing: TextButton(
                 onPressed: busy
                     ? null
-                    : () => run(() => widget.connection.stopTunnel(t)),
+                    : () => run(() => widget.connection!.stopTunnel(t)),
                 child: const Text('停止'),
               ),
             ),
@@ -138,6 +190,13 @@ class _SessionToolsState extends State<SessionTools> {
           icon: const Icon(Icons.add),
           label: Text(snippet ? '新建本机片段' : '新建本机规则'),
         ),
+        if (canSync(snippet))
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => edit(snippet, null, true),
+            icon: const Icon(Icons.sync),
+            label: Text(snippet ? '新建同步片段' : '新建同步规则'),
+          ),
+        if (widget.vault.pending) const Text('有离线修改待上传'),
         if (snippet)
           Padding(
             padding: const EdgeInsets.symmetric(vertical: 12),
@@ -153,23 +212,31 @@ class _SessionToolsState extends State<SessionTools> {
         for (final row in rows)
           ListTile(
             title: Text(row['name']),
-            onTap: busy ? null : () => use(row),
+            leading: row['favorite'] == true ? const Icon(Icons.star) : null,
+            onTap: busy || widget.connection == null ? null : () => use(row),
             subtitle: Text(
               '${local.contains(row) ? "本机" : "同步"} · ${snippet ? row["command"] : describeRoute(row["route"])}',
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
             ),
-            trailing: local.contains(row)
-                ? PopupMenuButton<String>(
-                    enabled: !busy,
-                    onSelected: (v) =>
-                        v == 'edit' ? edit(snippet, row) : remove(row),
-                    itemBuilder: (_) => const [
-                      PopupMenuItem(value: 'edit', child: Text('编辑')),
-                      PopupMenuItem(value: 'remove', child: Text('移除')),
-                    ],
-                  )
-                : const Icon(Icons.chevron_right),
+            trailing: PopupMenuButton<String>(
+              enabled: !busy,
+              onSelected: (v) {
+                if (v == 'sync') {
+                  run(() => publish(snippet, row));
+                } else if (v == 'edit') {
+                  edit(snippet, row, !local.contains(row));
+                } else {
+                  remove(row);
+                }
+              },
+              itemBuilder: (_) => [
+                if (local.contains(row) && canSync(snippet))
+                  const PopupMenuItem(value: 'sync', child: Text('复制到同步库')),
+                const PopupMenuItem(value: 'edit', child: Text('编辑')),
+                const PopupMenuItem(value: 'remove', child: Text('移除')),
+              ],
+            ),
           ),
       ],
     );
@@ -191,6 +258,8 @@ class _SessionToolsState extends State<SessionTools> {
       body: SafeArea(
         child: Column(
           children: [
+            if (widget.connection == null)
+              const Text('可离线管理。请在已连接的终端中插入片段或启动转发。'),
             if (busy) const LinearProgressIndicator(),
             if (error.isNotEmpty) Text(error),
             Expanded(child: TabBarView(children: [page(true), page(false)])),
@@ -241,6 +310,11 @@ class _ToolEditorState extends State<ToolEditor> {
       return;
     }
     if (widget.snippet) {
+      if ((data['group'] ?? '').length > 60 ||
+          (data['command'] ?? '').length > 100000) {
+        setState(() => error = '分组限 60 个字符，命令限 100000 个字符。');
+        return;
+      }
       if ((data['command'] ?? '').trim().isEmpty) {
         setState(() => error = '请输入命令');
         return;
@@ -262,7 +336,7 @@ class _ToolEditorState extends State<ToolEditor> {
         'kind': kind,
         if (remote) ...{
           'bindPort': port,
-          'bindAddress': '127.0.0.1',
+          'bindAddress': route['bindAddress'] ?? '127.0.0.1',
           'targetHost': route['targetHost'] ?? '127.0.0.1',
           'targetPort': dest,
         } else ...{
@@ -279,14 +353,20 @@ class _ToolEditorState extends State<ToolEditor> {
 
   @override
   Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(title: Text(widget.snippet ? '本机命令片段' : '本机端口转发')),
+    appBar: AppBar(title: Text(widget.snippet ? '命令片段' : '端口转发')),
     body: ListView(
       padding: const EdgeInsets.all(16),
       children: [
         field(data, 'name', '名称'),
-        if (widget.snippet)
-          field(data, 'command', '命令', lines: 6)
-        else ...[
+        if (widget.snippet) ...[
+          field(data, 'group', '分组（可选）'),
+          field(data, 'command', '命令', lines: 6),
+        ] else ...[
+          SwitchListTile(
+            title: const Text('收藏规则'),
+            value: data['favorite'] == true,
+            onChanged: (v) => setState(() => data['favorite'] = v),
+          ),
           SegmentedButton<String>(
             segments: const [
               ButtonSegment(value: 'local', label: Text('本地')),

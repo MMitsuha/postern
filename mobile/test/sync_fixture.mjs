@@ -50,7 +50,27 @@ console.log(server.address().port)
 try {
   for await (const command of createInterface({ input: process.stdin })) {
     if (command === 'stop') break
-    if (command === 'race') {
+    if(command==='mobile'){
+      const {workspace_id}=store.db.prepare('SELECT workspace_id FROM users WHERE id=2').get()
+      const remoteKey=await deriveSyncKey('device-passphrase',workspace_id)
+      const doc=openWorkspace(store.pull(2,0).document,remoteKey)
+      assert.equal(doc.snippets[0].command,'date')
+      assert.equal(doc.tunnels[0].route.localPort,4500)
+      assert.equal(doc.identities[0].secret.password,'one')
+      assert.equal(doc.hosts[0].identityId,doc.identities[0].id)
+      doc.snippets[0].command='pwd'
+      doc.tunnels[0].route.localPort=4501
+      store.sync(2,{baseRevision:store.revision(2),document:encryptedDocument(sealWorkspace(doc,remoteKey)),requestId:'abcdef01'.repeat(8)},'desktop')
+    } else if(command==='invite'){
+      const {TeamClient}=await import('../../electron/team-client.ts')
+      const session=await store.accounts.login('tester',password,{kind:'desktop',label:'Mac'})
+      const client=new TeamClient({teamSession:()=>({endpoint:'http://127.0.0.1:'+server.address().port,workspace:workspaceId,key,token:session.token}),workspace:initial,secrets:{one:{password:'team-private'}}})
+      await client.list()
+      const team=(await client.action({op:'create',name:'interop'})).view.id
+      await client.action({op:'add',team,revision:1,username:'phone',role:'editor'})
+      const view=(await client.action({op:'publish',team,revision:2,kind:'host',source:initial.hosts[0].id,credential:true})).view
+      await client.action({op:'allow',team,revision:3,id:view.items[0].id,key:view.members.find(m=>m.username==='phone').key,enabled:true})
+    } else if (command === 'race') {
       // Simulate a desktop update between the mobile pull and push.
       server.prependListener('request', function race(request) {
         if (request.url !== '/v2/push') return

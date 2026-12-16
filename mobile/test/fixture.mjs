@@ -33,6 +33,13 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
   })
   client.on('session', accept => {
     const session = accept()
+    session.on('exec',(allow,deny,{command})=>{
+      if(!command.includes('mosh-server') || !process.env.TEST_MOSH_PORT) return deny()
+      const shell=allow()
+      shell.write('MOSH CONNECT '+process.env.TEST_MOSH_PORT+' AAAAAAAAAAAAAAAAAAAAAA\n')
+      shell.exit(0)
+      shell.end()
+    })
     session.on('sftp', accept => {
       const sftp = accept()
       sftp.on('end', () => sftp.end())
@@ -50,7 +57,17 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
         ? sftp.attrs(id, { mode: 0o100600, size: files.get(path).length }) : sftp.status(id, 2))
       sftp.on('WRITE', (id, handle, offset, data) => {
         const path = handle.toString()
-        files.set(path, Buffer.concat([files.get(path).subarray(0,offset),data]))
+        // Grow geometrically so a multi-MiB test upload does not copy the
+        // entire file on every SFTP write. Track the visible length separately.
+        const previous = files.get(path)
+        const size = Math.max(previous.length, offset + data.length)
+        let storage = Buffer.from(previous.buffer)
+        if (storage.length < size) {
+          storage = Buffer.alloc(Math.max(size, storage.length * 2))
+          previous.copy(storage)
+        }
+        data.copy(storage, offset)
+        files.set(path, storage.subarray(0, size))
         ok(id)
       })
       sftp.on('READ', (id, handle, offset, length) => {
