@@ -1,7 +1,6 @@
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { startSyncFixture } from './sync-fixture.mjs'
 import { randomBytes, createHash } from 'node:crypto'
-import { once } from 'node:events'
 import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
@@ -15,10 +14,9 @@ const scratch = await mkdtemp(join(tmpdir(), 'postern-sync-smoke-'))
 const password = () => randomBytes(24).toString('hex')
 const vaultPassphrase = password(), accountPassword = password(), sshPassword = password(), passphrase = password(), davPassword = password()
 const profileA = join(scratch, 'device-a'), profileB = join(scratch, 'device-b')
-const cli = '.cache/sync-server/sync.mjs'
-const serviceEnv = { ...process.env, MYSSH_SYNC_DIR: join(scratch, 'server'), MYSSH_SYNC_PORT: '0' }
+const directory = join(scratch, 'server')
 const apps = new Set(), connections = new Set(), clients = new Set()
-let syncProcess, syncClosed
+let service
 let publicKey
 const serverKey = ssh2.utils.generateKeyPairSync('ecdsa', { bits: 256 })
 const sshFingerprint = 'SHA256:' + createHash('sha256').update(ssh2.utils.parseKey(serverKey.public).getPublicSSH()).digest('base64').replace(/=+$/, '')
@@ -98,23 +96,9 @@ async function connectUsingSavedIdentities(page) {
   })
 }
 
-async function startSyncServer(port = '0') {
-  syncProcess = spawn(process.execPath, [cli, 'serve'], { env: { ...serviceEnv, MYSSH_SYNC_PORT: port }, stdio: ['ignore', 'pipe', 'inherit'], windowsHide: true })
-  syncClosed = once(syncProcess, 'close')
-  return new Promise((resolve, reject) => {
-    let output = ''
-    const timeout = setTimeout(() => reject(new Error('Sync server startup timed out')), 12_000)
-    syncProcess.stdout.on('data', chunk => {
-      output += chunk
-      const url = output.match(/http:\/\/127\.0\.0\.1:\d+(?=\s)/)
-      if (url) { clearTimeout(timeout); resolve(url[0]) }
-    })
-    syncClosed.then(() => { clearTimeout(timeout); reject(new Error('Sync server exited')) }, reject)
-  })
-}
-
 try {
-  const endpoint = await startSyncServer()
+  service = await startSyncFixture(directory)
+  const { endpoint } = service
   await new Promise(resolve => ssh.listen(0, '127.0.0.1', resolve))
   await new Promise(resolve => dav.listen(0, '127.0.0.1', resolve))
   const a = await desktop(profileA, true)
@@ -183,8 +167,7 @@ try {
   assert.deepEqual(recovered.settings.terminalColors, { foreground: '#eeeeee', background: '#223344', cursor: '#dd8822' })
   console.log('PASS: UI identity rename synced with its host binding intact; restarted device verified key and password SSH, host pin and WebDAV credentials')
 
-  syncProcess.kill()
-  await syncClosed
+  await service.stop()
   await Promise.all([a.page.evaluate(async () => {
     const host = (await window.postern.initialize()).workspace.hosts[0]
     await window.postern.saveHost({ ...host, note: 'from A', group: 'operations' }, host)
@@ -192,7 +175,7 @@ try {
     const host = (await window.postern.initialize()).workspace.hosts[0]
     await window.postern.saveHost({ ...host, note: 'from B', favorite: true }, host)
   })])
-  await startSyncServer(new URL(endpoint).port)
+  service = await startSyncFixture(directory, new URL(endpoint).port)
   await Promise.all([a.page, page].map(device => expect.poll(() => device.evaluate(async () => (await window.postern.initialize()).workspace.hosts[0]), { timeout: 12_000 }).toMatchObject({ group: 'operations', favorite: true })))
   const snapshots = await Promise.all([a.page, page].map(p => p.evaluate(async () => (await window.postern.initialize()).workspace)))
   assert.deepEqual(snapshots[0], snapshots[1])
@@ -224,13 +207,12 @@ try {
   await web.getByText(`v${updated}`, { exact: true }).waitFor()
   await web.getByRole('link', { name: '版本历史', exact: true }).click()
   await web.getByText('已开启实时更新', { exact: true }).waitFor()
-  syncProcess.kill()
-  await syncClosed
+  await service.stop()
   await page.evaluate(async () => {
     const snippet = (await window.postern.initialize()).workspace.snippets.find(item => item.id === 'web-restore')
     await window.postern.saveSnippet({ ...snippet, name: 'Edited marker', command: 'date' }, snippet)
   })
-  await startSyncServer(new URL(endpoint).port)
+  service = await startSyncFixture(directory, new URL(endpoint).port)
   await web.getByText(`版本 ${updated + 1}`, { exact: true }).waitFor()
   await web.getByRole('listitem').filter({ has: web.getByText(`版本 ${before.revision}`, { exact: true }) }).getByRole('link', { name: '恢复此版本' }).click()
   await web.getByRole('button', { name: '确认恢复' }).click()
@@ -268,7 +250,6 @@ try {
   for (const connection of connections) connection.destroy()
   ssh.close()
   dav.close()
-  if (syncProcess && syncProcess.exitCode === null) syncProcess.kill()
-  if (syncClosed) await syncClosed
+  await service?.stop()
   await rm(scratch, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 })
 }

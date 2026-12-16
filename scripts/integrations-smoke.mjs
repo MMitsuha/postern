@@ -1,7 +1,6 @@
 import { desktopLaunch } from './desktop-launch.mjs'
 import { _electron as electron } from 'playwright'
-import { spawn } from 'node:child_process'
-import { once } from 'node:events'
+import { startSyncFixture } from './sync-fixture.mjs'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
@@ -17,10 +16,7 @@ const apps = [],
   errors = []
 const random = () => randomBytes(18).toString('hex')
 const sshPassword = random()
-const service = spawn(process.execPath, ['.cache/sync-server/sync.mjs', 'serve'], {
-  env: { ...process.env, MYSSH_SYNC_DIR: join(root, 'server'), MYSSH_SYNC_PORT: '0' },
-  stdio: ['ignore', 'pipe', 'inherit']
-})
+let service
 const telnet = createServer((s) => {
   sockets.add(s)
   s.on('error', () => {})
@@ -75,16 +71,8 @@ async function launch(name, endpoint) {
   return page
 }
 try {
-  const endpoint = await new Promise((resolve, reject) => {
-    const timer = setTimeout(() => reject(Error('sync timeout')), 9000)
-    service.stdout.on('data', (d) => {
-      const endpoint = String(d).match(/http:\/\/127\.0\.0\.1:\d+/)?.[0]
-      if (endpoint) {
-        clearTimeout(timer)
-        resolve(endpoint)
-      }
-    })
-  })
+  service = await startSyncFixture(join(root, 'server'))
+  const { endpoint } = service
   for (const s of [model, ssh, telnet]) await new Promise((resolve) => s.listen(0, '127.0.0.1', resolve))
   const a = await launch('owner', endpoint),
     b = await launch('reader', endpoint)
@@ -183,10 +171,6 @@ try {
     s.destroy?.()
   }
   for (const s of [model, ssh, telnet]) s.close()
-  const stopped = once(service, 'close')
-  if (service.exitCode == null) {
-    service.kill()
-    await stopped
-  }
+  await service?.stop()
   await rm(root, { recursive: true, force: true })
 }
