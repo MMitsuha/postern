@@ -1,3 +1,4 @@
+import { desktopLaunch } from './desktop-launch.mjs'
 import { _electron as electron } from 'playwright'
 import { spawn } from 'node:child_process'
 import { once } from 'node:events'
@@ -51,10 +52,7 @@ const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519
 async function launch(name, endpoint) {
   const env = { ...process.env, POSTERN_USER_DATA: join(root, name) }
   delete env.ELECTRON_RUN_AS_NODE
-  const args = env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []
-  const app = await electron.launch(env.POSTERN_EXECUTABLE
-    ? { env, args, executablePath:env.POSTERN_EXECUTABLE }
-    : { env, args:[...args,'.'] })
+  const app = await electron.launch(desktopLaunch(env))
   apps.push(app)
   const page = await app.firstWindow()
   page.setDefaultTimeout(9000)

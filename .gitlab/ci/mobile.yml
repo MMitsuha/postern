@@ -1,0 +1,35 @@
+# The pinned Linux Flutter SDK is x64. Keep this job off ARM-only runners.
+mobile:test:
+  stage: test
+  image: $NODE_IMAGE
+  tags: [docker, amd64]
+  needs: []
+  timeout: 40m
+  variables:
+    FLUTTER_STORAGE_BASE_URL: https://storage.flutter-io.cn
+    PUB_CACHE: "$CI_PROJECT_DIR/.cache/pub"
+    FLUTTER_SUPPRESS_ANALYTICS: "true"
+  rules:
+    - if: '$POSTERN_MOBILE_CI == "false"'
+      when: never
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event" || $CI_COMMIT_BRANCH'
+      changes:
+        - mobile/**/*
+        - src/shared/**/*
+        - electron/crypto.ts
+        - server/**/*
+        - package-lock.json
+        - scripts/ci/mobile-test.sh
+        - .gitlab/ci/mobile.yml
+  cache:
+    - key:
+        files: [scripts/ci/mobile-test.sh]
+        prefix: flutter-linux-x64
+      paths: ['.cache/flutter-sdk/*.tar.xz']
+    - key:
+        files: [mobile/pubspec.lock, package-lock.json]
+        prefix: mobile-linux-x64
+      paths: [.cache/pub/, .npm/]
+  script:
+    - bash scripts/ci/mobile-test.sh

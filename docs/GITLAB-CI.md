@@ -1,43 +1,42 @@
 # Postern GitLab CI/CD
 
-仓库根的 `.gitlab-ci.yml` 默认使用带 `docker` + `arm64` 标签的 Runner（固定到实例的 ARM64 Docker Runner，与 ot-mon、mihomo-config 等项目的约定一致）执行验证、Linux 桌面回归和 Linux 打包。启用 `POSTERN_NATIVE_CI=true` 后，流水线还支持 macOS 和 Windows 原生任务、三平台 GitLab Release 及可选的签名更新清单。
+[流水线入口](../.gitlab-ci.yml) 定义阶段、变量、默认 Runner 和触发策略。任务按职责拆分到 [.gitlab/ci](../.gitlab/ci/)。
+
+| 文件 | 职责 |
+| --- | --- |
+| [common.yml](../.gitlab/ci/common.yml) | 平台、缓存、原生任务及版本标签规则 |
+| [desktop.yml](../.gitlab/ci/desktop.yml) | 桌面验证、依赖审计、端到端回归、三平台打包 |
+| [mobile.yml](../.gitlab/ci/mobile.yml) | Flutter 依赖锁定、分析和测试 |
+| [sync.yml](../.gitlab/ci/sync.yml) | 服务端审计、镜像构建、生产部署 |
+| [release.yml](../.gitlab/ci/release.yml) | 版本一致性、签名更新清单、GitLab Release |
 
 ## 流水线结构
 
-| 阶段 | 任务 | 触发条件 | 说明 |
-| --- | --- | --- | --- |
-| verify | `verify` | MR、分支、Tag | `npm ci`、类型检查、测试、同步服务构建、全依赖与生产依赖审计 |
-| verify | `sync:audit` | MR 或分支中同步服务相关文件有变更 | 审计服务的运行、构建和测试依赖 |
-| verify | `macos:test` | 默认分支或版本 Tag，启用原生 CI | macOS 原生 `npm test` 与生产构建 |
-| verify | `windows:test` | 默认分支或版本 Tag，启用原生 CI | Windows 原生 `npm test`、PowerShell 参数测试与生产构建 |
-| verify | `version:check` | `vX.Y.Z` Tag | 要求 Tag 与 `package.json` 版本严格一致 |
-| test | `linux:e2e` | MR、默认分支、版本 Tag | Docker + Xvfb + gnome-keyring，真实打包应用回归 |
-| test | `macos:e2e` | 默认分支或版本 Tag，启用原生 CI 后手动运行 | 需要已登录 GUI 会话，运行签名前的打包应用回归 |
-| test | `windows:e2e` | 默认分支或版本 Tag，启用原生 CI 后手动运行 | 原生 Windows GUI 回归 |
-| package | `linux:package` | 版本 Tag | AppImage / DEB，生成归一化资产与校验和 |
-| package | `macos:package` | 版本 Tag，启用原生 CI | DMG / ZIP，存在凭据时签名并公证 |
-| package | `windows:package` | 版本 Tag，启用原生 CI | NSIS Setup / Portable，存在证书时 Authenticode 签名 |
-| package | `sync:image` | 推送到受保护的默认分支且同步服务相关文件有变更 | 构建 ARM64 镜像，验证容器重建后账号可登录，再推送到项目 Registry |
-| release | `update:manifest` | 版本 Tag，启用原生 CI 且提供私钥后手动运行 | 从三平台资产生成并签名 `latest.json`，供更新服务器发布 |
-| release | `release` | 版本 Tag，启用原生 CI | 三平台验证、Linux e2e、版本检查和三平台打包通过后创建 GitLab Release |
-| deploy | `sync:deploy` | `sync:image` 成功 | 在 `production/sync` 环境更新 Compose 服务并等待健康检查通过 |
+| 场景 | 运行内容 |
+| --- | --- |
+| 分支与标签 | `verify` 安装依赖、执行单元测试和桌面及同步服务构建。独立的 `audit` 用根锁文件审计全部及生产依赖，阈值为 moderate |
+| 合并请求、默认分支及版本标签 | `linux:e2e` 取得 `verify` 的构建输出，在 Xvfb、D-Bus 和 gnome-keyring 中以非 root 用户验证打包应用 |
+| 移动端和相关代码变更、版本标签 | `mobile:test` 运行 Flutter 分析与测试，包括本地 SSH 和同步服务回环测试 |
+| 同步服务相关变更、CI 配置变更或版本标签 | `sync:audit` 对 server/package-lock.json 执行独立审计 |
+| 受保护默认分支的同步服务变更推送 | `sync:image` 验证镜像并推送。通过前面各阶段后，`sync:deploy` 串行更新生产环境 |
+| 默认分支及版本标签开启原生 CI | `macos:test`、`windows:test` 在原生平台验证并构建，两个原生 GUI 回归任务可手动运行 |
+| 版本标签 `vX.Y.Z` | `version:check` 校验版本。Linux 打包 AppImage、DEB；原生 CI 还会打包 DMG、ZIP、NSIS、Portable 并发布 GitLab Release |
 
-`release` 通过 `needs` 强制依赖 Linux 验证、macOS/Windows 原生测试、`linux:e2e`、版本检查和三个 package 任务，因此单元测试或 Linux 桌面回归失败不会发布。三平台安装包只在版本 Tag 上构建，避免默认分支每次提交永久占用大体积 artifacts。
+已有关联合并请求时，仅跳过重复的分支 push 流水线，保留手动和定时入口。标签、合并请求和手动运行均不会触发生产部署。
+
+各平台验证任务通过 JUnit 上报结果，把 `out/`、许可文件和同步服务构建产物保留 2 天。Linux 回归和各平台打包下载本平台构建结果。每个作业仍用锁文件安装本平台的依赖，避免跨 Runner 复用原生模块。手动原生 GUI 回归独立构建，不依赖可能已过期的制品。打包阶段等待所有必需测试通过，Release 只引用永久打包制品，签名清单只下载三个打包作业的产物。
 
 ## 运行器要求
 
-在 GitLab **Settings → CI/CD → Runners** 确认项目可使用带 `docker` + `arm64` 标签的 Runner。启用原生 CI 时，还需要 `macos` 和 `windows` Runner。
-
 | 标签 | 执行器 | 要求 |
 | --- | --- | --- |
-| `docker`, `arm64` | Docker | 全部容器作业。可拉取 `node:24.23.0-bookworm`（或自定义 `NODE_IMAGE`），作业容器以 root 运行以便 `apt-get`，并使用独立非 root 用户执行桌面测试；镜像作业需要能访问 Docker daemon，使用 BuildKit 和支持 `--wait` 的 Compose 插件。建议 4 CPU / 8 GB |
-| `deploy`, `arm64` | Shell | 在固定的生产宿主机运行 Docker 与 Compose，能拉取项目 Registry 镜像。需要 `tar`、`sha256sum` 和持久备份空间 |
-| `macos` | Shell | macOS 13+、Xcode Command Line Tools，能访问 `nodejs.org`。签名和公证需要 Keychain 与 `notarytool`。`macos:e2e` 需要真实登录会话 |
-| `windows` | Shell | Windows 10/11、PowerShell 7，能访问 `nodejs.org`。electron-builder 会下载 NSIS，签名可选 |
+| `docker, arm64` | Docker | Node 24、Linux 桌面及发布任务。Linux GUI 测试需要容器内 root 安装系统依赖，镜像作业需要 Docker daemon、BuildKit 和支持 `--wait` 的 Compose 插件 |
+| `docker, amd64` | Docker | 移动端检查。固定 Linux x64 Flutter 3.50.3，首次运行须下载 SDK 并核对 SHA-256，需为解包和缓存预留磁盘空间 |
+| `deploy, arm64` | Shell | 固定生产主机，能访问 Registry，具备 Docker、Compose、tar、sha256sum 及持久备份目录 |
+| `macos` | Shell | macOS 13+、Xcode Command Line Tools、Keychain 和可用签名环境，手动 GUI 回归需要已登录桌面 |
+| `windows` | Shell | Windows 10/11、PowerShell 7 和可用的 NSIS 下载源，手动 GUI 回归需要已登录桌面 |
 
-实例上另有 amd64 Docker Runner（`docker`, `amd64`），但容器作业通过 `docker, arm64` 标签对固定到 ARM64 Runner，避免同一作业在两种架构间漂移、产生不同架构的缓存与 Linux 制品。容器任务继承该标签对，macOS 和 Windows 原生任务使用各自的 Shell Runner。流水线缓存 `.npm/`、`.cache/electron/` 和 `.cache/electron-builder/`。三平台安装包体积较大，GitLab 的 **Maximum artifacts size** 应允许对应包的上传。
-
-各平台的安装步骤使用 `npm run ci:install`。它从 `nodejs.org` 下载并校验当前 Node.js 版本的头文件，再执行 `npm ci`，使 `node-gyp` 能使用 `tar` 8 构建 SSH 原生模块。
+各平台用 `npm run ci:install` 校验 Node.js 头文件并执行 `npm ci`。缓存按平台、Node 版本和锁文件隔离。移动端只安装测试所需的 Node 运行时依赖，单独缓存 SDK 压缩包和 Pub 依赖。发布安装包仍受项目的制品大小和保留策略限制。
 
 ## CI/CD 变量
 
@@ -51,7 +50,9 @@
 | `NODE_IMAGE` | `node:${POSTERN_NODE_VERSION}-bookworm` | Linux Docker 任务镜像。Docker Hub 不可用时可指定镜像仓库地址 |
 | `SYNC_NODE_IMAGE` | `docker.m.daocloud.io/library/node:${POSTERN_NODE_VERSION}-bookworm-slim` | `server/Dockerfile` 的基础镜像。`registry-1.docker.io` 直连当前超时，默认经 DaoCloud 镜像拉取；直连恢复后改回 `node:${POSTERN_NODE_VERSION}-bookworm-slim`。可用同名 GitLab 项目变量覆盖 |
 | `POSTERN_NATIVE_CI` | 未设置 | 两个原生 Runner 就绪后设为 `true`，启用原生测试、三平台打包与发布 |
-| `RELEASE_CLI_IMAGE` | `registry.gitlab.com/gitlab-org/release-cli:latest` | Release 任务镜像 |
+| `RELEASE_CLI_IMAGE` | `registry.gitlab.com/gitlab-org/cli:latest` | GitLab 原生 release 任务使用的 glab 镜像。若设过旧版 release-cli 覆盖值，请一并更新 |
+| `POSTERN_MOBILE_CI` | 未设置 | 按路径触发 Flutter 分析和测试，设为 `false` 可关闭 |
+| `FLUTTER_STORAGE_BASE_URL` | `https://storage.flutter-io.cn` | Flutter SDK 与引擎下载源，固定版本及摘要在 scripts/ci/mobile-test.sh |
 | `ELECTRON_MIRROR` | npmmirror | Electron 二进制下载镜像 |
 | `ELECTRON_BUILDER_BINARIES_MIRROR` | npmmirror | electron-builder 工具镜像 |
 | `NPM_CONFIG_REGISTRY` | npm 默认 | npm 私有镜像或代理 |
@@ -94,7 +95,9 @@
 
 ## 同步服务自动部署
 
-启用项目的 Container Registry 并保护默认分支。流水线使用 GitLab 自带的 `CI_REGISTRY_USER` 和 `CI_REGISTRY_PASSWORD` 登录。推送同步服务、共享代码、相关测试或部署配置的变更后，`sync:audit` 检查 `server/package-lock.json`。`sync:image` 安装同一锁文件中的依赖，运行同步服务与合并测试，构建并验证 `$CI_REGISTRY_IMAGE/sync:$CI_COMMIT_SHA`。服务部署由这两个作业把关，桌面流水线单独报告其测试和审计结果。
+启用项目的 Container Registry 并保护默认分支。镜像及部署作业用 GitLab 自带的临时 Registry 凭据登录。只有受保护默认分支 push 命中服务代码、共享模块、镜像输入、Compose 或同步部署脚本时才生成这两个作业。单改流水线 YAML 会执行审计，不触发生产变更。
+
+`sync:image` 等待 `verify`、`audit` 和 `sync:audit` 全部成功后，按 server/package-lock.json 构建服务器并通过容器重建测试，才推送 `$CI_REGISTRY_IMAGE/sync:$CI_COMMIT_SHA`。生产部署遵循阶段顺序，因此镜像推送后如桌面回归或启用的移动端测试失败，生产主机仍保持原版本。保留服务器的 WebSocket 反代配置，/v2/live 需要 Upgrade 和 Authorization 请求头。
 
 `sync:deploy` 串行拉取该提交的镜像，使用固定的 Compose 项目 `postern-sync` 更新服务。首次部署使用 `postern-sync_sync-data` 卷。若容器已被删除但卷仍存在，脚本会停止，避免把已有数据当作空白安装。请先确认原镜像和卷的配对关系，或按下文恢复。
 
@@ -143,12 +146,26 @@ package 任务的 artifacts 设置为 `expire_in: never`，避免 Release 链接
 - `release` 任务不下载大体积产物，只使用 GitLab artifacts 链接；CI/CD 访问仍受项目可见性与 GitLab 权限控制。
 - `macos:e2e` 和 `windows:e2e` 是手动作业，因为它们需要真实 GUI 会话；不要把它们设为发布门禁，除非运行器已具备对应桌面环境。
 
-## 本地等价命令
+## 本地验证
+
+未推送的本地 include 还不在 GitLab 分支上。以下命令先展开本地片段，再交由当前项目的 GitLab CI Lint 解析继承关系和作业条件。模拟使用远端 main 的提交差异，不会启动真实流水线。
+
+```bash
+mkdir -p .cache
+node scripts/ci/expand-config.mjs > .cache/gitlab-check.yml
+glab ci lint --dry-run --ref main --include-jobs .cache/gitlab-check.yml
+```
+
+本地回归命令如下。打包应用的扩展回归需提前运行 `npm run sync:build`，并在 `scripts/test-packaged.mjs` 可执行文件参数之后追加 `--extended`。
+
 
 ```bash
 npm run typecheck
 npm test
 npm run test:e2e
+npm run test:workspace
+npm run test:sync:e2e
+npm run test:integrations
 npm run test:linux -- release/linux-arm64-unpacked/postern
 npm run test:mac-signing
 npm run test:windows-signing
@@ -164,6 +181,6 @@ npm run test:packaged -- <可执行文件路径>
 - **Docker Hub 拉取失败**：把 `NODE_IMAGE` 改为可用的 Node 24 镜像；Release 任务同理修改 `RELEASE_CLI_IMAGE`。同步镜像构建的基础镜像由 `SYNC_NODE_IMAGE` 控制（默认经 DaoCloud 镜像，因为 `registry-1.docker.io` 直连超时）；镜像也不可用时把它指向其他可达的 registry，或先把基础镜像推送到项目 Registry。
 - **Electron 下载失败**：检查 `ELECTRON_MIRROR` / `ELECTRON_BUILDER_BINARIES_MIRROR`，或预置运行器缓存。
 - **package artifact 上传失败/过大**：提高 GitLab 项目 artifacts 上限（≥ 300 MB/任务），或改用对象存储；Release 链接依赖这些 artifacts。
-- **Linux e2e 凭据失败**：确认 `linux:e2e` 的 `apt-get` 步骤成功安装了 `gnome-keyring`、`libsecret`、`dbus-x11`，且没有移除脚本中的 `--password-store=gnome-libsecret`。
+- **Linux e2e 凭据失败**：确认 `scripts/ci/setup-linux-e2e.sh` 的 `apt-get` 步骤成功安装了 `gnome-keyring`、`libsecret`、`dbus-x11`，且没有移除脚本中的 `--password-store=gnome-libsecret`。
 - **macOS 公证失败**：确认 `MAC_CSC_LINK`、`MAC_CSC_KEY_PASSWORD`、`APPLE_ID`、`APPLE_APP_SPECIFIC_PASSWORD`、`APPLE_TEAM_ID` 均可在该 Tag 上访问；先用本地 `npm run dist:mac:notarized` 验证证书。
 - **Windows 签名失败**：确认 PFX 包含代码签名用途的私钥，`WIN_CSC_KEY_PASSWORD` 正确，并在受保护 Tag/分支上运行。

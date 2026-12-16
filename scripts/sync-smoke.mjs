@@ -6,7 +6,7 @@ import { mkdir, mkdtemp, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
-import electronPath from 'electron'
+import { desktopLaunch } from './desktop-launch.mjs'
 import { _electron as electron } from 'playwright'
 import { expect } from 'playwright/test'
 import ssh2 from 'ssh2'
@@ -53,8 +53,7 @@ async function desktop(profile, allowTrust) {
   const env = { ...process.env, POSTERN_USER_DATA: profile }
   delete env.ELECTRON_RUN_AS_NODE
   delete env.ELECTRON_RENDERER_URL
-  const testArgs = process.env.POSTERN_TEST_ARGS?.split(/\s+/).filter(Boolean) ?? []
-  const app = await electron.launch({ executablePath: process.platform === 'linux' ? electronPath : undefined, args: [...testArgs, '.'], env })
+  const app = await electron.launch(desktopLaunch(env))
   apps.add(app)
   const page = await app.firstWindow()
   page.setDefaultTimeout(12_000)

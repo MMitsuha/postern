@@ -1,8 +1,8 @@
 import { createHmac, createCipheriv, createDecipheriv, randomBytes } from 'node:crypto'
 import { readFile, writeFile } from 'node:fs/promises'
-import { safeStorage } from 'electron'
+import type { SafeStorage } from 'electron'
 
-export async function deviceKey(path: string) {
+export async function deviceKey(path: string, safeStorage: SafeStorage) {
   let encrypted: Buffer
   try {
     encrypted = await readFile(path)

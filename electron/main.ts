@@ -10,7 +10,7 @@ import { ExternalEdits } from './external-edit'
 import {deviceKey} from './private-files'
 import { archiveFile, searchArchive,pruneArchives,readArchive } from './archive'
 import { DeviceLock, CommandHistory, configureLock, historyRequest } from './device'
-import { app, powerMonitor, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { app, safeStorage, powerMonitor, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir, userInfo } from 'node:os'
@@ -625,7 +625,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   store = new Store()
   await store.load(true)
   if(store.secureStorage){
-    try{privateKey=await deviceKey(join(app.getPath('userData'),'private-files.key'))}
+    try{privateKey=await deviceKey(join(app.getPath('userData'),'private-files.key'),safeStorage)}
     catch(e){logError('device key',e)}
   }
   cleanupLogs()

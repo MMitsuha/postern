@@ -1,3 +1,4 @@
+import { desktopLaunch } from './desktop-launch.mjs'
 import { _electron as electron } from 'playwright'
 import { mkdtemp, mkdir } from 'node:fs/promises'
 import { resolve } from 'node:path'
@@ -6,7 +7,7 @@ import assert from 'node:assert/strict'
 await mkdir('artifacts', { recursive: true })
 const env = { ...process.env, POSTERN_USER_DATA: await mkdtemp(resolve('artifacts/privacy-')) }
 delete env.ELECTRON_RUN_AS_NODE
-const options = { args: [ ...(env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []), '.' ], env }
+const options = desktopLaunch(env)
 const errors = []
 let app
 async function launch() {

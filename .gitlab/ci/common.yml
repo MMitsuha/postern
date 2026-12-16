@@ -1,0 +1,59 @@
+# Keep installed native modules out of caches. A platform's verify job is the only writer.
+.node-cache:
+  variables:
+    CACHE_POLICY: pull
+  cache:
+    key:
+      files: [package-lock.json]
+      prefix: "$CACHE_PLATFORM-node-$POSTERN_NODE_VERSION"
+    paths:
+      - .npm/
+      - .cache/electron/
+      - .cache/electron-builder/
+    policy: $CACHE_POLICY
+
+.linux:
+  extends: .node-cache
+  image: $NODE_IMAGE
+  variables:
+    CACHE_PLATFORM: linux-arm64
+
+.macos:
+  extends: .node-cache
+  tags: [macos]
+  variables:
+    CACHE_PLATFORM: macos-arm64
+  before_script:
+    - postern_node_bin=$(bash scripts/ci/setup-macos-node.sh)
+    - export PATH="$postern_node_bin:$PATH"
+    - node --version
+    - npm --version
+
+.windows:
+  extends: .node-cache
+  tags: [windows]
+  variables:
+    CACHE_PLATFORM: windows-amd64
+  before_script:
+    - '& .\scripts\ci\setup-windows-node.ps1'
+    - node --version
+    - npm --version
+
+.version-tag:
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+
+.native-release:
+  rules:
+    - if: '$POSTERN_NATIVE_CI == "true" && $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+
+.native-test:
+  rules:
+    - if: '$POSTERN_NATIVE_CI == "true" && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/)'
+
+.native-e2e:
+  needs: []
+  rules:
+    - if: '$POSTERN_NATIVE_CI == "true" && ($CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH || $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/)'
+      when: manual
+      allow_failure: true

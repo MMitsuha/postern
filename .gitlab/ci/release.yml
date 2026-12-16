@@ -1,0 +1,65 @@
+version:check:
+  extends: .version-tag
+  stage: verify
+  image: $NODE_IMAGE
+  script:
+    - |
+      node -e "const tag = 'v' + require('./package.json').version; if (process.env.CI_COMMIT_TAG !== tag) { console.error('Expected tag ' + tag); process.exit(1) }"
+
+update:manifest:
+  stage: release
+  image: $NODE_IMAGE
+  dependencies: [linux:package, macos:package, windows:package]
+  rules:
+    - if: '$POSTERN_NATIVE_CI == "true" && $CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/ && $POSTERN_UPDATE_PRIVATE_KEY'
+      when: manual
+      allow_failure: true
+  variables:
+    POSTERN_LINUX_TARGET: linux-arm64
+    POSTERN_MACOS_TARGET: darwin-arm64
+    POSTERN_WINDOWS_TARGET: win32-x64
+  script:
+    - bash scripts/ci/update-manifest.sh
+  artifacts:
+    expire_in: 1 year
+    paths:
+      - release/update/
+
+release:
+  extends: .native-release
+  stage: release
+  image: $RELEASE_CLI_IMAGE
+  resource_group: release
+  interruptible: false
+  # Package jobs gate this stage. Only the links are needed here.
+  dependencies: []
+  script:
+    - glab --version
+  release:
+    name: 'Postern $CI_COMMIT_TAG'
+    tag_name: '$CI_COMMIT_TAG'
+    description: |
+      Postern $CI_COMMIT_TAG
+
+      发布验证与平台边界见 docs/RELEASE-VERIFICATION.md。
+      Windows/macOS 签名与公证仅在对应的受保护 CI/CD 变量存在时启用。
+    assets:
+      links:
+        - name: "macOS DMG"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/Postern-macos.dmg?job=macos%3Apackage"
+        - name: "macOS ZIP"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/Postern-macos.zip?job=macos%3Apackage"
+        - name: "Windows Setup"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/Postern-windows-setup.exe?job=windows%3Apackage"
+        - name: "Windows Portable"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/Postern-windows-portable.exe?job=windows%3Apackage"
+        - name: "Linux AppImage"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/Postern-linux.AppImage?job=linux%3Apackage"
+        - name: "Linux DEB"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/Postern-linux.deb?job=linux%3Apackage"
+        - name: "macOS checksums"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/SHA256SUMS-macos.txt?job=macos%3Apackage"
+        - name: "Windows checksums"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/SHA256SUMS-windows.txt?job=windows%3Apackage"
+        - name: "Linux checksums"
+          url: "$CI_PROJECT_URL/-/jobs/artifacts/$CI_COMMIT_TAG/raw/assets/SHA256SUMS-linux.txt?job=linux%3Apackage"

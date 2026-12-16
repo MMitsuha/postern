@@ -1,3 +1,4 @@
+import { desktopLaunch } from './desktop-launch.mjs'
 import { _electron as electron } from 'playwright'
 import ssh2 from 'ssh2'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
@@ -223,11 +224,7 @@ const env = {
   POSTERN_UPDATE_DOWNLOAD_DIR: updateDirectory
 }
 delete env.ELECTRON_RUN_AS_NODE
-const testArgs = [
-  ...(process.env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []),
-  ...(process.env.POSTERN_TEST_ARGS ? process.env.POSTERN_TEST_ARGS.split(/\s+/).filter(Boolean) : [])
-]
-const launchOptions = process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: testArgs, env } : { args: [...testArgs, '.'], env }
+const launchOptions = desktopLaunch(env)
 let app
 const errors = []
 const launch = async (restoring = false) => {

@@ -1,0 +1,99 @@
+.desktop-verify:
+  stage: verify
+  timeout: 30m
+  variables:
+    CACHE_POLICY: pull-push
+  script:
+    - npm run ci:install
+    - npm test -- --reporter=default --reporter=junit --outputFile.junit=artifacts/junit.xml
+    # npm run build includes tsc and redistributable license generation.
+    - npm run build
+    - npm run sync:build
+  artifacts:
+    expire_in: 2 days
+    reports:
+      junit: artifacts/junit.xml
+    paths:
+      - out/
+      - .cache/postern-licenses/
+      - .cache/sync-server/sync.mjs
+
+verify:
+  extends: [.linux, .desktop-verify]
+
+audit:
+  stage: verify
+  image: $NODE_IMAGE
+  timeout: 10m
+  script:
+    - npm audit --package-lock-only --audit-level=moderate
+    - npm audit --package-lock-only --omit=dev --audit-level=moderate
+
+macos:test:
+  extends: [.macos, .desktop-verify, .native-test]
+
+windows:test:
+  extends: [.windows, .desktop-verify, .native-test]
+
+.desktop-e2e:
+  stage: test
+  timeout: 45m
+  artifacts:
+    when: on_failure
+    expire_in: 1 week
+    paths:
+      - artifacts/*.png
+      - artifacts/**/*.png
+      - artifacts/**/logs/*.log
+
+linux:e2e:
+  extends: [.linux, .desktop-e2e]
+  timeout: 60m
+  needs:
+    - job: verify
+      artifacts: true
+  before_script:
+    - bash scripts/ci/setup-linux-e2e.sh
+  script:
+    - runuser -u postern-ci -- bash scripts/ci/linux-e2e.sh
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "merge_request_event"'
+    - if: '$CI_COMMIT_BRANCH == $CI_DEFAULT_BRANCH'
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+
+macos:e2e:
+  extends: [.macos, .desktop-e2e, .native-e2e]
+  script:
+    - bash scripts/ci/macos-e2e.sh
+
+windows:e2e:
+  extends: [.windows, .desktop-e2e, .native-e2e]
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/windows-e2e.ps1
+
+# Wait for the entire test stage; download only this platform's build.
+.desktop-package:
+  stage: package
+  interruptible: false
+  timeout: 60m
+  artifacts:
+    expire_in: never
+    paths: [assets/]
+
+linux:package:
+  extends: [.linux, .desktop-package, .version-tag]
+  dependencies: [verify]
+  script:
+    - bash scripts/ci/linux-package.sh
+
+macos:package:
+  extends: [.macos, .desktop-package, .native-release]
+  dependencies: [macos:test]
+  script:
+    - bash scripts/ci/macos-package.sh
+
+windows:package:
+  extends: [.windows, .desktop-package, .native-release]
+  dependencies: [windows:test]
+  script:
+    - powershell -NoProfile -ExecutionPolicy Bypass -File scripts/ci/windows-package.ps1

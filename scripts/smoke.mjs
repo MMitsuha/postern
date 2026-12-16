@@ -1,3 +1,4 @@
+import { desktopLaunch } from './desktop-launch.mjs'
 import { _electron as electron } from 'playwright'
 import ssh2 from 'ssh2'
 import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
@@ -72,11 +73,7 @@ await new Promise(resolve => ssh.listen(0, '127.0.0.1', resolve))
 const port = ssh.address().port
 const env = { ...process.env, POSTERN_USER_DATA: profile }
 delete env.ELECTRON_RUN_AS_NODE
-const testArgs = [
-  ...(process.env.POSTERN_TEST_NO_SANDBOX ? ['--no-sandbox'] : []),
-  ...(process.env.POSTERN_TEST_ARGS ? process.env.POSTERN_TEST_ARGS.split(/\s+/).filter(Boolean) : [])
-]
-const launchOptions = process.env.POSTERN_EXECUTABLE ? { executablePath: resolve(process.env.POSTERN_EXECUTABLE), args: testArgs, env } : { args: [...testArgs, '.'], env }
+const launchOptions = desktopLaunch(env)
 let app
 const errors = []
 try {
