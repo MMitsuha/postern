@@ -9,6 +9,7 @@ import 'console.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
 import 'team.dart';
+import 'team_editor.dart';
 import 'vault.dart';
 import 'workspace.dart';
 
@@ -157,19 +158,68 @@ class _TeamPageState extends State<TeamPage> {
         ],
       ),
     );
-    if (data == null ||
-        !mounted ||
-        !await confirm(
-          context,
-          '向所有成员发布？',
-          data['command'] ?? '只发布主机信息，不含登录凭据。',
-          '发布',
-        ) ||
-        !mounted) {
-      return;
-    }
-    await run(() => api.publish(group!, data));
+    if (data != null && mounted) await edit(data);
   }
+
+  bool get owner => (group!['members'] as List).any(
+    (m) => m['key'] == api.me && m['role'] == 'owner',
+  );
+
+  Future<void> edit(Json asset, {Json? item}) async {
+    final g = group!;
+    final change = await Navigator.push<TeamEdit>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TeamEditor(
+          asset,
+          editing: item != null,
+          protected: item?['secret'] != null,
+          identities: owner && asset['kind'] == 'host'
+              ? widget.vault
+                    .items('identities')
+                    .where(shareableIdentity)
+                    .toList()
+              : [],
+          recipients: [
+            for (final m in g['members'])
+              if (m['key'] != api.me &&
+                  (item?['granted'] ?? []).contains(m['key']))
+                m['username'],
+          ],
+        ),
+      ),
+    );
+    if (change == null || !mounted) return;
+    await run(
+      () => item == null
+          ? api.publish(g, change.asset, identity: change.identity)
+          : api.replace(g, item, change.asset, identity: change.identity),
+    );
+  }
+
+  Future<void> remove(Json item) async {
+    final g = group!;
+    if (await confirm(
+          context,
+          '从团队移除条目？',
+          '${item["asset"]["name"]}\n成员将无法再获取此条目，已经取得的副本无法收回。',
+          '移除',
+        ) &&
+        mounted) {
+      await run(() => api.remove(g, item));
+    }
+  }
+
+  Future<void> preview(int version) => run(() async {
+    final g = group!;
+    final snapshot = await api.snapshot(g, version);
+    if (!mounted) return;
+    final ok = await Navigator.push<bool>(
+      context,
+      MaterialPageRoute(builder: (_) => SnapshotPreview(g, snapshot)),
+    );
+    if (ok == true && mounted) await api.restore(g, snapshot);
+  });
 
   Future<void> use(Json item) async {
     final Json asset = item['asset'];
@@ -233,24 +283,7 @@ class _TeamPageState extends State<TeamPage> {
         !mounted) {
       return;
     }
-    await run(() async {
-      final g = group!,
-          id = item['id'],
-          team = g['id'],
-          key = member['key'],
-          label = '$team/$id/secret';
-      final value = enable
-          ? api.wrap(key, label, api.read(item['secret'], label))
-          : null;
-      await api.account.team({
-        'op': 'grant',
-        'id': id,
-        'team': team,
-        'revision': g['revision'],
-        'key': key,
-        'secret': value,
-      });
-    });
+    await run(() => api.grant(group!, item, member['key'], enable));
   }
 
   @override
@@ -394,6 +427,25 @@ class _TeamPageState extends State<TeamPage> {
                       ),
                   ],
                 ),
+                if (role == 'owner')
+                  ExpansionTile(
+                    title: const Text('版本历史'),
+                    children: [
+                      if ((g['history'] ?? []).isEmpty)
+                        const ListTile(title: Text('暂无历史版本')),
+                      for (final entry in g['history'] ?? [])
+                        ListTile(
+                          title: Text(
+                            'v${entry["version"]} · ${entry["count"]} 项 · ${entry["actor"]}',
+                          ),
+                          subtitle: Text(
+                            '${DateTime.fromMillisecondsSinceEpoch(entry["time"]).toLocal().toString().split(".").first} · 操作前',
+                          ),
+                          trailing: const Text('预览'),
+                          onTap: () => preview(entry['version']),
+                        ),
+                    ],
+                  ),
                 for (final room in g['rooms'])
                   if (room['owner'] != api.me)
                     ListTile(
@@ -419,11 +471,37 @@ class _TeamPageState extends State<TeamPage> {
                                 : '命令片段',
                           ),
                           onTap: () => run(() => use(row)),
-                          trailing: Icon(
+                          leading: Icon(
                             row['secret'] != null
                                 ? Icons.key
-                                : Icons.chevron_right,
+                                : row['kind'] == 'host'
+                                ? Icons.dns_outlined
+                                : Icons.code,
                           ),
+                          trailing:
+                              role == 'owner' ||
+                                  (role == 'editor' && row['secret'] == null)
+                              ? PopupMenuButton<String>(
+                                  tooltip: '条目操作',
+                                  itemBuilder: (_) => [
+                                    PopupMenuItem(
+                                      value: 'edit',
+                                      child: Text(
+                                        row['secret'] != null
+                                            ? '编辑或轮换凭据'
+                                            : '编辑',
+                                      ),
+                                    ),
+                                    const PopupMenuItem(
+                                      value: 'remove',
+                                      child: Text('移除'),
+                                    ),
+                                  ],
+                                  onSelected: (v) => v == 'edit'
+                                      ? edit(row['asset'], item: row)
+                                      : remove(row),
+                                )
+                              : const Icon(Icons.chevron_right),
                         ),
                         if (role == 'owner' && row['secret'] != null)
                           ExpansionTile(

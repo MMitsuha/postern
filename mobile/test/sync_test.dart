@@ -269,6 +269,87 @@ void main() {
         'role': 'viewer',
         'data': {},
       });
+      final desktop = await api.account.team({
+        'op': 'lookup',
+        'team': teamId,
+        'username': 'tester',
+      });
+      await api.account.team({
+        'op': 'invite',
+        'team': teamId,
+        'revision': 2,
+        'key': desktop['key'],
+        'role': 'viewer',
+        'data': {},
+      });
+      final identity = mobile.items('identities').single;
+      final asset = <String, dynamic>{
+        'name': 'original',
+        'kind': 'host',
+        'username': 'user',
+        'address': 'server.test',
+        'port': 22,
+        'group': '',
+      };
+      Future<Json> current() => api.view(teamId);
+      final initial = await current();
+      await expectLater(
+        api.publish(
+          initial,
+          asset,
+          identity: {...identity, 'syncMode': 'metadata'},
+        ),
+        throwsA(isA<SyncError>()),
+      );
+      await api.publish(initial, asset, identity: identity);
+      final published = await current();
+      final item = published['items'].single;
+      expect((await api.resolve(teamId, item))?['password'], 'one');
+      expect(await friend.resolve(teamId, item), isNull);
+      await expectLater(
+        friend.remove(await friend.view(teamId), item),
+        throwsA(isA<SyncError>()),
+      );
+      await api.grant(published, item, desktop['key'], true);
+      await expectLater(api.remove(published, item), throwsA(isA<SyncError>()));
+      await api.grant(await current(), item, peer, true);
+      final original = await current();
+      final rotated = {...asset, 'name': 'rotated'};
+      await api.replace(
+        original,
+        original['items'].single,
+        rotated,
+        identity: {
+          ...identity,
+          'secret': {'password': 'two'},
+        },
+      );
+      final updated = await current();
+      expect(
+        (await friend.resolve(teamId, updated['items'].single))?['password'],
+        'two',
+      );
+      await command('rotation');
+      final snapshot = await api.snapshot(updated, original['revision']);
+      expect(snapshot.items.single['asset'], asset);
+      await expectLater(
+        friend.snapshot(await friend.view(teamId), original['revision']),
+        throwsA(isA<SyncError>()),
+      );
+      await api.remove(updated, updated['items'].single);
+      await expectLater(
+        api.restore(updated, snapshot),
+        throwsA(isA<SyncError>()),
+      );
+      await api.restore(await current(), snapshot);
+      final restoredView = await current();
+      expect(
+        (await api.resolve(teamId, restoredView['items'].single))?['password'],
+        'one',
+      );
+      expect(await friend.resolve(teamId, item), isNull);
+      expect(restoredView['members'].length, 3);
+      await command('restored');
       final output = StringBuffer(), inputs = StringBuffer();
       final link = await LiveLink.start(
         api,

@@ -12,6 +12,7 @@ import 'hosts.dart';
 import 'vault.dart';
 import 'files.dart';
 import 'assistant.dart';
+import 'terminal_tools.dart';
 import 'team.dart';
 import 'team_page.dart';
 import 'workspace.dart';
@@ -94,6 +95,32 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   List<String> history = [], hints = [];
   bool remember = false;
   String prefix = '';
+  String? cwd;
+  bool pathsEnabled = false;
+  final remotePaths = RemotePaths();
+  final terminalController = TerminalController();
+  Future<void> assistant([String? selected]) async {
+    final current = connection;
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AssistantPage(widget.vault, selection: selected),
+      ),
+    );
+    if (mounted && current == connection && connected && result != null) {
+      terminal.paste(result);
+    }
+  }
+
+  Future<void> search() async {
+    final lines = terminal.buffer.getText().split('\n');
+    final selected = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => OutputSearch(lines)),
+    );
+    if (mounted && selected != null) await assistant(selected);
+  }
+
   String get historyKey =>
       'postern.history.${base64Url.encode(utf8.encode(jsonEncode([widget.vault.account?.workspaceId, host.key])))}';
   Future<void> readHistory() async {
@@ -125,6 +152,22 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         .map((s) => s['command'] as String);
     final next = text.isEmpty ? <String>[] : complete(text, history, entries);
     if (next.isNotEmpty || hints.isNotEmpty) setState(() => hints = next);
+    final current = connection;
+    if (pathsEnabled &&
+        current != null &&
+        !host.mosh &&
+        sharing?.writable != false) {
+      remotePaths.request(PathQuery.parse(text, cwd), current.sftp, (paths) {
+        if (mounted &&
+            current == connection &&
+            prefix == text &&
+            line() == text) {
+          setState(() => hints = {...paths, ...next}.take(8).toList());
+        }
+      });
+    } else {
+      remotePaths.cancel();
+    }
   }
 
   void record(String data) {
@@ -138,6 +181,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
             .catchError((_) {}),
       );
     }
+    remotePaths.cancel();
     prefix = '';
     if (hints.isNotEmpty) setState(() => hints = []);
   }
@@ -194,6 +238,13 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    terminal.onPrivateOSC = (code, args) {
+      if (code == '7') {
+        cwd = shellDirectory(args);
+        prefix = '';
+        remotePaths.cancel();
+      }
+    };
     readHistory();
     connect();
   }
@@ -249,6 +300,11 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
       if (!mounted || connection != current) return;
       connection = null;
       channel = null;
+      remotePaths.cancel();
+      prefix = '';
+      hints = [];
+      cwd = null;
+      pathsEnabled = false;
       sharing?.stop();
       terminal.onOutput = null;
       terminal.onResize = null;
@@ -419,6 +475,9 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     connection?.close();
     connection = null;
     WidgetsBinding.instance.removeObserver(this);
+    remotePaths.cancel();
+    terminalController.clearSelection();
+    terminalController.dispose();
     focus.dispose();
     super.dispose();
   }
@@ -456,7 +515,11 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                     Navigator.push(
                       context,
                       MaterialPageRoute<void>(
-                        builder: (_) => RemoteFiles(client, host.name),
+                        builder: (_) => RemoteFiles(
+                          client,
+                          host.name,
+                          widget.vault.storage,
+                        ),
                       ),
                     );
                   },
@@ -469,6 +532,15 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                 enabled: connected,
                 child: const Text('命令片段与端口转发'),
               ),
+              const PopupMenuItem(value: 'search', child: Text('搜索终端输出')),
+              if (!host.mosh)
+                PopupMenuItem(
+                  value: 'paths',
+                  enabled: connected,
+                  child: Text(pathsEnabled ? '关闭路径补全' : '开启 SFTP 路径补全'),
+                ),
+              if (terminalController.selection != null)
+                const PopupMenuItem(value: 'selection', child: Text('分析选中内容')),
               PopupMenuItem(
                 value: 'ai',
                 enabled: connected,
@@ -540,16 +612,29 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                 await connection?.mosh?.rehome();
                 return;
               }
-              if (value == 'ai') {
-                final result = await Navigator.push<String>(
-                  context,
-                  MaterialPageRoute(
-                    builder: (_) => AssistantPage(widget.vault),
-                  ),
-                );
-                if (mounted && connected && result != null) {
-                  terminal.paste(result);
+              if (value == 'search') {
+                await search();
+                return;
+              }
+              if (value == 'paths') {
+                remotePaths.cancel();
+                setState(() {
+                  pathsEnabled = !pathsEnabled;
+                  prefix = '';
+                  hints = [];
+                });
+                updateHints();
+                return;
+              }
+              if (value == 'selection') {
+                final selection = terminalController.selection;
+                if (selection != null) {
+                  await assistant(terminal.buffer.getText(selection));
                 }
+                return;
+              }
+              if (value == 'ai') {
+                await assistant();
                 return;
               }
               final current = connection;
@@ -634,6 +719,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                 padding: const EdgeInsets.symmetric(horizontal: 5),
                 child: TerminalView(
                   terminal,
+                  controller: terminalController,
                   focusNode: focus,
                   readOnly: !connected || sharing?.writable == false,
                   textStyle: const TerminalStyle(fontSize: 13),

@@ -11,13 +11,19 @@ import 'dialogs.dart';
 import 'hosts.dart';
 import 'identities.dart';
 import 'team_page.dart';
+import 'transfer.dart';
+import 'transfer_cache.dart';
 import 'team.dart';
 import 'sync_page.dart';
 import 'session_tools.dart';
 import 'vault.dart';
 import 'workspace.dart';
 
-void main() => runApp(Postern(vault: Vault(), useLock: true));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await TransferCache.cleanupExports().catchError((_) {});
+  runApp(Postern(vault: Vault(), useLock: true));
+}
 
 class Postern extends StatelessWidget {
   final Vault vault;
@@ -308,6 +314,27 @@ class _HostsPageState extends State<HostsPage> {
     }
   }
 
+  Future<void> clearCache() async {
+    try {
+      final bytes = await TransferCache.size();
+      if (!mounted ||
+          !await confirm(
+            context,
+            '清理本机传输缓存？',
+            '将删除所有账号的本机断点（${(bytes / 1048576).toStringAsFixed(2)} MiB）及分享临时文件。中断的传输需要重新开始，远端临时文件不会删除。',
+            '清理',
+          )) {
+        return;
+      }
+      await MobileTransfer.clear();
+      if (mounted) message('已清理传输缓存。');
+    } on FormatException catch (e) {
+      if (mounted) message(e.message);
+    } catch (_) {
+      if (mounted) message('无法清理缓存，请稍后重试。');
+    }
+  }
+
   Future<void> action(String action, Host h) async {
     switch (action) {
       case 'tools':
@@ -526,6 +553,10 @@ class _HostsPageState extends State<HostsPage> {
             tooltip: '工作区工具',
             enabled: !busy && !failed,
             onSelected: (value) async {
+              if (value == 'cache') {
+                await clearCache();
+                return;
+              }
               final before = vault.account;
               await Navigator.push<void>(
                 context,
@@ -544,6 +575,7 @@ class _HostsPageState extends State<HostsPage> {
               if (vault.account != null)
                 const PopupMenuItem(value: 'team', child: Text('团队工作区')),
               const PopupMenuItem(value: 'identities', child: Text('身份与密钥')),
+              const PopupMenuItem(value: 'cache', child: Text('清理传输缓存')),
             ],
           ),
           if (AppLock.of(context) case final lock?)

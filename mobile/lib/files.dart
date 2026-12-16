@@ -7,7 +7,10 @@ import 'package:dartssh2/dartssh2.dart';
 
 import 'dart:io';
 
-import 'package:path_provider/path_provider.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
+
+import 'transfer_cache.dart';
+
 import 'package:share_plus/share_plus.dart' show SharePlus, ShareParams;
 
 import 'transfer.dart';
@@ -114,7 +117,8 @@ Future<void> replaceText(
 class RemoteFiles extends StatefulWidget {
   final Connection connection;
   final String host;
-  const RemoteFiles(this.connection, this.host, {super.key});
+  final FlutterSecureStorage storage;
+  const RemoteFiles(this.connection, this.host, this.storage, {super.key});
   @override
   State<RemoteFiles> createState() => _RemoteFilesState();
 }
@@ -124,11 +128,11 @@ class _RemoteFilesState extends State<RemoteFiles> {
   int done = 0, total = 0;
   bool checking = false;
   Future<MobileTransfer> start() async {
-    final cache = await getTemporaryDirectory();
+    final cache = await TransferCache.open(widget.storage);
     if (!mounted) throw const FormatException('文件页已关闭');
     final task = MobileTransfer(
       client!,
-      Directory('${cache.path}/postern-parts'),
+      cache,
       widget.connection.transferScope,
       (n, size, verify) {
         if (mounted) {
@@ -241,15 +245,16 @@ class _RemoteFilesState extends State<RemoteFiles> {
       return;
     }
     if (action == 'download') {
-      final file = await (await start()).download(target, item.filename);
-      if (!mounted) return;
-      final box = context.findRenderObject()! as RenderBox;
-      await SharePlus.instance.share(
-        ShareParams(
-          files: [XFile(file.path)],
-          sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
-        ),
-      );
+      await (await start()).download(target, item.filename, (file) async {
+        if (!mounted) throw const FormatException('文件页已关闭。');
+        final box = context.findRenderObject()! as RenderBox;
+        await SharePlus.instance.share(
+          ShareParams(
+            files: [XFile(file.path)],
+            sharePositionOrigin: box.localToGlobal(Offset.zero) & box.size,
+          ),
+        );
+      });
     } else {
       final bytes = await readFileBytes(s, target, maxText);
       if (!mounted) return;
@@ -330,7 +335,11 @@ class _RemoteFilesState extends State<RemoteFiles> {
           if (transfer != null)
             ListTile(
               title: Text(
-                '${checking ? "核对断点" : "传输"} · ${(done / 1048576).toStringAsFixed(2)} / ${(total / 1048576).toStringAsFixed(2)} MiB',
+                '${transfer!.exporting
+                    ? "准备分享"
+                    : checking
+                    ? "核对断点"
+                    : "传输"} · ${(done / 1048576).toStringAsFixed(2)} / ${(total / 1048576).toStringAsFixed(2)} MiB',
               ),
               trailing: TextButton(
                 onPressed: () => transfer?.paused = true,

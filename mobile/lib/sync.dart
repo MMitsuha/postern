@@ -102,6 +102,9 @@ Future<dynamic> _request(
         throw const Revoked();
       case 403:
         throw SyncError(path == '/v1/register' ? '服务器未开放注册。' : '无权执行此操作。');
+      case 404:
+        if (path == '/v2/team') throw const SyncError('团队条目或版本已失效，请刷新。');
+        throw const SyncError('找不到同步服务接口。');
       case 409:
         if (path == '/v1/register') throw const SyncError('账号已存在，请直接登录。');
         if (path == '/v2/push') throw _Conflict();

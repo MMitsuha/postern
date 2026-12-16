@@ -4,7 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:crypto/crypto.dart';
-import 'package:flutter/foundation.dart' show mapEquals;
 import 'package:pinenacl/tweetnacl.dart';
 import 'package:pointycastle/export.dart'
     show GCMBlockCipher, AESEngine, KeyParameter, AEADParameters;
@@ -49,6 +48,59 @@ dynamic openTeam(Uint8List key, String label, String box) {
   return jsonDecode(utf8.decode(aes.process(data)));
 }
 
+// Preserve the desktop wire format and keep private host settings out of team snapshots.
+Json teamAsset(Json input) {
+  final name = (input['name'] as String).trim(),
+      group = input['kind'] == 'snippet'
+          ? input['group'] as String
+          : (input['group'] as String).trim();
+  if (name.isEmpty || name.length > 100 || group.length > 60) {
+    throw const SyncError('名称限 1 至 100 个字符，分组限 60 个字符。');
+  }
+  final result = <String, dynamic>{
+    'kind': input['kind'],
+    'name': name,
+    'group': group,
+  };
+  if (input['kind'] == 'snippet') {
+    final command = input['command'];
+    if (command is! String || command.isEmpty || command.length > 100000) {
+      throw const SyncError('命令限 1 至 100000 个字符。');
+    }
+    return {...result, 'command': command};
+  }
+  final address = (input['address'] as String).trim(),
+      user = (input['username'] as String).trim(),
+      port = input['port'];
+  if (input['kind'] != 'host' ||
+      !RegExp(r'^[a-zA-Z0-9.:%_-]{1,253}$').hasMatch(address) ||
+      user.isEmpty ||
+      user.length > 100 ||
+      RegExp(r'[\x00-\x1f\x7f-\x9f]').hasMatch(user) ||
+      port is! int ||
+      port < 1 ||
+      port > 65535) {
+    throw const SyncError('请检查主机名、端口和用户名。');
+  }
+  return {...result, 'address': address, 'port': port, 'username': user};
+}
+
+bool shareableIdentity(Json identity) {
+  if ((identity['syncMode'] ?? 'full') != 'full') return false;
+  final secret = identity['secret'];
+  if (secret is! Json) return false;
+  final key = switch (identity['kind']) {
+    'password' => 'password',
+    'key' => 'privateKey',
+    _ => null,
+  };
+  return key != null &&
+      secret[key] is String &&
+      (secret[key] as String).isNotEmpty;
+}
+
+typedef TeamSnapshot = ({String team, int version, List<Json> items});
+
 class TeamClient {
   final SyncAccount account;
   TeamClient(this.account);
@@ -81,43 +133,199 @@ class TeamClient {
 
   Future<List<Json>> list() async =>
       List<Json>.from(await account.team({'op': 'register', 'key': me}));
+  void _decode(String team, Json row) {
+    final asset = read(row['data'], '$team/${row["id"]}/asset');
+    if (asset is! Json ||
+        row['kind'] != asset['kind'] ||
+        !sameJson(asset, teamAsset(asset))) {
+      throw const SyncError('团队条目格式无效。');
+    }
+    row['asset'] = asset;
+  }
+
   Future<Json> view(String team) async {
     final Json data = await account.team({'op': 'view', 'team': team});
+    if (data['id'] != team) throw const SyncError('团队标识不匹配。');
     for (final row in data['items']) {
-      row['asset'] = read(row['data'], '$team/${row["id"]}/asset');
+      _decode(team, row);
     }
     return data;
   }
 
-  Future<Json?> resolve(String team, Json item) async {
-    final id = item['id'];
-    final data = await view(team);
-    final row = (data['items'] as List).where((i) => i['id'] == id).firstOrNull;
-    if (row == null ||
-        !mapEquals<String, dynamic>(item['asset'], row['asset'])) {
-      throw const SyncError('团队主机发生变化，请刷新。');
-    }
+  Json? _credential(String team, Json row) {
     if (row['secret'] == null) return null;
-    final value = read(row['secret'], '$team/$id/secret');
-    if (!mapEquals<String, dynamic>(value['asset'], row['asset'])) {
+    final value = read(row['secret'], '$team/${row["id"]}/secret');
+    if (row['kind'] != 'host' ||
+        !sameJson(value['asset'], row['asset']) ||
+        value['secret'] is! Json) {
       throw const SyncError('主机与凭据不匹配。');
     }
     return value['secret'];
   }
 
-  Future<void> publish(Json team, Json asset) async {
-    final id = const Uuid().v4();
-    final items = <String, String>{
-      for (final m in team['members'])
-        m['key']: wrap(m['key'], '${team["id"]}/$id/asset', asset),
+  Future<Json?> resolve(String team, Json item) async {
+    final data = await view(team);
+    final row = (data['items'] as List)
+        .where((i) => i['id'] == item['id'])
+        .firstOrNull;
+    if (row == null || !sameJson(item['asset'], row['asset'])) {
+      throw const SyncError('团队主机发生变化，请刷新。');
+    }
+    return _credential(team, row);
+  }
+
+  String _role(Json team) =>
+      (team['members'] as List).singleWhere((m) => m['key'] == me)['role'];
+  void _check(Json team, {bool ownerOnly = false}) {
+    final role = _role(team);
+    if (role != 'owner' && (ownerOnly || role != 'editor')) {
+      throw const SyncError('无权执行此操作。');
+    }
+  }
+
+  Json _change(Json team, String op) => {
+    'op': op,
+    'team': team['id'],
+    'revision': team['revision'],
+  };
+
+  Json _encode(
+    Json team,
+    String id,
+    Json input, {
+    Json? previous,
+    Json? identity,
+    bool restoring = false,
+  }) {
+    final asset = teamAsset(input), prefix = '${team["id"]}/$id';
+    if (previous != null && previous['kind'] != asset['kind']) {
+      throw const SyncError('条目类型不匹配。');
+    }
+    _check(
+      team,
+      ownerOnly: restoring || identity != null || previous?['secret'] != null,
+    );
+    Json? secret = previous == null ? null : _credential(team['id'], previous);
+    if (identity != null) {
+      if (asset['kind'] != 'host' || !shareableIdentity(identity)) {
+        throw const SyncError('请选择允许完整同步的密码或私钥。');
+      }
+      final source = identity['secret'];
+      secret = identity['kind'] == 'password'
+          ? {'password': source['password']}
+          : {
+              'privateKey': source['privateKey'],
+              if (source['passphrase'] != null)
+                'passphrase': source['passphrase'],
+            };
+    }
+    final members = <String>{for (final m in team['members']) m['key']};
+    final recipients = <String>{
+      me,
+      if (!restoring && previous != null)
+        ...List<String>.from(previous['granted']),
     };
-    await account.team({
-      'op': 'put',
-      'team': team['id'],
-      'revision': team['revision'],
+    if (!members.containsAll(recipients)) throw const SyncError('团队成员已变化，请刷新。');
+    return {
       'id': id,
       'kind': asset['kind'],
-      'data': items,
+      'data': {for (final k in members) k: wrap(k, '$prefix/asset', asset)},
+      'secrets': {
+        if (secret != null)
+          for (final k in recipients)
+            k: wrap(k, '$prefix/secret', {'asset': asset, 'secret': secret}),
+      },
+    };
+  }
+
+  Future<void> publish(Json team, Json asset, {Json? identity}) async {
+    final row = _encode(team, const Uuid().v4(), asset, identity: identity);
+    final secrets = row.remove('secrets');
+    await account.team({
+      ..._change(team, 'put'),
+      ...row,
+      if (identity != null) 'secret': secrets[me],
+    });
+  }
+
+  Future<void> replace(
+    Json team,
+    Json item,
+    Json asset, {
+    Json? identity,
+  }) async {
+    final row = _encode(
+      team,
+      item['id'],
+      asset,
+      previous: item,
+      identity: identity,
+    );
+    await account.team({..._change(team, 'replace'), 'row': row});
+  }
+
+  Future<void> remove(Json team, Json item) async {
+    _check(team, ownerOnly: item['secret'] != null);
+    await account.team({..._change(team, 'remove'), 'id': item['id']});
+  }
+
+  Future<void> grant(Json team, Json item, String member, bool enabled) async {
+    _check(team, ownerOnly: true);
+    final id = item['id'], prefix = '${team["id"]}/$id/secret';
+    final secret = _credential(team['id'], item);
+    if (secret == null ||
+        member == me ||
+        !(team['members'] as List).any((m) => m['key'] == member)) {
+      throw const SyncError('凭据或成员不可用。');
+    }
+    await account.team({
+      ..._change(team, 'grant'),
+      'id': id,
+      'key': member,
+      'secret': enabled
+          ? wrap(member, prefix, {'asset': item['asset'], 'secret': secret})
+          : null,
+    });
+  }
+
+  Future<TeamSnapshot> snapshot(Json team, int version) async {
+    _check(team, ownerOnly: true);
+    final String id = team['id'];
+    final rows = List<Json>.from(
+      await account.team({'op': 'snapshot', 'team': id, 'version': version}),
+    );
+    if (rows.length > 500 ||
+        rows.map((r) => r['id']).toSet().length != rows.length) {
+      throw const SyncError('版本内容无效。');
+    }
+    for (final row in rows) {
+      _decode(id, row);
+      _credential(id, row);
+    }
+    return (team: id, version: version, items: rows);
+  }
+
+  Future<void> restore(Json team, TeamSnapshot snapshot) async {
+    _check(team, ownerOnly: true);
+    if (team['id'] != snapshot.team) throw const SyncError('版本不属于此团队。');
+    // Re-encrypt for today's members. Never reinstate previous grants.
+    final rows = <Json>[];
+    for (final item in snapshot.items) {
+      rows.add(
+        _encode(
+          team,
+          item['id'],
+          item['asset'],
+          previous: item,
+          restoring: true,
+        ),
+      );
+      if (rows.length % 10 == 0) await Future<void>.delayed(Duration.zero);
+    }
+    await account.team({
+      ..._change(team, 'restore'),
+      'version': snapshot.version,
+      'items': rows,
     });
   }
 }

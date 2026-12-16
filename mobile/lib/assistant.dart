@@ -124,7 +124,8 @@ Future<String> modelReply({
 
 class AssistantPage extends StatefulWidget {
   final Vault vault;
-  const AssistantPage(this.vault, {super.key});
+  final String? selection;
+  const AssistantPage(this.vault, {this.selection, super.key});
   @override
   State<AssistantPage> createState() => _AssistantState();
 }
@@ -139,6 +140,10 @@ class _AssistantState extends State<AssistantPage> {
   @override
   void initState() {
     super.initState();
+    if (widget.selection != null) {
+      analysis = true;
+      prompt.text = widget.selection!.characters.take(4096).toString();
+    }
     widget.vault.storage.read(key: 'postern.model').then((value) {
       if (!mounted || value == null) return;
       final config = jsonDecode(value);
@@ -202,6 +207,12 @@ class _AssistantState extends State<AssistantPage> {
               answer = '';
             }),
           ),
+          if (widget.selection != null)
+            Text(
+              widget.selection!.characters.length > 4096
+                  ? '仅保留所选内容的前 4096 个字符。发送前请检查并移除敏感信息。'
+                  : '已载入选区，尚未发送。可以修改或删除敏感内容。',
+            ),
           const SizedBox(height: 14),
           for (final field in [
             (url, '完整接口地址'),

@@ -46,6 +46,15 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
       sftp.on('error', () => {})
       const files = new Map()
       const ok = id => sftp.status(id, 0)
+      let listed = false
+      sftp.on('OPENDIR', (id, path) => path === '/var/' ? sftp.handle(id, Buffer.from(path)) : sftp.status(id, 2))
+      sftp.on('READDIR', (id) => {
+        if (listed) return sftp.status(id, 1)
+        listed = true
+        sftp.name(id, ['log', 'local', 'login.txt', 'log;date', '.private'].map(filename => ({
+          filename, longname: filename, attrs: { mode: filename.endsWith('.txt') ? 0o100600 : 0o040700 }
+        })))
+      })
       sftp.on('OPEN', (id, path, flags) => {
         if ((flags & 32) && files.has(path)) return sftp.status(id, 4)
         if (flags & 8) files.set(path, Buffer.alloc(0))

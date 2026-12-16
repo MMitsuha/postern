@@ -7,16 +7,19 @@ import 'package:flutter/foundation.dart' show listEquals;
 import 'package:dartssh2/dartssh2.dart';
 
 import 'hosts.dart';
+import 'transfer_cache.dart';
 
 const blockSize = 256 * 1024;
 
 class MobileTransfer {
   final SftpClient sftp;
-  final Directory directory;
+  final TransferCache cache;
+  Directory get directory => cache.directory;
+  bool exporting = false;
   final String scope;
   final void Function(int done, int total, bool checking) progress;
   bool paused = false;
-  MobileTransfer(this.sftp, this.directory, this.scope, this.progress);
+  MobileTransfer(this.sftp, this.cache, this.scope, this.progress);
   String tag(String direction, String path) => sha256
       .convert(utf8.encode(jsonEncode([scope, direction, path])))
       .toString();
@@ -52,11 +55,27 @@ class MobileTransfer {
   }
 
   static final _active = <String>{};
+  static bool _clearing = false;
+  static Future<void> clear() async {
+    if (_clearing || _active.isNotEmpty) {
+      throw const FormatException('请在所有传输和分享结束后清理。');
+    }
+    _clearing = true;
+    try {
+      final directory = await TransferCache.partsDirectory();
+      if (await directory.exists()) await directory.delete(recursive: true);
+      await TransferCache.cleanupExports();
+    } finally {
+      _clearing = false;
+    }
+  }
+
   Future<T> _exclusive<T>(
     String direction,
     String path,
     Future<T> Function() action,
   ) async {
+    if (_clearing) throw const FormatException('正在清理缓存，请稍后再试。');
     final id = tag(direction, path);
     if (!_active.add(id)) throw const FormatException('同一文件已在另一个会话中传输。');
     try {
@@ -80,7 +99,14 @@ class MobileTransfer {
     await directory.create(recursive: true);
     final info = File('${directory.path}/${tag("up", path)}.part');
     final exists = await info.exists();
-    final id = exists ? await info.readAsString() : randomId(16);
+    final previous = exists ? await info.readAsBytes() : null;
+    final label = tag('up', path);
+    // Previous versions wrote just the random 32-character upload id.
+    final id = previous == null
+        ? randomId(16)
+        : utf8.decode(
+            previous.length == 32 ? previous : cache.unseal(label, 0, previous),
+          );
     if (!RegExp(r'^[0-9a-f]{32}$').hasMatch(id)) {
       throw const FormatException('本机断点损坏。');
     }
@@ -94,7 +120,14 @@ class MobileTransfer {
             attrs.size! > original.size)) {
       throw const FormatException('远端断点已变化。');
     }
-    if (!exists) await info.writeAsString(id, flush: true);
+    if (!exists || previous?.length == 32) {
+      final tempInfo = File('${info.path}.next');
+      await tempInfo.writeAsBytes(
+        cache.seal(label, 0, utf8.encode(id)),
+        flush: true,
+      );
+      await tempInfo.rename(info.path);
+    }
     final handle = await source.open();
     try {
       final remote = await sftp.open(
@@ -139,68 +172,99 @@ class MobileTransfer {
     await info.delete();
   }
 
-  Future<File> download(String path, String name) =>
-      _exclusive('down', path, () => _download(path, name));
+  Future<void> download(
+    String path,
+    String name,
+    Future<void> Function(File) share,
+  ) => _exclusive('down', path, () => _download(path, name, share));
 
-  Future<File> _download(String path, String name) async {
+  Future<void> _download(
+    String path,
+    String name,
+    Future<void> Function(File) share,
+  ) async {
     if (name.isEmpty ||
         name == '.' ||
         name == '..' ||
-        name.contains('/') ||
-        name.contains('\\')) {
+        RegExp(r'[\\/\x00-\x1f\x7f]').hasMatch(name)) {
       throw const FormatException('文件名无效。');
     }
     final first = await stat(path);
     if (first == null || !first.isFile || first.size == null) {
       throw const FormatException('只能下载普通文件。');
     }
-    final folder = Directory('${directory.path}/${tag("down", path)}');
-    await folder.create(recursive: true);
-    final file = File('${folder.path}/$name');
+    final size = first.size!, label = tag('down', path);
+    await directory.create(recursive: true);
+    final file = File('${directory.path}/$label.enc');
     final remote = await sftp.open(path);
     try {
-      var offset = await file.exists() ? await file.length() : 0;
+      final local = await file.open(mode: FileMode.append);
       try {
-        if (offset > first.size!) throw const FormatException('远端文件缩短。');
-        if (offset > 0) {
-          final local = await file.open();
-          try {
-            await compare(local, remote, offset);
-          } finally {
-            await local.close();
-          }
-        }
-      } on FormatException {
-        check();
-        offset = 0;
-      }
-      final sink = await file.open(
-        mode: offset == 0 ? FileMode.write : FileMode.append,
-      );
-      try {
-        while (offset < first.size!) {
+        final previous = await local.length();
+        await local.setPosition(0);
+        var reusing = previous > 0;
+        for (int offset = 0; offset < size;) {
           check();
-          final size = min(blockSize, first.size! - offset);
-          final bytes = await remote.readBytes(length: size, offset: offset);
-          if (bytes.length != size) throw const FormatException('下载未完成，请重试。');
-          await sink.writeFrom(bytes);
-          offset += bytes.length;
-          progress(offset, first.size!, false);
+          final count = min(blockSize, size - offset);
+          final bytes = await remote.readBytes(length: count, offset: offset);
+          if (bytes.length != count) throw const FormatException('下载未完成，请重试。');
+          check();
+          if (reusing) {
+            final position = await local.position();
+            final record = await local.read(count + TransferCache.overhead);
+            try {
+              reusing =
+                  record.length == count + TransferCache.overhead &&
+                  listEquals(cache.unseal(label, offset, record), bytes);
+            } on FormatException {
+              reusing = false;
+            }
+            if (!reusing) {
+              // Discard only the unverified tail, including a torn final write.
+              await local.truncate(position);
+              await local.setPosition(position);
+            }
+          }
+          if (!reusing) await local.writeFrom(cache.seal(label, offset, bytes));
+          offset += count;
+          progress(offset, size, reusing);
         }
-        await sink.flush();
+        await local.truncate(await local.position());
+        await local.flush();
       } finally {
-        await sink.close();
+        await local.close();
       }
     } finally {
       await remote.close();
     }
+    check();
     final last = await stat(path);
-    if (last?.size != first.size ||
-        last?.modifyTime != first.modifyTime ||
-        await file.length() != first.size) {
+    if (last == null ||
+        !last.isFile ||
+        last.size != size ||
+        last.modifyTime != first.modifyTime) {
       throw const FormatException('远端文件发生变化，请重新下载。');
     }
-    check();
-    return file;
+    exporting = true;
+    await cache.export(name, (sink) async {
+      final source = await file.open();
+      try {
+        for (int offset = 0; offset < size;) {
+          check();
+          final count = min(blockSize, size - offset);
+          final record = await source.read(count + TransferCache.overhead);
+          if (record.length != count + TransferCache.overhead) {
+            throw const FormatException('缓存不完整，请重新下载。');
+          }
+          await sink.writeFrom(cache.unseal(label, offset, record));
+          offset += count;
+          progress(offset, size, false);
+        }
+        check();
+      } finally {
+        await source.close();
+      }
+    }, share);
+    await file.delete();
   }
 }

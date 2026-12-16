@@ -1,4 +1,8 @@
+import 'dart:async';
 import 'dart:convert';
+
+import 'package:postern/terminal_tools.dart';
+
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -8,6 +12,7 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:postern/connection.dart';
 import 'package:postern/files.dart';
 import 'package:postern/transfer.dart';
+import 'package:postern/transfer_cache.dart';
 import 'package:postern/identities.dart';
 import 'package:postern/assistant.dart';
 import 'package:postern/hosts.dart';
@@ -76,6 +81,23 @@ void main() {
       channel.resizeTerminal(97, 31);
       channel.write(utf8.encode('test'));
       expect(utf8.decode(await channel.stdout.first), 'echo:test');
+      final paths = RemotePaths();
+      addTearDown(paths.cancel);
+      final result = Completer<List<String>>();
+      paths.request(
+        PathQuery.parse('cat /var/lo', null),
+        first.sftp,
+        (_) => fail('stale query'),
+      );
+      paths.request(
+        PathQuery.parse('cd /var/lo', null),
+        first.sftp,
+        result.complete,
+      );
+      expect(await result.future.timeout(const Duration(seconds: 4)), [
+        'cd /var/local/',
+        'cd /var/log/',
+      ]);
       final moshConn = Connection();
       addTearDown(moshConn.close);
       final hostMosh = Host.fromMap({...host.toMap(), 'transport': 'mosh'});
@@ -192,9 +214,10 @@ void main() {
       late MobileTransfer transfer;
       bool pause = true;
       int verifiedBytes = 0;
+      final key = randomBytes(32);
       MobileTransfer create() => MobileTransfer(
         sftp,
-        temp,
+        TransferCache(Directory('${temp.path}/postern-parts'), key),
         first.transferScope,
         (done, total, checking) {
           if (checking) {
@@ -216,17 +239,33 @@ void main() {
       pause = true;
       transfer = create();
       await expectLater(
-        transfer.download('/large', 'large'),
+        transfer.download(
+          '/large',
+          'large',
+          (_) => fail('shared incomplete file'),
+        ),
         throwsFormatException,
       );
       pause = false;
-      final saved = await create().download('/large', 'large');
-      expect(verifiedBytes, blockSize);
-      expect(await saved.length(), 33 * 1024 * 1024);
-      expect(
-        await sha256.bind(saved.openRead()).single,
-        await sha256.bind(source.openRead()).single,
+      final partial = File(
+        '${transfer.directory.path}/${transfer.tag("down", "/large")}.enc',
       );
+      expect(await partial.length(), blockSize + TransferCache.overhead);
+      expect((await partial.openRead(0, 64).first).any((b) => b != 0), true);
+      await partial.writeAsBytes([1, 2, 3], mode: FileMode.append);
+      late File exported;
+      await create().download('/large', 'large', (saved) async {
+        exported = saved;
+        expect(verifiedBytes, blockSize);
+        expect(await saved.length(), 33 * 1024 * 1024);
+        expect(
+          await sha256.bind(saved.openRead()).single,
+          await sha256.bind(source.openRead()).single,
+        );
+        await expectLater(MobileTransfer.clear(), throwsFormatException);
+      });
+      expect(await exported.exists(), false);
+      expect(await partial.exists(), false);
       await sftp.close();
       first.close();
       final again = Connection();
@@ -280,5 +319,6 @@ void main() {
         throwsA(isA<PinMismatch>()),
       );
     },
+    timeout: const Timeout(Duration(minutes: 3)),
   );
 }

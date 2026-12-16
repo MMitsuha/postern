@@ -70,6 +70,20 @@ try {
       await client.action({op:'add',team,revision:1,username:'phone',role:'editor'})
       const view=(await client.action({op:'publish',team,revision:2,kind:'host',source:initial.hosts[0].id,credential:true})).view
       await client.action({op:'allow',team,revision:3,id:view.items[0].id,key:view.members.find(m=>m.username==='phone').key,enabled:true})
+    } else if (command === 'rotation' || command === 'restored') {
+      const { TeamClient } = await import('../../electron/team-client.ts')
+      const session = await store.accounts.login('tester', password, { kind: 'desktop', label: 'Mac' })
+      const client = new TeamClient({ teamSession: () => ({ endpoint: 'http://127.0.0.1:' + server.address().port, workspace: workspaceId, key, token: session.token }) })
+      const team = (await client.list()).find(t => t.name === 'collaboration').id
+      const { items } = await client.view(team)
+      const resolved = await client.resolve(team, items[0].id, items[0].asset)
+      if (command === 'rotation') {
+        assert.equal(resolved.asset.name, 'rotated')
+        assert.equal(resolved.secret.password, 'two')
+      } else {
+        assert.equal(resolved.asset.name, 'original')
+        assert.equal(resolved.secret, undefined)
+      }
     } else if (command === 'race') {
       // Simulate a desktop update between the mobile pull and push.
       server.prependListener('request', function race(request) {
