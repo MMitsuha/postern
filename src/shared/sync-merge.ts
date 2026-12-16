@@ -29,9 +29,10 @@ function mergeHost(base: Host, local: Host, remote: Host, path: string, conflict
   if (!same(local, base) && !same(remote, base) && !same(local, remote)) {
     conflicts.add(path + '.connection')
   }
-  const metadata = ({ name, group, note, favorite, tags, inherit }: Host) => ({ name, group, note, favorite, tags, inherit })
+  const metadata = ({ name, group, note, favorite, tags, inherit, appearance }: Host) => ({ name, group, note, favorite, tags, inherit, appearance })
   const result = { ...target, ...mergeFields(metadata(base), metadata(local), metadata(remote), path, conflicts) }
   if (inherits) { result.group = target.group; result.inherit = target.inherit }
+  if (!result.appearance) delete (result as Host).appearance
   if (!result.tags) delete (result as Host).tags
   if (!result.inherit) delete (result as Host).inherit
   return result

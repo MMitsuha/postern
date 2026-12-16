@@ -36,7 +36,7 @@ export function applyHostEdit(workspace: Workspace, host: Host, original?: Host)
   }
   applyEdit(workspace.hosts, host, original, '主机', merged => {
     const effective = inheritHost(merged, workspace.groups)
-    if (effective.inherit?.some(key => effective[key] !== merged[key])) throw new Error('分组设置已变更，请重新核对连接配置。')
+    if (effective.inherit?.some(key => !equal(effective[key],merged[key]))) throw new Error('分组设置已变更，请重新核对连接配置。')
     if (merged.identityId && !workspace.identities.some(identity => identity.id === merged.identityId)) throw new Error('所选身份已不存在。')
     if (!merged.proxyJumpId) return
     if (merged.proxyJumpId === merged.id) throw new Error('主机不能以自身作为跳板机。')

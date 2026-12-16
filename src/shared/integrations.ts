@@ -12,6 +12,7 @@ export const modelSchema = z.strictObject({
   model: name,
   apiKey: text,
   prompt: text.min(1),
+  analysis:z.boolean().optional(),
   format: z.enum(['chat', 'ollama']),
   shell: z.enum(['POSIX', 'PowerShell'])
 })

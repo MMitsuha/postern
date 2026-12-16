@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import {TextDiff} from './TextDiff'
 import { Save } from 'lucide-react'
 import type { RemoteText } from '../../shared/api'
 import { api, errorMessage } from '../api'
@@ -23,14 +24,40 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
       if (!external.current) {
         const id=await api.editExternally(sessionId,draft)
         if(!mounted.current){await api.closeExternal(id);return}
-        external.current=id;setOutside(true)
+        external.current=id;setOutside(true);mark(false);preview(undefined)
       } else {
         const text=await api.readExternal(sessionId,external.current)
-        setDraft(text)
+        setDraft(text);compare(loaded);preview(undefined);mark(false)
         await api.closeExternal(external.current)
         external.current='';setOutside(false)
       }
     } catch(e){setError(errorMessage(e))} finally{setBusy(false)}
+  }
+  const [comparison,compare]=useState<RemoteText>()
+  const [changed,mark]=useState(false)
+  const [incoming,preview]=useState<string>()
+  useEffect(()=>{
+    if(!outside)return
+    let request=0
+    const refresh=async(id:string)=>{
+      if(!id||id!==external.current)return
+      const n=++request
+      try{
+        const value=await api.readExternal(sessionId,id)
+        if(n!==request||id!==external.current||!mounted.current)return
+        mark(value!==draft);preview(value);compare(loaded)
+      }catch(e){if(n===request&&mounted.current)setError(errorMessage(e))}
+    }
+    const off=api.onExternalChange(id=>void refresh(id))
+    const focus=()=>void refresh(external.current)
+    window.addEventListener('focus',focus)
+    void refresh(external.current)
+    return ()=>{request++;off();window.removeEventListener('focus',focus)}
+  },[outside,sessionId,loaded,draft])
+  async function latest(){
+    setBusy(true)
+    try{compare(await api.readRemoteText(sessionId,path));setError('')}
+    catch(e){setError(errorMessage(e))}finally{setBusy(false)}
   }
   const dirty = loaded && loaded.text !== draft
   useEffect(() => {
@@ -58,14 +85,22 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
     <div className="form-body">
       {loaded ? <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} readOnly={busy || discard || outside}
         value={draft} onChange={event => setDraft(event.target.value)} /> : !error && <p role="status">正在读取文件…</p>}
+      {outside&&changed&&<p role="status">已检测到外部编辑器保存。读回后可核对修改并上传。</p>}
+      {comparison&&(!outside||changed)&&<>
+        <TextDiff before={comparison.text} after={incoming??draft}/>
+        {comparison.revision!==loaded?.revision&&!outside&&<div className="tool-section"><strong>远端已变化，请先合并所需内容。草稿仍保留。</strong>
+          <Button onClick={()=>{setLoaded(comparison);setError('')}}>以此远端版本为基准，保留草稿</Button></div>}
+      </>}
       {outside && <p className="field-hint">已用系统默认文本编辑器打开临时副本。保存后点击“读回修改”，核对内容后再保存至服务器。关闭将删除临时副本。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {discard ? <div className="modal-actions">
         <Button onClick={() => setDiscard(false)}>继续编辑</Button><Button variant="danger" onClick={close}>放弃更改</Button>
       </div> : <div className="modal-actions">
+        <Button disabled={!loaded||busy} onClick={()=>void latest()}>比较远端</Button>
+        {comparison&&<Button onClick={()=>compare(undefined)}>收起差异</Button>}
         <Button disabled={!loaded || busy} onClick={()=>void edit()}>{outside?'读回修改':'外部编辑'}</Button>
         <Button disabled={busy} onClick={requestClose}>取消</Button>
-        <Button variant="primary" disabled={!dirty || outside} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
+        <Button variant="primary" disabled={!dirty || outside || (!!comparison&&comparison.revision!==loaded?.revision)} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
       </div>}
     </div>
   </Modal>

@@ -11,6 +11,7 @@ import './integrations.css'
 export const toolNames = { ai: 'AI 命令', cloud: '云主机导入', devices: 'Telnet 与串口', team: '团队工作区' }
 export type ToolPage = keyof typeof toolNames
 export type ToolProps = {
+  selection?: string
   workspace: Workspace
   update: (w: Workspace) => void
   active?: Session
@@ -82,7 +83,9 @@ function initialModel(): ModelInput {
     return fallback
   }
 }
-function Generate({ active, insert }: ToolProps) {
+function Generate({ active, insert, selection }: ToolProps) {
+  const [analysis,analyze]=useState(!!selection)
+  const [selected,editSelection]=useState(selection?.slice(0,4096)??'')
   const [form, set] = useState(initialModel),
     [text, preview] = useState(''),
     [busy, wait] = useState(false),
@@ -92,7 +95,7 @@ function Generate({ active, insert }: ToolProps) {
     fail('')
     preview('')
     try {
-      const input = modelSchema.parse(form)
+      const input = modelSchema.parse({...form,analysis,prompt:analysis?selected:form.prompt})
       const { model, endpoint, format, shell } = input
       const command = await api.generateCommand(input)
       localStorage.setItem(configKey, JSON.stringify({ model, endpoint, format, shell }))
@@ -149,24 +152,31 @@ function Generate({ active, insert }: ToolProps) {
           />
         </Field>
       </div>
-      <Field label="想完成什么操作？" hint="只发送填写的需求和命令类型。请勿输入密码、令牌或其他敏感信息。">
+      <div className="segmented">
+        <button disabled={busy} className={!analysis?'active':''} onClick={()=>{analyze(false);preview('')}}>生成单行命令</button>
+        <button disabled={busy} className={analysis?'active':''} onClick={()=>{analyze(true);preview('')}}>分析终端输出</button>
+      </div>
+      {analysis?<Field label="待分析的文本" hint="最多 4096 字符。请先删去敏感内容，点击分析才会发送到所填接口。">
+        <textarea rows={7} className="mono" maxLength={4096} value={selected} onChange={e=>editSelection(e.target.value)}/>
+      </Field>:<Field label="想完成什么操作？" hint="只发送填写的需求和命令类型。请勿输入密码、令牌或其他敏感信息。">
         <textarea
           rows={3}
           value={form.prompt}
           onChange={(e) => set({ ...form, prompt: e.target.value })}
           placeholder="列出当前目录占用空间最大的 10 个子目录"
         />
-      </Field>
+      </Field>}
       <Button
         variant="primary"
-        disabled={!form.prompt.trim() || !form.model || !form.endpoint}
+        disabled={!(analysis?selected:form.prompt).trim() || !form.model || !form.endpoint}
         busy={busy}
         onClick={() => void generate()}
       >
-        生成命令
+        {analysis?'发送并分析':'生成命令'}
       </Button>
       <Feedback>{error}</Feedback>
-      {text && (
+      {analysis&&text&&<pre className="code-block ai-explanation">{text}</pre>}
+      {!analysis&&text && (
         <>
           <Field label="命令预览" hint="请先核对命令。插入后由你按回车执行。">
             <input className="mono" value={text} onChange={(e) => preview(e.target.value)} />

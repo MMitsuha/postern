@@ -10,7 +10,8 @@ import { ExternalEdits } from './external-edit'
 import {deviceKey} from './private-files'
 import { archiveFile, searchArchive,pruneArchives,readArchive } from './archive'
 import { DeviceLock, CommandHistory, configureLock, historyRequest } from './device'
-import { app, safeStorage, powerMonitor, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { app, Notification, safeStorage, powerMonitor, BrowserWindow, clipboard, dialog, ipcMain, Menu, nativeTheme, screen, session, shell, type IpcMainInvokeEvent, type MenuItemConstructorOptions } from 'electron'
+import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir, userInfo } from 'node:os'
@@ -55,21 +56,47 @@ if (!ownsInstance) app.quit()
 const appIcon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(__dirname, '../../build/icon.png')
 let lock: DeviceLock
 let win: BrowserWindow | null = null
+const windows=new Set<BrowserWindow>()
+const owners=new Map<string,BrowserWindow>()
+const caller=new AsyncLocalStorage<BrowserWindow>()
+function requestingWindow(){
+  const owner=caller.getStore()??win
+  if(!owner||owner.isDestroyed())throw new Error('窗口已关闭。')
+  return owner
+}
+function broadcast(channel:string,value:unknown,except?:BrowserWindow){
+  for(const w of windows)if(w!==except&&!w.isDestroyed())w.webContents.send(channel,value)
+}
+function routeEvent(channel:string,event:{sessionId:string}){
+  const owner=owners.get(event.sessionId)
+  if(owner&&!owner.isDestroyed())owner.webContents.send(channel,event)
+}
+function ownIds(owner:BrowserWindow){return [...owners].filter(([,w])=>w===owner).map(([id])=>id)}
+function clearWindow(owner:BrowserWindow){
+  for(const id of ownIds(owner)){
+    owners.delete(id)
+    collaboration.disconnect(id)
+    void sessionLogs.stop(id)
+    drafts.clear(id)
+    transfers.cancelForSession(id)
+    peripherals.disconnect(id)
+    local.disconnect(id)
+    ssh.disconnect(id)
+  }
+}
 let ssh: SSHService
 let local: LocalTerminals
 let peripherals:Peripherals
 let collaboration:Collaboration
 function transportFor(id:string){return peripherals.describe(id)?peripherals:local.describe(id)?local:ssh}
 const sessionCount = () => ssh.activeCount + local.activeCount + peripherals.activeCount + collaboration.guestCount
-function closeSessions() { collaboration.clear(); drafts.clear(); ssh.closeAll(); local.closeAll(); peripherals.closeAll() }
+function closeSessions() { owners.clear();collaboration.clear(); drafts.clear(); ssh.closeAll(); local.closeAll(); peripherals.closeAll() }
 function checkSession(id: string) {
   if (ssh.describe(id) || local.describe(id) || peripherals.describe(id) || collaboration.guest(id)) throw new Error('此会话已经打开。')
   if (sessionCount() >= 20) throw new Error('最多同时打开 20 个会话。')
 }
 let store: Store
-let closing = false
 let quitting = false
-let closePromptOpen = false
 let quitPromptOpen = false
 let windowStateTimer: ReturnType<typeof setTimeout> | null = null
 let desktop = initialDesktop
@@ -108,7 +135,8 @@ const backupInput = z.object({ passphrase: z.string().min(12).max(1024), target:
 const restoreInput = z.object({ passphrase: z.string().min(1).max(1024), source: z.enum(['cloud', 'file']) })
 
 function trusted(event: IpcMainInvokeEvent | Electron.IpcMainEvent): boolean {
-  if (!win || event.sender !== win.webContents || event.senderFrame !== win.webContents.mainFrame) return false
+  const owner=BrowserWindow.fromWebContents(event.sender)
+  if(!owner||!windows.has(owner)||event.senderFrame!==event.sender.mainFrame)return false
   const url = event.senderFrame.url
   if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) return new URL(url).origin === new URL(process.env.ELECTRON_RENDERER_URL).origin
   try { return fileURLToPath(url) === join(__dirname, '../renderer/index.html') } catch { return false }
@@ -120,7 +148,43 @@ function handle<T>(channel: string, schema: z.ZodType<T>, action: (input: T) => 
     if (lock.locked && channel !== 'lock:status' && channel !== 'lock:unlock') throw new Error('请先解锁 Postern。')
     const parsed = schema.safeParse(input)
     if (!parsed.success) throw new Error(parsed.error.issues[0]?.message || '参数无效。')
-    return action(parsed.data)
+    const sender=BrowserWindow.fromWebContents(event.sender)!
+    const args=parsed.data as {sessionId?:string;targetSessionId?:string;id?:string}
+    const opening=['local:open','ssh:connect','tools:open','team:open'].includes(channel)
+    const direct=['ssh:disconnect','session:log-start','session:log-stop','sftp:choose-local','sftp:home','sftp:list-transfers','team:stop'].includes(channel)
+    const sessionId=direct?String(parsed.data):['tools:open','terminal:done'].includes(channel)?args?.id:args?.sessionId
+    const related=channel==='forward:stop'?ssh.forwardSession(String(parsed.data))
+      :['sftp:cancel-transfer','sftp:retry-transfer','sftp:pause-transfer'].includes(channel)?transfers.sessionFor(args?.id??String(parsed.data))
+      :channel==='edit:close'?drafts.sessionFor(String(parsed.data)):undefined
+    for(const id of [sessionId,args?.targetSessionId,related]){
+      if(id&&owners.has(id)&&owners.get(id)!==sender)throw new Error('会话属于其他窗口。')
+    }
+    if(opening&&sessionId){
+      if(owners.has(sessionId))throw new Error('会话已打开。')
+      owners.set(sessionId,sender)
+    }
+    return caller.run(sender,async()=>{
+      try{
+        const result=await action(parsed.data)
+        if(opening&&sessionId&&sender.isDestroyed()){
+          transportFor(sessionId).disconnect(sessionId)
+          collaboration.disconnect(sessionId)
+          throw new Error('窗口已关闭。')
+        }
+        if(windows.size>1&&result&&typeof result==='object'&&channel!=='app:initialize'){
+          const snapshot='workspace' in result?result.workspace:result
+          if(snapshot&&typeof snapshot==='object'&&'hosts' in snapshot && 'identities' in snapshot){
+            broadcast('workspace:changed',{workspace:store.snapshot(),reset:channel==='backup:restore'&&'cancelled' in result&&!result.cancelled},sender)
+          }
+        }
+        return result
+      }catch(e){
+        if(opening&&sessionId&&owners.get(sessionId)===sender)owners.delete(sessionId)
+        throw e
+      }finally{
+        if(channel==='ssh:disconnect'&&sessionId&&owners.get(sessionId)===sender)owners.delete(sessionId)
+      }
+    })
   })
 }
 function knownHostList(): KnownHost[] {
@@ -133,7 +197,7 @@ function safeUsername(): string { try { return userInfo().username } catch { ret
 function chooseWorkspace({ endpoint, username }: { endpoint: string; username: string }): ChooseWorkspace {
   return async () => {
     if (!win || win.isDestroyed()) return 'cancel'
-    const { response } = await dialog.showMessageBox(win, {
+    const { response } = await dialog.showMessageBox(requestingWindow(), {
       type: 'warning', title: '选择同步工作区', message: `如何关联账号 ${username}？`,
       detail: `服务器：${endpoint}\n\n仅使用新账号：关闭连接，保留本机恢复副本，切换到新账号的工作区。不会上传原有数据。\n\n合并并上传：本机主机、SSH 私钥和密码、信任指纹、命令片段、偏好及 WebDAV 凭据将与此账号同步。`,
       buttons: ['取消', '仅使用新账号', '合并并上传本机数据'], defaultId: 0, cancelId: 0
@@ -145,7 +209,7 @@ function safeFilename(value: string): string { return value.replace(/[\\/:*?"<>|
 function licensesFolder(): string { return app.isPackaged ? join(process.resourcesPath, 'licenses') : join(app.getAppPath(), '.cache', 'postern-licenses') }
 
 async function importSshConfig() {
-  const result = await dialog.showOpenDialog(win!, { title: '导入 OpenSSH 配置', defaultPath: join(homedir(), '.ssh', 'config'), properties: ['openFile'] })
+  const result = await dialog.showOpenDialog(requestingWindow(), { title: '导入 OpenSSH 配置', defaultPath: join(homedir(), '.ssh', 'config'), properties: ['openFile'] })
   if (result.canceled || !result.filePaths[0]) return null
   const info = await stat(result.filePaths[0])
   if (info.size > 2 * 1024 * 1024) throw new Error('配置文件超过 2 MB 限制。')
@@ -156,7 +220,7 @@ async function importSshConfig() {
   return { workspace, imported: plan.hosts.length, skipped: plan.skipped, warnings: [...parsed.warnings, ...plan.warnings] }
 }
 async function importKnownHostsFile() {
-  const result = await dialog.showOpenDialog(win!, { title: '导入 known_hosts', defaultPath: join(homedir(), '.ssh', 'known_hosts'), properties: ['openFile'] })
+  const result = await dialog.showOpenDialog(requestingWindow(), { title: '导入 known_hosts', defaultPath: join(homedir(), '.ssh', 'known_hosts'), properties: ['openFile'] })
   if (result.canceled || !result.filePaths[0]) return null
   const info = await stat(result.filePaths[0])
   if (info.size > 5 * 1024 * 1024) throw new Error('known_hosts 超过 5 MB 限制。')
@@ -191,6 +255,7 @@ function buildMenu(): Menu {
   template.push({
     label: '文件',
     submenu: [
+      {label:'新建窗口',accelerator:'CmdOrCtrl+Shift+O',click:()=>{if(!lock.locked)void newWindow()}},
       { label: '新建主机', accelerator: isMac ? 'Cmd+N' : 'Ctrl+Shift+N', click: () => sendCommand('new-host') },
       { label: '本地终端', accelerator: isMac ? 'Cmd+Option+T' : 'Ctrl+Alt+T', click: () => sendCommand('local-terminal') },
       { label: '快速连接', accelerator: isMac ? 'Cmd+T' : 'Ctrl+Shift+T', click: () => sendCommand('quick-connect') },
@@ -306,12 +371,12 @@ function registerIpc(): void {
     if(action.op==='edit'||action.op==='restore'){
       const message=action.op==='restore'?'恢复团队库到版本 '+action.version+'？将清除成员凭据授权，保留当前成员。':
         action.asset.kind==='host'?'保存主机 '+action.asset.username+'@'+action.asset.address+':'+action.asset.port+' 并保留已有凭据授权？':'更新团队命令片段？'
-      const result=await dialog.showMessageBox(win!,{type:'warning',message,detail:'所有成员可看到更新的内容。请核对目标和关联身份。',buttons:['取消','确认'],defaultId:0,cancelId:0})
+      const result=await dialog.showMessageBox(requestingWindow(),{type:'warning',message,detail:'所有成员可看到更新的内容。请核对目标和关联身份。',buttons:['取消','确认'],defaultId:0,cancelId:0})
       if(result.response!==1||lock.locked)throw new Error('已取消。')
     }
     if(action.op==='share'||(action.op==='control'&&action.key)||(action.op==='allow'&&action.enabled)||(action.op==='publish'&&action.credential)){
       const message=action.op==='share'?'允许所选成员查看此后终端的全部输出？': action.op==='control'?'允许该成员在此终端输入和执行命令？':action.op==='allow'?'授权该成员使用此主机的登录凭据？':'将此主机的凭据加密发布到团队库？'
-      const result=await dialog.showMessageBox(win!,{type:'warning',message,detail:'仅向可信成员授权。已查看的内容或取得的凭据无法远程收回。',buttons:['取消','确认'],defaultId:0,cancelId:0})
+      const result=await dialog.showMessageBox(requestingWindow(),{type:'warning',message,detail:'仅向可信成员授权。已查看的内容或取得的凭据无法远程收回。',buttons:['取消','确认'],defaultId:0,cancelId:0})
       if(result.response!==1||lock.locked)throw new Error('已取消授权。')
     }
     return collaboration.action(action)
@@ -330,7 +395,7 @@ function registerIpc(): void {
     return ssh.connect({sessionId:input.sessionId,quickTarget:{address,port,username,identityId:''},password:input.password,cols:input.cols,rows:input.rows},secret)
   })
   const schedule=new AutoImport(join(app.getPath('userData'),'inventory.bin'),store,()=>!lock.locked,()=>{
-    if(win&&!win.isDestroyed())win.webContents.send('sync:event',{type:'synced',workspace:store.snapshot(),status:store.syncStatus(),conflicts:[]})
+    broadcast('sync:event',{type:'synced',workspace:store.snapshot(),status:store.syncStatus(),conflicts:[]})
   })
   const loaded=schedule.load()
   void loaded.then(()=>setInterval(()=>void schedule.tick(),60000).unref())
@@ -340,21 +405,29 @@ function registerIpc(): void {
     if(action==='check')return schedule.tick(true)
     if(action&&'op' in action){
       if(action.op==='apply'){
-        const result=await dialog.showMessageBox(win!,{type:'warning',message:'确认将连接地址从 '+action.before+' 更新为 '+action.after+'？',detail:'请核对实例身份。新地址会沿用当前主机身份及启动命令，修改将按工作区设置同步。',buttons:['取消','确认更新'],defaultId:0,cancelId:0})
+        const result=await dialog.showMessageBox(requestingWindow(),{type:'warning',message:'确认将连接地址从 '+action.before+' 更新为 '+action.after+'？',detail:'请核对实例身份。新地址会沿用当前主机身份及启动命令，修改将按工作区设置同步。',buttons:['取消','确认更新'],defaultId:0,cancelId:0})
         if(result.response!==1||lock.locked)throw new Error('已取消。')
       }
       return schedule.action(action)
     }
     if(action){
-      const result=await dialog.showMessageBox(win!,{type:'question',message:'每 30 分钟自动导入新实例？',detail:'相同账号别名、厂商和区域将更新现有配置。将用系统密钥库保存此次云访问凭据，并导入当前筛选范围内所有新实例，不受勾选范围限制。',buttons:['取消','开启'],defaultId:0,cancelId:0})
+      const result=await dialog.showMessageBox(requestingWindow(),{type:'question',message:'每 30 分钟自动导入新实例？',detail:'相同账号别名、厂商和区域将更新现有配置。将用系统密钥库保存此次云访问凭据，并导入当前筛选范围内所有新实例，不受勾选范围限制。',buttons:['取消','开启'],defaultId:0,cancelId:0})
       if(result.response!==1||lock.locked)throw new Error('已取消。')
     }
     return schedule.configure(action)
   })
+  handle('terminal:done',z.object({id:idSchema,exit:z.number().int().optional()}),({id,exit})=>{
+    const label=ssh.describe(id)?.name??local.describe(id)
+    if(!label||!Notification.isSupported())return
+    const message=new Notification({title:'Postern · '+label,body:exit===undefined?'任务已完成':'任务已完成，退出码 '+exit})
+    const target=requestingWindow()
+    message.on('click',()=>{if(target&&!target.isDestroyed()){target.show();target.focus();target.webContents.send('app:command','focus:'+id)}})
+    message.show()
+  })
   handle('tools:model',modelSchema,generateCommand)
   handle('tools:cloud',providerSchema,provider=>schedule.preview(provider))
   handle('tools:address',z.object({provider:providerSchema,host:idSchema,before:hostSchema.shape.address,after:hostSchema.shape.address}),async action=>{
-    const result=await dialog.showMessageBox(win!,{type:'warning',message:'确认将连接地址从 '+action.before+' 更新为 '+action.after+'？',detail:'请核对云实例与目标地址。新地址将沿用当前登录身份和启动命令。',buttons:['取消','确认更新'],defaultId:0,cancelId:0})
+    const result=await dialog.showMessageBox(requestingWindow(),{type:'warning',message:'确认将连接地址从 '+action.before+' 更新为 '+action.after+'？',detail:'请核对云实例与目标地址。新地址将沿用当前登录身份和启动命令。',buttons:['取消','确认更新'],defaultId:0,cancelId:0})
     if(result.response!==1||lock.locked)throw new Error('已取消。')
     return schedule.apply(action.provider,action)
   })
@@ -388,7 +461,8 @@ function registerIpc(): void {
   handle('lock:settings', configureLock, change => lock.authenticate(change.current, change))
   handle('lock:unlock', z.string().max(128).nullable(), pin => lock.authenticate(pin))
   handle('history:run', historyRequest, input => history.run(input))
-  handle('app:initialize', z.undefined(), () => ({ workspace: store.snapshot(), localProfiles: local.profiles, platform: process.platform, secureStorage: store.secureStorage, version: app.getVersion() }))
+  handle('window:new',z.undefined(),()=>newWindow())
+  handle('app:initialize', z.undefined(), () => ({ primary:requestingWindow()===windows.values().next().value,workspace: store.snapshot(), localProfiles: local.profiles, platform: process.platform, secureStorage: store.secureStorage, version: app.getVersion() }))
   handle('group:edit', z.object({ group: groupSchema, original: groupSchema.optional(), remove: z.boolean().optional(), apply: z.boolean().optional() }),
     ({ group, original, remove, apply }) => store.transaction(() => editGroup(store.workspace, group, original, remove, apply)))
   handle('host:save', z.object({ host: hostSchema, original: hostSchema.optional() }), ({ host, original }) =>
@@ -418,7 +492,7 @@ function registerIpc(): void {
     store.workspace.identities = store.workspace.identities.filter(identity => identity.id !== id); delete store.secrets[id]
   }))
   handle('identity:pick', z.undefined(), async () => {
-    const result = await dialog.showOpenDialog(win!, { title: '导入 SSH 私钥', properties: ['openFile'] })
+    const result = await dialog.showOpenDialog(requestingWindow(), { title: '导入 SSH 私钥', properties: ['openFile'] })
     if (result.canceled) return null
     if ((await stat(result.filePaths[0])).size > 100000) throw new Error('私钥文件过大。')
     return readFile(result.filePaths[0], 'utf8')
@@ -434,7 +508,7 @@ function registerIpc(): void {
   handle('cloud:test', z.undefined(), () => testCloud(store.credentials()))
   handle('backup:create', backupInput, async input => {
     if (input.target === 'file') {
-      const result = await dialog.showSaveDialog(win!, { title: '导出加密备份', defaultPath: `Postern-${new Date().toISOString().slice(0, 10)}.postern`, filters: [{ name: 'Postern 加密备份', extensions: ['postern'] }] })
+      const result = await dialog.showSaveDialog(requestingWindow(), { title: '导出加密备份', defaultPath: `Postern-${new Date().toISOString().slice(0, 10)}.postern`, filters: [{ name: 'Postern 加密备份', extensions: ['postern'] }] })
       if (result.canceled || !result.filePath) return { workspace: store.snapshot(), cancelled: true }
       await atomicWriteFile(result.filePath, await encryptBackup(store.backup(), input.passphrase))
     } else await store.backupToCloud(input.passphrase)
@@ -444,13 +518,13 @@ function registerIpc(): void {
   handle('backup:restore', restoreInput, async input => {
     let contents: string
     if (input.source === 'file') {
-      const result = await dialog.showOpenDialog(win!, { title: '选择加密备份', filters: [{ name: 'Postern 加密备份', extensions: ['postern'] }], properties: ['openFile'] })
+      const result = await dialog.showOpenDialog(requestingWindow(), { title: '选择加密备份', filters: [{ name: 'Postern 加密备份', extensions: ['postern'] }], properties: ['openFile'] })
       if (result.canceled) return { workspace: store.snapshot(), cancelled: true }
       if ((await stat(result.filePaths[0])).size > 20 * 1024 * 1024) throw new Error('备份文件超过 20 MB 限制。')
       contents = await readFile(result.filePaths[0], 'utf8')
     } else contents = await downloadBackup(store.credentials())
     const backup = await decryptBackup(contents, input.passphrase)
-    const confirmation = await dialog.showMessageBox(win!, { type: 'warning', title: '恢复 Postern 备份', message: '用备份替换当前工作区？', detail: `备份时间：${backup.createdAt}\n包含 ${backup.workspace.hosts.length} 台主机、${backup.workspace.identities.length} 个身份。\n恢复将关闭所有连接，并替换主机、身份、命令和已信任指纹；WebDAV 配置保留。当前数据会先保存为本机恢复副本。`, buttons: ['取消', '恢复备份'], defaultId: 0, cancelId: 0 })
+    const confirmation = await dialog.showMessageBox(requestingWindow(), { type: 'warning', title: '恢复 Postern 备份', message: '用备份替换当前工作区？', detail: `备份时间：${backup.createdAt}\n包含 ${backup.workspace.hosts.length} 台主机、${backup.workspace.identities.length} 个身份。\n恢复将关闭所有连接，并替换主机、身份、命令和已信任指纹；WebDAV 配置保留。当前数据会先保存为本机恢复副本。`, buttons: ['取消', '恢复备份'], defaultId: 0, cancelId: 0 })
     if (confirmation.response !== 1) return { workspace: store.snapshot(), cancelled: true }
     const workspace = await store.restore(backup)
     transfers.cancelAll(); await sessionLogs.stopAll(); closeSessions()
@@ -482,7 +556,7 @@ function registerIpc(): void {
     const host = ssh.describe(id)
     const name = host?.name ?? local.describe(id) ?? peripherals.describe(id)
     if (!name) throw new Error('请先连接此会话，再记录日志。')
-    const result = await dialog.showSaveDialog(win!, { title: '记录会话日志', defaultPath: `Postern-${safeFilename(name)}-${new Date().toISOString().slice(0, 10)}.log`, filters: [{ name: '终端日志', extensions: ['log'] }] })
+    const result = await dialog.showSaveDialog(requestingWindow(), { title: '记录会话日志', defaultPath: `Postern-${safeFilename(name)}-${new Date().toISOString().slice(0, 10)}.log`, filters: [{ name: '终端日志', extensions: ['log'] }] })
     if (result.canceled || !result.filePath) return null
     const label = name.replace(/[\r\n]+/g, ' ')
     const path = await sessionLogs.start(id, result.filePath, `${label} — ${host ? host.username + '@' + host.address + ':' + host.port : '本地终端'} — ${new Date().toISOString()}`)
@@ -496,11 +570,14 @@ function registerIpc(): void {
   })
   handle('edit:external', z.object({sessionId:idSchema,text:z.string().max(1048576)}),async ({sessionId,text})=>{
     if (!ssh.describe(sessionId)) throw new Error('请先连接。')
-    return drafts.start(sessionId,text)
+    const owner=requestingWindow()
+    return drafts.start(sessionId,text,id=>{
+      if(!owner.isDestroyed())owner.webContents.send('edit:changed',id)
+    })
   })
   handle('edit:read',z.object({sessionId:idSchema,id:z.string().uuid()}),({sessionId,id})=>drafts.read(sessionId,id))
   handle('edit:close',z.string().uuid(),id=>drafts.close(id))
-  registerSftp(handle, () => win!, ssh, transfers)
+  registerSftp(handle, requestingWindow, ssh, transfers)
   handle('forward:start', forwardSchema, input => ssh.startForward(input))
   handle('tunnel:save', z.object({ rule: tunnelSchema, original: tunnelSchema.optional() }), ({ rule, original }) =>
     store.transaction(() => {
@@ -545,11 +622,12 @@ function registerIpc(): void {
     shell.showItemInFolder(lastUpdatePath)
   })
   handle('update:cancel', z.undefined(), () => updates.cancel())
-  ipcMain.on('ssh:write', (event, input) => { if (lock.locked || !trusted(event)) return; const parsed = z.object({ sessionId: idSchema, data: z.string().max(terminalInputLimit) }).safeParse(input); if (parsed.success && !collaboration.write(parsed.data.sessionId,parsed.data.data)) transportFor(parsed.data.sessionId).write(parsed.data.sessionId, parsed.data.data) })
-  ipcMain.on('ssh:resize', (event, input) => { if (lock.locked || !trusted(event)) return; const parsed = z.object({ sessionId: idSchema, cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) }).safeParse(input); if (parsed.success) {const {sessionId,cols,rows}=parsed.data;collaboration.resize(sessionId,cols,rows);transportFor(sessionId).resize(sessionId,cols,rows)} })
+  ipcMain.on('ssh:write', (event, input) => { if (lock.locked || !trusted(event)) return; const parsed = z.object({ sessionId: idSchema, data: z.string().max(terminalInputLimit) }).safeParse(input); if (parsed.success && owners.get(parsed.data.sessionId)?.webContents===event.sender && !collaboration.write(parsed.data.sessionId,parsed.data.data)) transportFor(parsed.data.sessionId).write(parsed.data.sessionId, parsed.data.data) })
+  ipcMain.on('ssh:resize', (event, input) => { if (lock.locked || !trusted(event)) return; const parsed = z.object({ sessionId: idSchema, cols: z.number().int().min(10).max(500), rows: z.number().int().min(2).max(300) }).safeParse(input); if (parsed.success && owners.get(parsed.data.sessionId)?.webContents===event.sender) {const {sessionId,cols,rows}=parsed.data;collaboration.resize(sessionId,cols,rows);transportFor(sessionId).resize(sessionId,cols,rows)} })
   ipcMain.on('app:log-error', (event, input) => { if (lock.locked || !trusted(event)) return; const parsed = z.string().max(20000).safeParse(input); if (parsed.success) log('error', `renderer: ${parsed.data}`) })
   ipcMain.on('window:action', (event, action) => {
     if (!trusted(event)) return
+    const win=BrowserWindow.fromWebContents(event.sender)
     if (action === 'minimize') win?.minimize()
     else if (action === 'maximize') win?.isMaximized() ? win.unmaximize() : win?.maximize()
     else if (action === 'close') win?.close()
@@ -560,9 +638,25 @@ function windowBackground() {
   return nativeTheme.shouldUseDarkColors ? '#161b29' : '#f5f6fa'
 }
 
+async function newWindow(){
+  const current=win
+  const state=await readWindowState()
+  if(lock.locked)return
+  if(current&&!current.isDestroyed()){
+    const bounds=current.getNormalBounds()
+    const area=screen.getDisplayMatching(bounds).workArea
+    state.x=Math.max(area.x,Math.min(bounds.x+30,area.x+area.width-state.width))
+    state.y=Math.max(area.y,Math.min(bounds.y+30,area.y+area.height-state.height))
+    state.maximized=false
+  }
+  createWindow(state)
+}
+
 function createWindow(state: WindowState): void {
   const isMac = process.platform === 'darwin'
-  win = new BrowserWindow({
+  const first=windows.size===0
+  let closing=false,closePromptOpen=false
+  const target=new BrowserWindow({
     ...(state.x !== undefined && state.y !== undefined ? { x: state.x, y: state.y } : {}),
     width: state.width, height: state.height, minWidth: 900, minHeight: 640,
     title: 'Postern', icon: appIcon,
@@ -570,47 +664,50 @@ function createWindow(state: WindowState): void {
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 15, y: 16 } } : { frame: false }),
     webPreferences: { preload: join(__dirname, '../preload/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   })
-  lock.lock()
-  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
-  win.webContents.on('will-navigate', event => event.preventDefault())
-  win.webContents.on('render-process-gone', (_event, details) => {
-    logError('renderer process gone', new Error(details.reason))
-    closeSessions()
-    void sessionLogs.stopAll(); transfers.suspend()
-    if (!closing) void dialog.showMessageBox(win!, { type: 'error', title: '界面进程已停止', message: 'Postern 的界面进程意外退出。', detail: `原因：${details.reason}\n\n可以重新加载界面；已建立的 SSH 连接已断开。`, buttons: ['退出', '重新加载'], defaultId: 1, cancelId: 0 }).then(result => { if (result.response === 1) win?.reload(); else win?.close() })
+  windows.add(target)
+  win=target
+  if(first)lock.lock()
+  target.on('focus',()=>{win=target})
+  target.webContents.setWindowOpenHandler(()=>({action:'deny'}))
+  target.webContents.on('will-navigate',event=>event.preventDefault())
+  target.webContents.on('render-process-gone',(_event,details)=>{
+    logError('renderer process gone',new Error(details.reason))
+    clearWindow(target)
+    if(!closing)void dialog.showMessageBox(target,{type:'error',title:'界面进程已停止',message:'此窗口的连接已断开。',buttons:['关闭窗口','重新加载'],defaultId:1,cancelId:0}).then(result=>{
+      if(target.isDestroyed())return
+      if(result.response===1)target.reload()
+      else target.close()
+    })
   })
-  win.webContents.on('did-start-navigation', (_event, _url, isInPlace, isMainFrame) => {
-    if (!isMainFrame || isInPlace) return
-    void sessionLogs.stopAll(); transfers.suspend(); closeSessions()
-  })
-  win.once('ready-to-show', () => { if (state.maximized) win?.maximize(); win?.show() })
-  win.on('resize', scheduleWindowStateSave)
-  win.on('move', scheduleWindowStateSave)
-  win.on('close', event => {
-    saveWindowState()
-    if (closePromptOpen) { event.preventDefault(); return }
-    if (!closing && sessionCount() > 0 && store.workspace.settings.confirmClose) {
+  target.webContents.on('did-start-navigation',(_event,_url,inPlace,main)=>{if(main&&!inPlace)clearWindow(target)})
+  target.once('ready-to-show',()=>{if(state.maximized)target.maximize();target.show()})
+  target.on('resize',scheduleWindowStateSave)
+  target.on('move',scheduleWindowStateSave)
+  target.on('close',event=>{
+    if(target===win)saveWindowState()
+    const count=ownIds(target).length
+    if(closePromptOpen){event.preventDefault();return}
+    if(!quitting&&!closing&&count&&store.workspace.settings.confirmClose){
       event.preventDefault()
-      closePromptOpen = true
-      const action = process.platform === 'darwin' ? '关闭窗口' : '退出'
-      void dialog.showMessageBox(win!, { type: 'question', message: `关闭 ${sessionCount()} 个会话并${action}？`, buttons: ['继续工作', `关闭连接并${action}`], defaultId: 0, cancelId: 0 }).then(async result => {
-        closePromptOpen = false
-        if (result.response === 1) {
-          closing = true
-          closeSessions(); transfers.suspend(); await sessionLogs.stopAll()
-          win?.close()
-        }
+      closePromptOpen=true
+      void dialog.showMessageBox(target,{type:'question',message:'关闭本窗口的 '+count+' 个会话？',buttons:['继续工作','关闭窗口'],defaultId:0,cancelId:0}).then(result=>{
+        closePromptOpen=false
+        if(result.response===1&&!target.isDestroyed()){closing=true;target.close()}
       })
-    } else { closeSessions(); void sessionLogs.stopAll(); transfers.suspend() }
+    }else clearWindow(target)
   })
-  win.on('closed', () => { win = null; closing = false })
-  if (!app.isPackaged && process.env.ELECTRON_RENDERER_URL) void win.loadURL(process.env.ELECTRON_RENDERER_URL)
-  else void win.loadFile(join(__dirname, '../renderer/index.html'))
+  target.on('closed',()=>{
+    clearWindow(target)
+    windows.delete(target)
+    if(win===target)win=windows.values().next().value??null
+  })
+  if(!app.isPackaged&&process.env.ELECTRON_RENDERER_URL)void target.loadURL(process.env.ELECTRON_RENDERER_URL)
+  else void target.loadFile(join(__dirname,'../renderer/index.html'))
 }
 
 if (ownsInstance) app.whenReady().then(async () => {
   nativeTheme.on('updated', () => {
-    if (win && !win.isDestroyed()) win.setBackgroundColor(windowBackground())
+    for(const w of windows)if(!w.isDestroyed())w.setBackgroundColor(windowBackground())
   })
   await initLogging()
   if (!app.isPackaged) app.dock?.setIcon(appIcon)
@@ -620,8 +717,8 @@ if (ownsInstance) app.whenReady().then(async () => {
     desktop=saved
   } catch { desktop=initialDesktop }
   Menu.setApplicationMenu(buildMenu())
-  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback(webContents === win?.webContents && permission === 'clipboard-sanitized-write'))
-  session.defaultSession.setPermissionCheckHandler((webContents, permission) => webContents === win?.webContents && permission === 'clipboard-sanitized-write')
+  session.defaultSession.setPermissionRequestHandler((webContents, permission, callback) => callback([...windows].some(w=>w.webContents===webContents) && permission === 'clipboard-sanitized-write'))
+  session.defaultSession.setPermissionCheckHandler((webContents, permission) => [...windows].some(w=>w.webContents===webContents) && permission === 'clipboard-sanitized-write')
   store = new Store()
   await store.load(true)
   if(store.secureStorage){
@@ -632,7 +729,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   setInterval(cleanupLogs,3600000).unref()
   lock = new DeviceLock(app.getPath('userData'), () => {
     if(lock.locked)collaboration?.clear()
-    if (win && !win.isDestroyed()) win.webContents.send('lock:event', lock.status())
+    broadcast('lock:event',lock.status())
   })
   await lock.load()
   powerMonitor.on('suspend', () => lock.lock())
@@ -644,7 +741,7 @@ if (ownsInstance) app.whenReady().then(async () => {
       closeSessions()
       void sessionLogs.stopAll()
     }
-    if (win && !win.isDestroyed()) win.webContents.send('sync:event', event)
+    broadcast('sync:event',event)
   })
   const bakedUpdateUrl = typeof __POSTERN_UPDATE_URL__ === 'string' ? __POSTERN_UPDATE_URL__ : ''
   const bakedUpdateKey = typeof __POSTERN_UPDATE_PUBLIC_KEY__ === 'string' ? __POSTERN_UPDATE_PUBLIC_KEY__ : ''
@@ -654,25 +751,26 @@ if (ownsInstance) app.whenReady().then(async () => {
     currentVersion: app.getVersion(),
     target: updateTarget()
   })
-  transfers = new Transfers(event => { if (win && !win.isDestroyed()) win.webContents.send('sftp:transfer', event) },privateKey?new TransferIndex(join(app.getPath('userData'),'transfer-index.bin'),privateKey,e=>logError('transfer-index',e)):undefined)
+  transfers = new Transfers(event => { routeEvent('sftp:transfer',event) },privateKey?new TransferIndex(join(app.getPath('userData'),'transfer-index.bin'),privateKey,e=>logError('transfer-index',e)):undefined)
   function emitSession(event: SessionEvent) {
     if (event.type==='ready') event.logPath=sessionLogs.path(event.sessionId) ?? undefined
     if(event.type==='data')collaboration.output(event.sessionId,event.data??'')
     if(event.type==='error'||event.type==='closed')collaboration.disconnect(event.sessionId)
     if (event.type === 'data') sessionLogs.write(event.sessionId, event.data ?? '')
     if (event.type === 'closed' || event.type === 'error') { void sessionLogs.stop(event.sessionId); transfers.cancelForSession(event.sessionId) }
-    if (win && !win.isDestroyed()) win.webContents.send('ssh:event', event)
+    routeEvent('ssh:event',event)
+    if(event.type==='closed'||event.type==='error')owners.delete(event.sessionId)
   }
   local = new LocalTerminals(emitSession)
   peripherals = new Peripherals(emitSession)
   ssh = new SSHService(store, emitSession, async (host, fingerprint, label) => {
     if (lock.locked) return false
-    const result = await dialog.showMessageBox(win!, { type: 'question', title: '首次连接：核对主机指纹', message: `信任 ${label ?? host}？`, detail: `请通过服务器管理员或可信渠道核对此指纹：\n\n${fingerprint}\n\n${label ? `连接地址：${host}\n\n` : ''}确认后，Postern 将记住此服务器；后续指纹变化会阻止连接。`, buttons: ['取消', '信任并连接'], defaultId: 0, cancelId: 0 })
+    const result = await dialog.showMessageBox(requestingWindow(), { type: 'question', title: '首次连接：核对主机指纹', message: `信任 ${label ?? host}？`, detail: `请通过服务器管理员或可信渠道核对此指纹：\n\n${fingerprint}\n\n${label ? `连接地址：${host}\n\n` : ''}确认后，Postern 将记住此服务器；后续指纹变化会阻止连接。`, buttons: ['取消', '信任并连接'], defaultId: 0, cancelId: 0 })
     return !lock.locked && result.response === 1
   }, {
     pick:async title => {
       if (lock.locked) throw new Error('请先解锁。')
-      const chosen = await dialog.showOpenDialog(win!, {title,properties:['openFile']})
+      const chosen = await dialog.showOpenDialog(requestingWindow(), {title,properties:['openFile']})
       if (!chosen.filePaths[0] || lock.locked) throw new Error('已取消选择。')
       return chosen.filePaths[0]
     },
@@ -694,7 +792,7 @@ if (ownsInstance) app.whenReady().then(async () => {
 app.on('before-quit', event => {
   if (quitting || !ssh || sessionCount() === 0 || !store?.workspace.settings.confirmClose) return
   event.preventDefault()
-  if (quitPromptOpen || closePromptOpen) return
+  if (quitPromptOpen) return
   quitPromptOpen = true
   const options = { type: 'question' as const, message: `关闭 ${sessionCount()} 个会话并退出？`, buttons: ['继续工作', '关闭连接并退出'], defaultId: 0, cancelId: 0 }
   void (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).then(async result => {

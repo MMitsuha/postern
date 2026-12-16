@@ -3,8 +3,10 @@ import { Terminal } from '@xterm/xterm'
 import type { IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
 import { SearchAddon } from '@xterm/addon-search'
-import { echoedCommand, suggestions } from '../../shared/commands'
-import { History, Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2 } from 'lucide-react'
+import { ShellTracker } from '../shell-tracker'
+import { directoryCommand,argumentHints,pathRequest,pathHints,shellHooks,type ShellName,type ShellStatus } from '../../shared/shell'
+import { echoedCommand, safeCommand, suggestions } from '../../shared/commands'
+import { TerminalSquare, Sparkles, History, Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2 } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
 import { isUserInput, type Broadcast, type Paste } from '../broadcast'
@@ -31,7 +33,9 @@ function beep(): void {
   } catch { /* audio is optional */ }
 }
 
-export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
+export function TerminalPane({onShell,onAI, snippets = [], session, broadcast, onBroadcast, platform, active, visible, settings, notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
+  onShell:(id:string,status:ShellStatus)=>void
+  onAI:(selection?:string)=>void
   snippets?: string[]
   broadcast: Broadcast | null; onBroadcast: () => void
   session: Session; platform: string; active: boolean; visible: boolean; settings: Settings; notify: Notify
@@ -51,7 +55,37 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
   const [history, setHistory] = useState<string[]>([])
   const [historyOpen, showHistory] = useState(false), [filter, setFilter] = useState('')
   const [prefix, setPrefix] = useState(''), [choice, setChoice] = useState(0)
-  const hints = suggestions(prefix, history, snippets)
+  const [launch,setLaunch]=useState(session.launch)
+  const [hookDialog,showHooks]=useState(false)
+  const [shellKind,chooseShell]=useState<ShellName>(session.host.local?.id==='fish'?'Fish':session.host.local?.label==='bash'?'Bash':platform==='win32'&&session.host.local?'PowerShell':platform==='darwin'?'Zsh':'Bash')
+  const [sendNotifications,setNotifications]=useState(true)
+  const shellCallback=useRef({onShell,onAI,sendNotifications})
+  shellCallback.current={onShell,onAI,sendNotifications}
+  const [tracker]=useState(()=>new ShellTracker((state,completed)=>{
+    shellCallback.current.onShell(session.id,state)
+    if(completed && shellCallback.current.sendNotifications && (state.elapsed??0)>=5000){
+      const label=state.exit===undefined?'任务已完成':'任务结束，退出码 '+state.exit
+      if(!document.body.classList.contains('device-locked'))notify(session.host.name+' · '+label)
+      if(!document.hasFocus()||!input.current.active)void api.taskDone(session.id,state.exit).catch(()=>{})
+    }
+  }))
+  const [paths,setPaths]=useState<string[]>([])
+  useEffect(()=>{
+    setPaths([])
+    const h=session.host
+    if(!active||!visible||session.status!=='connected'||session.shell?.running||h.transport||h.local||h.peripheral||h.team?.kind==='room'||broadcast)return
+    const request=pathRequest(prefix,session.shell?.cwd)
+    if(!request)return
+    let live=true
+    const timer=setTimeout(()=>void (async()=>{
+      const path=request.path.startsWith('~/')?(await api.homeDirectory(session.id)).replace(/\/$/,'')+request.path.slice(1):request.path
+      if(!live||document.body.classList.contains('device-locked'))return
+      const files=await api.listFiles(session.id,path)
+      if(live)setPaths(pathHints(request,files))
+    })().catch(()=>{}),200)
+    return()=>{live=false;clearTimeout(timer)}
+  },[prefix,session.shell?.cwd,session.shell?.running,session.status,session.id,active,visible,!!broadcast])
+  const hints=[...new Set([...paths.filter(s=>s.startsWith(prefix)&&s!==prefix),...suggestions(prefix,history,snippets),...argumentHints(prefix)])].slice(0,7)
   const completion = useRef({ hints, choice, prefix, enabled: false })
   Object.assign(completion.current, { hints, choice, prefix })
   useEffect(() => {
@@ -70,6 +104,11 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
     if (buffer.type !== 'normal' || !input.current.active || input.current.broadcast) return ''
     const line = buffer.getLine(buffer.baseY + buffer.cursorY)
     if (!line || line.isWrapped || line.translateToString(true, buffer.cursorX)) return ''
+    const start=tracker.column(buffer.baseY+buffer.cursorY)
+    if(start!==undefined){
+      const text=line.translateToString(false,start,buffer.cursorX)
+      return safeCommand(text)?text:''
+    }
     return echoedCommand(line.translateToString(false, 0, buffer.cursorX))
   }
   function complete(value: string) {
@@ -169,7 +208,7 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
     const resize = new ResizeObserver(() => { if (container.current?.offsetWidth&&!guest) addon.fit() })
     resize.observe(container.current!)
     let copiedTimer: ReturnType<typeof setTimeout> | null = null
-    const disposables: IDisposable[] = []
+    const disposables: IDisposable[] = !guest && !session.host.peripheral ? tracker.attach(term) : []
     const off = api.onSession(event => {
       if (event.sessionId !== s.id) return
       if(event.type==='access'){
@@ -180,6 +219,7 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
       }
       if ((event.type === 'closed' || event.type === 'error') && event.interrupted) queueRetry()
       if (event.type === 'ready') { if (event.logPath) setLogPath(event.logPath); retries.current = 0; setRetrying(0) }
+      if(event.type==='closed'||event.type==='error'){tracker.reset();setPrefix('')}
       if (event.type === 'data') term.write(event.data ?? '')
       else if (event.type === 'ready') { onStatus(s.id, 'connected'); addon.fit(); api.resize(s.id, term.cols, term.rows) }
       else if (event.type === 'error') { term.writeln(`\r\n\x1b[31m${event.data}\x1b[0m`); onStatus(s.id, 'error', event.data); setLogPath('') }
@@ -238,9 +278,13 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
     containerElement.addEventListener('paste', onPasteCapture, true)
     term.attachCustomKeyEventHandler(event => {
       if (event.type !== 'keydown') return true
+      if((event.ctrlKey||event.metaKey)&&event.shiftKey&&!event.altKey&&event.code==='KeyI'){
+        event.preventDefault();event.stopPropagation();shellCallback.current.onAI(term.getSelection()||undefined);return false
+      }
       const state = completion.current
       if (event.key === 'Enter' && !event.isComposing) {
         const command = shellLine(term)
+        if(term.buffer.active.type==='normal')tracker.entered()
         if (command && state.enabled && (!session.host.temporary || session.host.local)) {
           void api.history({ host: historyHost, command }).then(() => window.dispatchEvent(new Event('postern:history'))).catch(() => {})
         }
@@ -279,6 +323,7 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
     let alive = true
     const { host, id, password } = session
     setRetrying(0)
+    tracker.reset()
     if (session.attempt) {
       term.write('\x1b[?1049l\x1b[0m\r\n')
       setPendingPaste(null)
@@ -367,6 +412,8 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
   const menuItems: ContextMenuItem[] = [
     { id: 'copy', label: '复制选区', icon: <Copy size={14} />, disabled: !hasSelection, onSelect: () => void copySelection() },
     { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={14} />, onSelect: () => void pasteFromClipboard() },
+    {id:'ai',label:'AI 生成命令',icon:<Sparkles size={14}/>,onSelect:()=>onAI()},
+    {id:'explain',label:'AI 分析选区',disabled:!hasSelection,icon:<Sparkles size={14}/>,onSelect:()=>onAI(terminal.current?.getSelection())},
     { id: 'select-all', label: '全选', icon: <TextSelect size={14} />, onSelect: () => { terminal.current?.selectAll(); terminal.current?.focus() } },
     { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: true, onSelect: () => setSearchOpen(true) },
     { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: () => { terminal.current?.clear(); terminal.current?.focus() } },
@@ -382,6 +429,8 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
     <div className="terminal-toolbar">
       <div className="connection-crumb"><span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} /><strong>{session.host.name}</strong><span className="crumb-divider">/</span><span>{session.host.peripheral||guest?sessionEndpoint(session):local ? '本地终端' : `${session.host.username}@${session.host.address}`}</span><span className="tag" role="status">{local ? (connected ? '运行中' : session.status === 'connecting' ? '启动中' : '已退出') : connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'}</span>{logPath && <span className="tag log-active" title={logPath}><ScrollText size={11} />记录中</span>}</div>
       <div className="toolbar-actions">
+        <IconButton label="终端 AI（Ctrl / ⌘ + Shift + I）" onClick={()=>onAI(terminal.current?.getSelection()||undefined)}><Sparkles size={15}/></IconButton>
+        {!guest&&!session.host.peripheral&&<IconButton label="Shell 集成" onClick={()=>showHooks(true)}><TerminalSquare size={15}/></IconButton>}
         {!local && !session.host.peripheral && !guest && <IconButton label={broadcast ? '停止输入广播' : '广播输入'} disabled={!connected} aria-pressed={!!broadcast}
           className={broadcast ? 'broadcast-mark' : ''} onClick={onBroadcast}><Radio size={16} /></IconButton>}
         <IconButton label={splitOrder ? '继续分屏' : '分屏显示'} onClick={onToggleSplit}><Columns2 size={15} /></IconButton>
@@ -392,6 +441,31 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
         {!local && !session.host.transport && !session.host.peripheral && !guest && <IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton>}
       </div>
     </div>
+    {launch&&connected&&<div className="tool-section launch-review">
+      <strong>模板启动配置 · 请确认已进入空白 Shell 提示符</strong>
+      <code>{launch.cwd&&directoryCommand(launch.cwd,launch.shell)} {launch.command}</code>
+      <div className="tool-row"><Button onClick={()=>setLaunch(undefined)}>跳过</Button>
+      <Button disabled={!!broadcast||access?.writable===false} onClick={()=>{
+        const dir=launch.cwd?directoryCommand(launch.cwd,launch.shell):''
+        const command=!dir?launch.command:!launch.command?dir:launch.shell==='PowerShell'?dir+'; if ($?) { '+launch.command+' }':dir+(launch.shell==='Fish'?'; and ':' && ')+launch.command
+        api.write(session.id,command+'\r')
+        setLaunch(undefined)
+        terminal.current?.focus()
+      }}>执行启动配置</Button></div>
+    </div>}
+    {(session.shell?.cwd||session.shell?.integrated)&&connected&&<div className="shell-info">
+      <span title={session.shell.cwd}>{session.shell.cwd||'Shell 已集成'}</span>
+      {session.shell.running?<strong>运行中…</strong>:session.shell.elapsed!==undefined&&<strong className={session.shell.exit?'exit-error':''}>{session.shell.exit===undefined?'完成':'退出码 '+session.shell.exit} · {(session.shell.elapsed/1000).toFixed(2)} s</strong>}
+    </div>}
+    {hookDialog&&<Modal title="Shell 集成" subtitle="请先确认终端位于所选 Shell 的空白提示符。启用时只向当前会话发送下方临时钩子，无需修改配置文件。" onClose={()=>showHooks(false)}>
+      <div className="form-body">
+        <select aria-label="当前 Shell" value={shellKind} onChange={e=>chooseShell(e.target.value as ShellName)}>{Object.keys(shellHooks).map(k=><option key={k}>{k}</option>)}</select>
+        <pre className="code-block">{shellHooks[shellKind]}</pre>
+        <label className="check-label"><input type="checkbox" checked={sendNotifications} onChange={e=>setNotifications(e.target.checked)}/>命令运行超过 5 秒时通知我</label>
+        <div className="modal-actions"><Button onClick={()=>showHooks(false)}>关闭</Button>
+        <Button variant="primary" disabled={!connected||!!broadcast||access?.writable===false} onClick={()=>{api.write(session.id,shellHooks[shellKind]+'\r');showHooks(false);terminal.current?.focus()}}>在本次会话启用</Button></div>
+      </div>
+    </Modal>}
     <Presence>{searchOpen && <MotionSurface className="terminal-search"><Search size={15} /><input ref={searchInput} autoFocus aria-label="搜索终端内容" placeholder="查找终端内容…" value={query} onChange={e => { setQuery(e.target.value); searchAddon.current?.findNext(e.target.value) }} onKeyDown={e => { if (e.key === 'Enter') { if (e.shiftKey) searchAddon.current?.findPrevious(query); else searchAddon.current?.findNext(query) } if (e.key === 'Escape') { e.preventDefault(); closeSearch() } }} /><IconButton label="上一个结果" onClick={() => searchAddon.current?.findPrevious(query)}><ChevronUp size={14} /></IconButton><IconButton label="下一个结果" onClick={() => searchAddon.current?.findNext(query)}><ChevronDown size={14} /></IconButton><IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton></MotionSurface>}</Presence>
     <div style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, backgroundColor: theme.background }}>
       <div ref={container} className="terminal-container" onContextMenu={event => {
@@ -400,7 +474,7 @@ export function TerminalPane({ snippets = [], session, broadcast, onBroadcast, p
         setMenu({ x: event.clientX, y: event.clientY, trigger: container.current! })
       }} />
     </div>
-    {active && !broadcast && !!hints.length && <div className="command-hints" role="listbox" aria-label="Tab 补全">
+    {active && !!prefix && !broadcast && !!hints.length && <div className="command-hints" role="listbox" aria-label="Tab 补全">
       {hints.map((item, i) => <button key={item} role="option" aria-selected={choice === i} onMouseDown={e => e.preventDefault()} onClick={() => complete(item)}>{item}</button>)}
     </div>}
     {historyOpen && <Modal title="命令历史与片段" subtitle="选择后插入终端，不自动执行。在偏好设置中开启或清除本机历史。" onClose={() => showHistory(false)}>

@@ -1,3 +1,4 @@
+import {validEnvironment} from './environment'
 import { z } from 'zod'
 import { removeLegacyExamples } from './migrations'
 
@@ -9,7 +10,9 @@ const address = z.string().trim().min(1).max(253).regex(addressPattern, '请输�
 const localPort = z.number().int().min(1024).max(65535)
 const servicePort = z.number().int().min(1).max(65535)
 export const syncMode = z.enum(['full', 'metadata', 'local'])
-export const groupFields = ['username', 'port', 'identityId', 'proxyJumpId'] as const
+export const groupFields = ['username', 'port', 'identityId', 'proxyJumpId','proxy','environment'] as const
+const fontFamilySchema=z.enum(['plex', 'menlo', 'consolas', 'jetbrains', 'fira-code', 'source-code-pro', 'system'])
+const color=z.string().regex(/^#[a-f0-9]{6}$/i)
 export const hostSchema = z.object({
   id, name: z.string().trim().min(1).max(100),
   address,
@@ -17,7 +20,13 @@ export const hostSchema = z.object({
   group: z.string().trim().max(60), identityId: z.string().max(100),
   cloudId: z.string().max(200).optional(),
   tags: z.array(z.string().trim().min(1).max(32)).max(24).optional(),
-  inherit: z.array(z.enum(groupFields)).max(4).optional(),
+  inherit: z.array(z.enum(groupFields)).max(groupFields.length).optional(),
+  environment:z.string().max(8192).refine(validEnvironment,'环境变量应为每行一个 NAME=value，不能重名。').optional(),
+  appearance:z.strictObject({
+    terminalTheme:z.enum(['paper','ink','custom']).optional(),
+    terminalColors:z.object({foreground:color,background:color,cursor:color}).optional(),
+    fontSize:z.number().int().min(11).max(22).optional(),fontFamily:fontFamilySchema.optional()
+  }).optional(),
   note: z.string().max(2000), favorite: z.boolean(),
   proxyJumpId: z.string().max(100).default(''),
   routeReview: z.literal(true).optional(),
@@ -28,7 +37,7 @@ export const hostSchema = z.object({
   startupCommand: z.string().max(4000).default(''),
   agentForward: z.boolean().default(false)
 })
-export const groupSchema = hostSchema.pick({ username: true, port: true, identityId: true, proxyJumpId: true })
+export const groupSchema = hostSchema.pick({ username: true, port: true, identityId: true, proxyJumpId: true, proxy:true, environment:true })
   .partial().extend({ proxyJumpId: z.string().max(100).optional(), id: z.string().trim().min(1).max(60).refine(path => path.split('/').every(part => part && part === part.trim()), '分组路径各层不能为空或有首尾空格') }).strict()
 export type Group = z.infer<typeof groupSchema>
 export const groupsSchema = z.array(groupSchema).max(5000).refine(rows => new Set(rows.map(r => r.id)).size === rows.length, '分组重复').optional()
@@ -48,7 +57,7 @@ export const settingsSchema = z.object({
   cursorStyle: z.enum(['block', 'bar', 'underline']).default('bar'),
   keepaliveInterval: z.number().int().min(5).max(120).default(30),
   confirmClose: z.boolean().default(true),
-  fontFamily: z.enum(['plex', 'menlo', 'consolas', 'jetbrains', 'fira-code', 'source-code-pro', 'system']).default('plex'),
+  fontFamily: fontFamilySchema.default('plex'),
   lineHeight: z.number().min(1).max(2).default(1.65),
   scrollback: z.number().int().min(1000).max(100000).default(10000),
   copyOnSelect: z.boolean().default(false),
@@ -142,12 +151,12 @@ export const identityInputSchema = z.object({
   keyBits: z.number().int().min(2048).max(8192).optional(),
   ecdsaCurve: z.union([z.literal(256), z.literal(384), z.literal(521)]).optional()
 })
-const targetSchema = hostSchema.pick({ address: true, port: true, username: true, identityId: true, proxyJumpId: true, agentForward: true, startupCommand: true, routeReview: true, transport: true, proxy: true, retryNetwork: true })
+const targetSchema = hostSchema.pick({ address: true, port: true, username: true, identityId: true, proxyJumpId: true, agentForward: true, startupCommand: true, routeReview: true, transport: true, proxy: true, retryNetwork: true, environment:true })
 type ConnectionTarget = z.infer<typeof targetSchema>
 export function sameConnectionTarget(a: ConnectionTarget, b: ConnectionTarget) {
   return a.address === b.address && a.port === b.port && a.username === b.username && a.identityId === b.identityId &&
     a.proxyJumpId === b.proxyJumpId && a.agentForward === b.agentForward && a.startupCommand === b.startupCommand && a.routeReview === b.routeReview &&
-    a.transport === b.transport && a.retryNetwork === b.retryNetwork &&
+    (a.environment??'')===(b.environment??'') && a.transport === b.transport && a.retryNetwork === b.retryNetwork &&
     a.proxy?.address === b.proxy?.address && a.proxy?.kind === b.proxy?.kind &&
     a.proxy?.port === b.proxy?.port && a.proxy?.user === b.proxy?.user
 }

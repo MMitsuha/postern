@@ -13,6 +13,7 @@ let dimensions = { cols: 0, rows: 0 }
 let latestConnection: Connection | undefined
 let remoteForwardCancels = 0
 let shellRequests = 0
+const environmentRequests=new Map<string,string>()
 beforeAll(async () => {
   const key = utils.generateKeyPairSync('ed25519')
   echo = createServer(socket => socket.pipe(socket))
@@ -39,6 +40,7 @@ beforeAll(async () => {
       })
       client.on('session', accept => {
         const session = accept()
+        session.on('env',(accept,_reject,info)=>{environmentRequests.set(info.key,info.val);accept?.()})
         session.on('pty', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('window-change', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('exec', (accept, _reject, { command }) => {
@@ -128,6 +130,14 @@ it('checks the host key before handing a FIDO2 terminal to system OpenSSH',async
   expect(service.activeCount).toBe(0)
 })
 
+it('sends environment variables as SSH requests to the target shell',async()=>{
+  const {service,input,store}=harness()
+  store.workspace.hosts[0].environment='LANG=C\nPOSTERN_FIXTURE=one two'
+  try {
+    await service.connect(input)
+    expect(environmentRequests.get('POSTERN_FIXTURE')).toBe('one two')
+  }finally{service.closeAll()}
+})
 async function until(check: () => boolean) { const start = Date.now(); while (!check()) { if (Date.now() - start > 5000) throw new Error('Condition not met'); await new Promise(resolve => setTimeout(resolve, 20)) } }
 async function freePort(): Promise<number> {
   const reserved = createServer()

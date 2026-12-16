@@ -1,5 +1,6 @@
 import { useState } from 'react'
 import type { Group, Workspace } from '../../shared/schema'
+import { RoutingFields } from './SessionFields'
 import { groupPaths } from '../../shared/groups'
 import { api, errorMessage } from '../api'
 import { Button, Field, Modal } from './ui'
@@ -43,6 +44,7 @@ export function GroupEditor({ workspace, initial, update, close }: {
         <option value="">沿用上级</option>
         {workspace.hosts.map(h => <option key={h.id} value={h.id}>{h.name} · {h.address}</option>)}
       </select></Field>
+      <RoutingFields value={group} group patch={patch=>set({...group,...patch})}/>
       <label className="check-label"><input type="checkbox" checked={apply} onChange={e => setApply(e.target.checked)} />让本组及子组的 {members.length} 台主机继承上述已填字段，覆盖对应的单机设置</label>
       <p className="field-hint">已有继承关系会随设置更新。清除设置后优先使用上级默认值，没有上级默认值时保留当前连接参数。</p>
       {error && <p className="form-error" role="alert">{error}</p>}

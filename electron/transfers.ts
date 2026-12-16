@@ -69,6 +69,7 @@ export class Transfers {
     }
   }
 
+  sessionFor(id:string){return this.jobs.get(id)?.event.sessionId}
   list(sessionId: string): TransferEvent[] {
     return [...this.jobs.values()].map(job => job.event).filter(event => event.sessionId === sessionId)
   }

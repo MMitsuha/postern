@@ -30,6 +30,7 @@
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:linux": "npm run build && electron-builder --linux",
     "test:integrations": "npm run build && npm run sync:build && node scripts/integrations-smoke.mjs",
+    "test:terminal": "npm run build && node scripts/terminal-smoke.mjs",
     "test:workspace": "npm run build && node scripts/workspace-smoke.mjs",
     "test:features": "npm run build && node scripts/features.mjs",
     "build:linux": "npm run build && electron-builder --linux AppImage deb",
@@ -43,6 +44,7 @@
   "dependencies": {
     "@serialport/bindings-cpp": "^13.0.1",
     "@serialport/stream": "^13.0.0",
+    "diff": "^8.0.4",
     "node-pty": "^1.1.0",
     "sax": "^1.6.2",
     "ssh2": "^1.17.0",

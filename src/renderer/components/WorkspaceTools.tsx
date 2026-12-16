@@ -14,7 +14,7 @@ import type { LocalProfile } from '../../shared/local-terminal'
 import type { Session } from '../types'
 import type { SplitLayout } from '../split-layout'
 import { api, errorMessage } from '../api'
-import { captureLayout, restoreLayout } from '../session-layout'
+import { captureLayout, restoreLayout, type LaunchConfig } from '../session-layout'
 import { Button, Field, Modal } from './ui'
 
 const storageKey = 'postern.templates.v1'
@@ -44,6 +44,10 @@ export function Templates({
   close: () => void
   apply: (layout: Awaited<ReturnType<typeof restoreLayout>>) => void
 }) {
+  const eligible=sessions.filter(s=>!s.tool&&(!s.host.temporary||s.host.local)&&!s.host.transport&&!s.host.startupCommand)
+  const [launch,setLaunch]=useState<Record<string,LaunchConfig>>(()=>Object.fromEntries(eligible.map(s=>[s.id,{
+    cwd:s.shell?.cwd??s.launch?.cwd??'',command:s.launch?.command??'',shell:s.launch?.shell??(s.host.local?.id==='pwsh'||s.host.local?.id==='powershell'||/^[A-Za-z]:/.test(s.shell?.cwd??'')?'PowerShell':s.host.local?.id==='fish'?'Fish':'Bash')
+  }])))
   const [list, setList] = useState(readTemplates),
     [name, setName] = useState(''),
     [error, setError] = useState('')
@@ -58,7 +62,7 @@ export function Templates({
     }
   }
   async function save() {
-    const layout = await captureLayout(sessions, workspace.hosts, active, split)
+    const layout = await captureLayout(sessions, workspace.hosts, active, split,launch)
     if (!layout) {
       setError('请先打开已保存的主机或本地终端。')
       return
@@ -98,6 +102,21 @@ export function Templates({
         <Field label="模板名称">
           <input value={name} maxLength={64} placeholder="例如 生产巡检" onChange={(e) => setName(e.target.value)} />
         </Field>
+        {eligible.length>0&&<details><summary>工作目录与启动命令 · {eligible.length} 个终端</summary>
+          <p className="field-hint">自动填入已检测到的目录。模板仅保存在本机，请勿填写密码。连接后需在对应终端确认执行。</p>
+          {eligible.map(s=>{
+            const item=launch[s.id]
+            if(!item)return null
+            const patch=(values:Partial<LaunchConfig>)=>setLaunch(all=>({...all,[s.id]:{...item,...values}}))
+            return <section className="tool-section" key={s.id}><strong>{s.host.name}</strong>
+              <Field label="Shell"><select value={item.shell} onChange={e=>patch({shell:e.target.value as LaunchConfig['shell']})}>
+                {['Bash','Zsh','Fish','PowerShell'].map(name=><option key={name}>{name}</option>)}
+              </select></Field>
+              <Field label="工作目录"><input value={item.cwd} onChange={e=>patch({cwd:e.target.value})} placeholder="/srv/app"/></Field>
+              <Field label="启动命令"><input value={item.command} maxLength={2000} onChange={e=>patch({command:e.target.value})}/></Field>
+            </section>
+          })}
+        </details>}
         <Button type="submit" variant="primary" disabled={!name.trim()}>
           保存当前布局
         </Button>

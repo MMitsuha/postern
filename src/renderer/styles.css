@@ -10,6 +10,15 @@ body.device-locked dialog:not(.lock-screen) { visibility:hidden }
 .archive-match:hover,.shortcut-list button:hover { background:var(--surface-hover) }
 .archive-match small { color:var(--muted) }
 .shortcut-list button { padding:4px; cursor:pointer }
+.shell-info {display:flex;align-items:center;justify-content:space-between;gap:12px;border-bottom:1px solid var(--line);padding:5px 14px;background:var(--surface);color:var(--muted);font:12px var(--mono)}
+.shell-info span {overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.shell-info strong{white-space:nowrap;color:var(--green)}
+.shell-info .exit-error{color:var(--red)}
+.launch-review{overflow:auto;max-height:46%;margin:6px;flex:none}
+.terminal-pane:has(.launch-review) .launch-review code{font:12px var(--mono)}
+@container(max-width:420px){.shell-info{padding:4px 8px;font-size:10px}}
+
+.ai-explanation,.launch-review code {white-space:pre-wrap;overflow-wrap:anywhere;max-height:260px;overflow:auto}
 :root {
   color-scheme: light;
   --paper: #f5f6fa;

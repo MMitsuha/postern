@@ -1,3 +1,9 @@
+.sftp-diff {border:1px solid var(--line);border-radius:8px;overflow:hidden}
+.sftp-diff header {padding:8px 12px;font-size:12px;background:var(--surface)}
+.sftp-diff pre {max-height:260px;overflow:auto;margin:0;font:12px/1.6 var(--mono);tab-size:4}
+.sftp-diff pre span {display:block;min-width:max-content}
+.sftp-diff .addition {background:color-mix(in srgb,var(--green) 14%,transparent);color:var(--green)}
+.sftp-diff .removal {background:var(--red-soft);color:var(--red)}
 .files-page { container-type: inline-size; }
 .files-page .page-heading { flex-wrap: wrap; gap: 12px; margin-bottom: 18px; }
 .files-page .header-actions { gap: 7px; align-items: center; }

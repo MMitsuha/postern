@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from 'react'
+import {RoutingFields,AppearanceFields} from './SessionFields'
 import { Check, Network } from 'lucide-react'
 import { groupPaths, defaultsFor, inheritHost } from '../../shared/groups'
 import { groupFields, hostSchema, type Host, type Workspace } from '../../shared/schema'
@@ -15,7 +16,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
   const form = inheritHost(draft, workspace.groups)
   const [tags, setTags] = useState(host?.tags?.join(', ') ?? '')
   const defaults = defaultsFor(form.group, workspace.groups)
-  const labels = { port: '端口', username: '用户名', proxyJumpId: '跳板机', identityId: '身份' }
+  const labels = { proxy:'代理',environment:'环境变量', port: '端口', username: '用户名', proxyJumpId: '跳板机', identityId: '身份' }
   const [error, setError] = useState(''), [busy, setBusy] = useState(false), [usernameEdited, setUsernameEdited] = useState(Boolean(host))
   function update<K extends keyof Host>(key: K, value: Host[K]) {
     setForm(current => {
@@ -48,7 +49,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
   const jumpHosts = workspace.hosts.filter(candidate => candidate.id !== form.id && !wouldLoop(candidate.id))
   async function save(event: FormEvent) {
     event.preventDefault(); setBusy(true); setError('')
-    if ((form.proxy && (form.proxyJumpId || form.transport)) || (form.transport && (form.proxyJumpId || form.agentForward || form.startupCommand.trim()))) {
+    if ((form.environment && form.transport) || (form.proxy && (form.proxyJumpId || form.transport)) || (form.transport && (form.proxyJumpId || form.agentForward || form.startupCommand.trim()))) {
       setBusy(false); setError('代理仅可配置在第一跳。专用终端请清除代理、跳板、Agent 转发和启动命令。'); return
     }
     try { const parsed = hostSchema.parse({ ...form, ...((tags || original?.tags) && { tags: [...new Set(tags.split(/[,，\s]+/).filter(Boolean))] }) }); if (original?.routeReview && approved) delete parsed.routeReview; onSave(await api.saveHost(parsed, original)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
@@ -93,6 +94,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
         <Field label="备注（可选）"><textarea rows={2} maxLength={2000} value={form.note} onChange={e => update('note', e.target.value)} /></Field>
       </section>
       <section className="host-editor-section" aria-label="跳板与启动">
+        <AppearanceFields value={form.appearance} save={v=>update('appearance',v)}/>
         <Field label="终端连接方式">
           <select value={form.transport ?? ''} onChange={e => update('transport', (e.target.value || undefined) as Host['transport'])}>
             <option value="">SSH</option><option value="certificate">OpenSSH 用户证书</option>
@@ -102,19 +104,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
         {form.transport ? <p className="field-hint">{form.transport === 'mosh'
           ? '使用上方身份登录后启动 mosh-server，需本机 mosh-client 和可达的 UDP 端口。'
           : '使用系统 OpenSSH。每次连接时选择本机私钥或硬件密钥句柄，证书模式还需选择证书。上方已存身份不用于该终端。'} 专用终端仅支持直连，不执行启动命令。</p> : <>
-          <Field label="前置代理" hint="有跳板时，请在最外层跳板配置代理。代理密码仅在连接时询问。">
-            <select value={form.proxy?.kind ?? ''} onChange={e => update('proxy', e.target.value ? {
-              kind: e.target.value as 'http' | 'socks5', address: form.proxy?.address ?? '127.0.0.1',
-              port: form.proxy?.port ?? (e.target.value === 'http' ? 8080 : 1080), user: form.proxy?.user ?? ''
-            } : undefined)}>
-              <option value="">不使用代理</option><option value="http">HTTP CONNECT</option><option value="socks5">SOCKS5</option>
-            </select>
-          </Field>
-          {form.proxy && <div className="form-grid">
-            <Field label="代理地址"><input required value={form.proxy.address} onChange={e => update('proxy',{ ...form.proxy!, address:e.target.value })}/></Field>
-            <Field label="代理端口"><input type="number" required min={1} max={65535} value={form.proxy.port} onChange={e => update('proxy',{ ...form.proxy!, port:Number(e.target.value) })}/></Field>
-            <Field label="代理用户名（可选）"><input value={form.proxy.user} onChange={e => update('proxy',{ ...form.proxy!, user:e.target.value })}/></Field>
-          </div>}
+          <RoutingFields value={form} disabled={form.inherit} patch={patch=>setForm(current=>({...current,...patch}))}/>
           <label className="check-label"><input type="checkbox" checked={!!form.retryNetwork} onChange={e => update('retryNetwork',e.target.checked || undefined)} />网络中断后自动重连（已保存身份，最多 3 次）</label>
         </>}
         <h3><Network size={16} />跳板与启动</h3>

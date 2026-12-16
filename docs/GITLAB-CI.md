@@ -163,6 +163,7 @@ glab ci lint --dry-run --ref main --include-jobs .cache/gitlab-check.yml
 npm run typecheck
 npm test
 npm run test:e2e
+npm run test:terminal
 npm run test:workspace
 npm run test:sync:e2e
 npm run test:integrations

@@ -23,12 +23,14 @@ let preview = initial()
 function save() { localStorage.setItem(storageKey, JSON.stringify(preview)); return structuredClone(preview) }
 function desktop(): never { throw new Error('请在 Postern 桌面应用中使用此功能。') }
 const browserAPI: PosternAPI = {
+  taskDone:async()=>{},
   team:async()=>desktop(),openTeam:async()=>desktop(),stopSharing:async()=>desktop(),
   schedule:async()=>desktop(),readArchive:async()=>desktop(),applyCloud:async()=>desktop(),generateCommand:async()=>desktop(),inventory:async()=>desktop(),importCloud:async()=>desktop(),serialPorts:async()=>desktop(),openPeripheral:async()=>desktop(),
   desktopOptions:async input=> input ?? {autoLog:false,shortcuts:{}}, searchArchive:async()=>[], revealArchive:async()=>desktop(),
   lockStatus: async () => desktop(), lockNow: async () => desktop(), unlock: async () => desktop(),
   configureLock: async () => desktop(), onLock: () => () => {},
   history: async () => ({ enabled: false, commands: [] }),
+  newWindow:async()=>desktop(),onWorkspace:()=>()=>{},
   initialize: async () => ({ workspace: structuredClone(preview), platform: 'browser', secureStorage: false, version: '1.0.0', localProfiles: [] }),
   openLocal: async () => desktop(),
   editGroup: async (group, original, remove, apply) => { editGroup(preview, group, original, remove, apply); return save() },
@@ -61,7 +63,7 @@ const browserAPI: PosternAPI = {
   homeDirectory: async () => '/', listFiles: async () => desktop(), upload: async () => desktop(), download: async () => desktop(),
   chooseLocalFolder: async () => desktop(), listLocalFiles: async () => desktop(),
   uploadLocal: async () => desktop(), uploadDropped: async () => desktop(), copyRemote: async () => desktop(),
-  editExternally:async()=>desktop(),readExternal:async()=>desktop(),closeExternal:async()=>desktop(),
+  onExternalChange:()=>()=>{},editExternally:async()=>desktop(),readExternal:async()=>desktop(),closeExternal:async()=>desktop(),
   readRemoteText: async () => desktop(), saveRemoteText: async () => desktop(), chmod: async () => desktop(),
   createDirectory: async () => desktop(), rename: async () => desktop(), remove: async () => desktop(),
   listTransfers: async () => [], pauseTransfer: async () => desktop(), retryTransfer: async () => desktop(),

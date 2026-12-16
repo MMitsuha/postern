@@ -3,6 +3,7 @@ import { terminalInputLimit } from '../src/shared/terminal-input'
 import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
+  taskDone:(id,exit)=>ipcRenderer.invoke('terminal:done',{id,exit}),
   team:action=>ipcRenderer.invoke('team:action',action),
   openTeam:input=>ipcRenderer.invoke('team:open',input),
   stopSharing:id=>ipcRenderer.invoke('team:stop',id),
@@ -27,6 +28,12 @@ const api: PosternAPI = {
     return () => { ipcRenderer.removeListener('lock:event', listener) }
   },
   history: input => ipcRenderer.invoke('history:run', input),
+  newWindow:()=>ipcRenderer.invoke('window:new'),
+  onWorkspace:cb=>{
+    const listener=(_:Electron.IpcRendererEvent,event:Parameters<typeof cb>[0])=>cb(event)
+    ipcRenderer.on('workspace:changed',listener)
+    return ()=>{ipcRenderer.removeListener('workspace:changed',listener)}
+  },
   initialize: () => ipcRenderer.invoke('app:initialize'),
   batchHosts: (hosts, action) => ipcRenderer.invoke('host:batch', { hosts, action }),
   openLocal: input => ipcRenderer.invoke('local:open', input),
@@ -91,6 +98,11 @@ const api: PosternAPI = {
   },
   download: (sessionId, paths, conflict, local) => ipcRenderer.invoke('sftp:download', { sessionId, paths, conflict, local }),
   copyRemote: (sessionId, paths, targetSessionId, path, conflict) => ipcRenderer.invoke('sftp:copy', { sessionId, paths, targetSessionId, path, conflict }),
+  onExternalChange:callback=>{
+    const listener=(_:Electron.IpcRendererEvent,id:string)=>callback(id)
+    ipcRenderer.on('edit:changed',listener)
+    return ()=>{ipcRenderer.removeListener('edit:changed',listener)}
+  },
   editExternally:(sessionId,text)=>ipcRenderer.invoke('edit:external',{sessionId,text}),
   readExternal:(sessionId,id)=>ipcRenderer.invoke('edit:read',{sessionId,id}),
   closeExternal:id=>ipcRenderer.invoke('edit:close',id),

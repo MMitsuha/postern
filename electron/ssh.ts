@@ -1,3 +1,4 @@
+import {environment} from '../src/shared/environment'
 import { openProxy } from './proxy'
 import { nativeSSH, startMosh, type NativeTerminal } from './native'
 import { Client, type ClientChannel, type SFTPWrapper, type Stats } from 'ssh2'
@@ -65,7 +66,7 @@ export class SSHService {
     }
     const chain = [...route, host]
     if (route.some(entry => entry.transport) || chain.slice(1).some(entry => entry.proxy)) throw new Error('请只在最外层跳板设置前置代理，跳板需使用 SSH。')
-    if (host.transport && (!this.native || route.length || host.proxy || host.agentForward || host.startupCommand.trim() || ('transportOnly' in input && input.transportOnly))) throw new Error('此终端仅支持直连，请使用普通 SSH 建立隧道或浏览文件。')
+    if (host.transport && (!this.native || host.environment || route.length || host.proxy || host.agentForward || host.startupCommand.trim() || ('transportOnly' in input && input.transportOnly))) throw new Error('此终端仅支持直连，请使用普通 SSH 建立隧道或浏览文件。')
     const system = host.transport === 'certificate' || host.transport === 'fido2'
     const hosts: ChainHost[] = chain.map((entry, index) => ({
       host: entry,
@@ -225,7 +226,7 @@ export class SSHService {
           void launch(startMosh(client,session.connection?.remoteAddress ?? ''))
           return
         }
-        client.shell({ term: 'xterm-256color', cols: input.cols, rows: input.rows }, (error, stream) => {
+        client.shell({ term: 'xterm-256color', cols: input.cols, rows: input.rows }, {env:environment(host.environment)}, (error, stream) => {
           if (error) {
             this.emit({ sessionId: input.sessionId, type: 'error', data: error.message })
             this.disconnectSession(input.sessionId, session)
@@ -326,6 +327,7 @@ export class SSHService {
     const session=this.sessions.get(id)
     return !!session?.stream && session.ready && !session.granted
   }
+  forwardSession(id:string){return this.forwards.get(id)?.info.sessionId}
   transferScope(id:string) {
     const s=this.sessions.get(id)
     if(!s) throw new Error('连接已关闭。')

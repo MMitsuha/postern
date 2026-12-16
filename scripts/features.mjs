@@ -115,8 +115,9 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
         client.hasShell = true
         client.typed = ''
         const stream = accept()
+        client.terminal=stream
         stream.write('FEATURE_READY\r\n')
-        stream.on('data', data => { terminalInput += data.toString(); client.typed += data.toString(); stream.write(`echo:${data.toString()}`) })
+        stream.on('data', data => { terminalInput += data.toString(); client.typed += data.toString(); stream.write(client.completeTest?data:`echo:${data.toString()}`) })
       })
       session.on('sftp', accept => {
         const sftp = accept(), handles = new Map(); let sequence = 0
@@ -399,6 +400,20 @@ try {
   assert.ok(clients.size >= 2, 'The jump and target transports are both open')
   await page.screenshot({ path: 'artifacts/features-jump.png', scale: 'css', animations: 'disabled' })
   console.log('PASS: host form advanced fields persist and a jump-host session connects')
+  const live=[...clients].find(c=>c.hasShell&&c.typed.includes('echo started'))
+  live.completeTest=true
+  live.terminal.write('\r\n\x1b]7;file://test/srv/app\x07\x1b]133;A\x07demo$ \x1b]133;B\x07')
+  await page.locator('.terminal-pane:visible .shell-info').getByText('/srv/app').waitFor()
+  await page.locator('.terminal-pane:visible .xterm-helper-textarea').focus()
+  await page.keyboard.type('cat /rea',{delay:30})
+  await page.getByRole('option',{name:'cat /readme.txt',exact:true}).waitFor()
+  await page.keyboard.press('Tab')
+  await until(()=>live.typed.includes('cat /readme.txt'))
+  assert.ok(!live.typed.includes('cat /readme.txt\r'))
+  live.completeTest=false
+  live.terminal.write('\r\n\x1b]133;C\x07\x1b]133;D;1\x07')
+  await page.locator('.terminal-pane:visible .shell-info').getByText(/退出码 1/).waitFor()
+  console.log('PASS: remote OSC directory, SFTP path suggestion through jump and command exit status')
 
   await addHost({ name: 'MFA host', username: 'mfa', identity: false })
   await connectHost('MFA host')
@@ -682,7 +697,18 @@ try {
   const editor = modal.getByLabel('远程文件内容', { exact: true })
   assert.equal(await editor.inputValue(), 'feature upload payload')
   const edited = '已更新\nline two\n'
-  await editor.fill(edited)
+  await app.evaluate(({shell})=>{shell.openPath=async file=>{globalThis.posternDraftPath=file;return ''}})
+  await modal.getByRole('button',{name:'外部编辑',exact:true}).click()
+  await modal.getByRole('button',{name:'读回修改',exact:true}).waitFor()
+  const tempDraft=await app.evaluate(()=>globalThis.posternDraftPath)
+  assert.equal(await readFile(tempDraft,'utf8'),'feature upload payload')
+  await writeFile(tempDraft,edited)
+  await modal.getByText(/已检测到外部编辑器保存/).waitFor()
+  await modal.locator('.sftp-diff .addition').filter({hasText:'line two'}).waitFor()
+  assert.equal(fileSystem.get('/ops/renamed.txt').toString(),'feature upload payload')
+  await modal.getByRole('button',{name:'读回修改',exact:true}).click()
+  await modal.getByRole('button',{name:'外部编辑',exact:true}).waitFor()
+  assert.equal(await editor.inputValue(),edited)
   await modal.getByRole('button', { name: '保存', exact: true }).click()
   await modal.waitFor({ state: 'hidden' })
   await page.getByRole('button', { name: '上传文件夹', exact: true }).waitFor()
@@ -700,6 +726,10 @@ try {
   await modal.getByRole('alert').filter({ hasText: '远程文件已被修改' }).waitFor()
   assert.equal(fileSystem.get('/ops/renamed.txt').toString(), 'changed elsewhere')
   assert.equal(await editor.inputValue(), 'stale draft')
+  await modal.getByRole('button',{name:'比较远端'}).click()
+  await modal.locator('.sftp-diff .addition').filter({hasText:'stale draft'}).waitFor()
+  await modal.locator('.sftp-diff .removal').waitFor()
+  assert.equal(await editor.inputValue(),'stale draft')
   await modal.getByRole('button', { name: '取消', exact: true }).click()
   await modal.getByRole('button', { name: '放弃更改', exact: true }).click()
   await modal.waitFor({ state: 'hidden' })

@@ -23,9 +23,11 @@ const telnet = createServer((s) => {
   s.write('telnet demo')
   s.pipe(s)
 })
-const model = http((req, res) => {
-  req.resume()
-  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: { content: 'pwd' } }))
+const model = http(async (req, res) => {
+  let request=''
+  for await(const chunk of req)request+=chunk
+  const message=JSON.parse(request).messages.at(-1).content
+  res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: { content: message.includes('file not found')?'请核对路径和当前目录。':'pwd' } }))
 })
 const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
   sockets.add(client)
@@ -82,6 +84,10 @@ try {
   await a.getByPlaceholder('列出当前目录占用空间最大的 10 个子目录').fill('show cwd')
   await a.getByText('生成命令', { exact: true }).click()
   await a.waitForFunction(() => Array.from(document.querySelectorAll('input')).some((el) => el.value === 'pwd'))
+  await a.getByText('分析终端输出',{exact:true}).click()
+  await a.getByLabel('待分析的文本',{exact:true}).fill('file not found')
+  await a.getByRole('button',{name:'发送并分析'}).click()
+  await a.locator('.ai-explanation').filter({hasText:'请核对路径和当前目录。'}).waitFor()
   await a.getByText('Telnet 与串口', { exact: true }).click()
   await a.getByLabel('Telnet 地址').fill('127.0.0.1')
   await a.getByLabel('端口', { exact: true }).fill(String(telnet.address().port))
