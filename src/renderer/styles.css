@@ -1,3 +1,15 @@
+dialog.lock-screen[open] { display:grid; place-items:center; position:fixed; inset:0; margin:0; width:100%; height:100%; max-width:none; max-height:none; background:var(--paper); color:var(--ink); border:0; }
+.lock-screen::backdrop { background:var(--paper) }
+.lock-screen form { width:320px; gap:16px }
+body.device-locked dialog:not(.lock-screen) { visibility:hidden }
+.terminal-pane > .command-hints { position:absolute; bottom:0; z-index:5; left:0; right:0 }
+.command-hints { flex:none; max-height:32%; overflow:auto; background:var(--white); border-top:1px solid var(--line); padding:4px }
+.command-hints button { display:block; width:100%; text-align:left; font:13px var(--mono, monospace); padding:5px 10px; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; border-radius:4px }
+.command-hints button:hover, .command-hints button[aria-selected=true] { color:var(--brass-dark); background:var(--brass-light) }
+.archive-match { text-align:left; overflow-wrap:anywhere; padding:10px; border:1px solid var(--line); border-radius:8px }
+.archive-match:hover,.shortcut-list button:hover { background:var(--surface-hover) }
+.archive-match small { color:var(--muted) }
+.shortcut-list button { padding:4px; cursor:pointer }
 :root {
   color-scheme: light;
   --paper: #f5f6fa;

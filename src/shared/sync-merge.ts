@@ -1,4 +1,5 @@
 import { isDeepStrictEqual as equal } from 'node:util'
+import { inheritHost } from './groups'
 import { createWorkspace } from './defaults'
 import { invalidProxyJumps, sameConnectionTarget, type Host } from './schema'
 import { normalizeKnownHostPins, syncDocumentSchema, type SyncDocument, type SyncResult } from './sync'
@@ -22,12 +23,18 @@ function mergeFields<T extends object>(base: T, local: T, remote: T, path: strin
 
 // A host's route, credentials and startup command must come from one device.
 function mergeHost(base: Host, local: Host, remote: Host, path: string, conflicts: Conflicts): Host {
-  const target = sameConnectionTarget(remote, base) ? local : remote
-  if (!sameConnectionTarget(local, base) && !sameConnectionTarget(remote, base) && !sameConnectionTarget(local, remote)) {
+  const inherits = !!(base.inherit?.length || local.inherit?.length || remote.inherit?.length)
+  const same = (a: Host, b: Host) => sameConnectionTarget(a,b) && (!inherits || (a.group === b.group && equal(a.inherit,b.inherit)))
+  const target = same(remote, base) ? local : remote
+  if (!same(local, base) && !same(remote, base) && !same(local, remote)) {
     conflicts.add(path + '.connection')
   }
-  const metadata = ({ name, group, note, favorite }: Host) => ({ name, group, note, favorite })
-  return { ...target, ...mergeFields(metadata(base), metadata(local), metadata(remote), path, conflicts) }
+  const metadata = ({ name, group, note, favorite, tags, inherit }: Host) => ({ name, group, note, favorite, tags, inherit })
+  const result = { ...target, ...mergeFields(metadata(base), metadata(local), metadata(remote), path, conflicts) }
+  if (inherits) { result.group = target.group; result.inherit = target.inherit }
+  if (!result.tags) delete (result as Host).tags
+  if (!result.inherit) delete (result as Host).inherit
+  return result
 }
 
 function mergeRows<T extends { id: string }>(
@@ -80,7 +87,13 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
   if (!remote) return { document: syncDocumentSchema.parse(local), conflicts: [] }
   const conflicts: Conflicts = new Set()
   const hosts = mergeRows(base?.hosts ?? [], local.hosts, remote.hosts, 'hosts', conflicts, mergeHost)
-  const identities = mergeRows(base?.identities ?? [], local.identities, remote.identities, 'identities', conflicts, chooseValue)
+  const identities = mergeRows(base?.identities ?? [], local.identities, remote.identities, 'identities', conflicts,
+    (before, left, right, path, issues) => {
+      const chosen = chooseValue(before, left, right, path, issues)
+      // Concurrent edits must not undo a new restriction on syncing secrets.
+      if (before.syncMode !== 'metadata' && left.syncMode === 'metadata' && chosen.syncMode !== 'metadata') return left
+      return chosen
+    })
   const snippets = mergeRows(base?.snippets ?? [], local.snippets, remote.snippets, 'snippets', conflicts, mergeFields)
   const hostIds = new Set(hosts.map(host => host.id))
   const tunnels = mergeRows(base?.tunnels ?? [], local.tunnels ?? [], remote.tunnels ?? [], 'tunnels', conflicts,
@@ -97,7 +110,15 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
       return false
     })
   const identityIds = new Set(identities.map(identity => identity.id))
-  const jumps = invalidProxyJumps(hosts)
+  const groups = mergeRows(base?.groups ?? [], local.groups ?? [], remote.groups ?? [], 'groups', conflicts, chooseValue)
+    .map(group => {
+      const next = { ...group }
+      if (next.identityId && !identityIds.has(next.identityId)) { next.identityId = ''; conflicts.add('groups') }
+      if (next.proxyJumpId && !hostIds.has(next.proxyJumpId)) { delete next.proxyJumpId; conflicts.add('groups') }
+      return next
+    })
+  const effective = hosts.map(host => inheritHost(host, groups))
+  const jumps = invalidProxyJumps(effective)
   const invalidJumps = new Set(jumps.missing)
   const acceptedTargets = new Map(remote.hosts.map(host => [host.id, host.proxyJumpId]))
   for (const cycle of jumps.cycles) {
@@ -105,10 +126,10 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
     const changedEdge = cycle.find((id, i) => acceptedTargets.get(id) !== cycle[(i + 1) % cycle.length])!
     invalidJumps.add(changedEdge)
   }
-  const validHosts = hosts.map(host => {
+  const validHosts = effective.map(host => {
     if (invalidJumps.has(host.id)) {
       conflicts.add('hosts.' + host.id + '.proxyJumpId')
-      host = { ...host, proxyJumpId: '', routeReview: true }
+      host = { ...host, proxyJumpId: '', routeReview: true, ...(host.inherit && { inherit: host.inherit.filter(k => k !== 'proxyJumpId') }) }
     }
     if (!host.identityId || identityIds.has(host.identityId)) return host
     conflicts.add('hosts.' + host.id + '.identityId')
@@ -123,7 +144,7 @@ export function mergeDocuments(base: SyncDocument | null, local: SyncDocument, r
     ? mergeFields(baseColors, localColors, remoteColors, 'settings.terminalColors', conflicts)
     : chooseValue(baseColors, localColors, remoteColors, 'settings.terminalColors', conflicts)
   const document = syncDocumentSchema.parse({
-    hosts: validHosts, identities, snippets, ...(tunnels.length && { tunnels }),
+    ...(groups.length && { groups }), hosts: validHosts, identities, snippets, ...(tunnels.length && { tunnels }),
     settings: { ...mergeFields(baseSettings, localSettings, remoteSettings, 'settings', conflicts), terminalColors },
     cloud: chooseValue(base?.cloud ?? emptyCloud, local.cloud, remote.cloud, 'cloud', conflicts),
     knownHosts: mergePins(base?.knownHosts ?? {}, local.knownHosts, remote.knownHosts, conflicts)

@@ -168,10 +168,30 @@ void main() {
       await restored.save(restored.hosts.take(2).toList());
       await restored.sync();
       await command('deleted');
+      await restored.save([
+        ...restored.hosts,
+        Host.fromMap({'address': 'offline.example', 'username': 'demo'}),
+      ]);
+      final account = restored.account!;
+      final draft = restored.exportDraft();
+      expect(draft, isNot(contains('offline.example')));
+      expect(
+        account.decryptDraft(draft).single['after']['address'],
+        'offline.example',
+      );
       await command('revoke');
       await expectLater(restored.sync(), throwsA(isA<Revoked>()));
       expect(restored.account, isNull);
+      expect(await restored.storage.read(key: account.recoveryId), isNotNull);
       expect(restored.hosts.single.id, standalone.id);
+      await restored.sync(login: await login('test-only-sync-passphrase'));
+      final archived = List<String>.from(
+        jsonDecode((await restored.archived())!),
+      );
+      await restored.restoreDraft(archived.single);
+      expect(restored.pending, isTrue);
+      expect(restored.hosts.last.address, 'offline.example');
+      expect(await restored.archived(), isNull);
     },
     timeout: const Timeout(Duration(minutes: 2)),
   );

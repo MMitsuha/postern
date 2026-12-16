@@ -214,6 +214,28 @@ class SyncAccount {
     );
   }
 
+  Uint8List get _draftKey => SHA256Digest().process(
+    Uint8List.fromList([..._key, ...utf8.encode('postern-host-drafts-v1')]),
+  );
+  String get recoveryId =>
+      'postern.pending.${base64Url.encode(SHA256Digest().process(_draftKey))}';
+  String encryptDraft(List<Json> changes) =>
+      _seal({'version': 1, 'changes': changes}, _draftKey);
+  List<Json> decryptDraft(String content) {
+    try {
+      final bytes = base64Decode(content);
+      final data = jsonDecode(
+        utf8.decode(
+          _crypt(false, _draftKey, bytes.sublist(0, 12), bytes.sublist(12)),
+        ),
+      );
+      if (data['version'] != 1) throw const FormatException();
+      return List<Json>.from(data['changes']);
+    } catch (_) {
+      throw const SyncError('离线文件损坏或属于其他账号。');
+    }
+  }
+
   Future<void> logout() async {
     try {
       await _request(endpoint, '/v2/logout', {}, token: _token);

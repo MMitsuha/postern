@@ -5,6 +5,7 @@ import { DatabaseSync } from 'node:sqlite'
 import { z } from 'zod'
 import { persistedSyncDocumentSchema, syncResultSchema, upgradeSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
 import { documentLimit, syncRequestSchema } from '../src/shared/sync-protocol'
+import { Teams } from './teams'
 import { Accounts, pageSize } from './accounts'
 import { migrate, transaction, RequestError } from './database'
 import { mergeDocuments } from '../src/shared/sync-merge'
@@ -32,6 +33,7 @@ function storageKey(directory: string, databasePath: string) {
 
 export class SyncStore {
   readonly accounts: Accounts
+  readonly teams: Teams
   private readonly db: DatabaseSync
   private readonly key: Buffer
   constructor(directory: string) {
@@ -57,6 +59,7 @@ export class SyncStore {
       const saved = this.db.prepare('SELECT value FROM metadata WHERE name = ?').get('key-check')
       if (!Buffer.from(saved!.value as Uint8Array).equals(check)) throw new Error('server.key 与此同步数据库不匹配。')
       migrate(this.db)
+      this.teams=new Teams(this.db)
     } catch (error) { this.close(); throw error }
   }
 

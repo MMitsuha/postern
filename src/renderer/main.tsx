@@ -12,6 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import './styles.css'
 import './pages/tools.css'
 import './motion.css'
+import { LockGate } from './components/DeviceSettings'
 import { App } from './App'
 
 window.addEventListener('error', event => {
@@ -22,4 +23,4 @@ window.addEventListener('unhandledrejection', event => {
   window.postern?.logError(`unhandled rejection: ${reason}`)
 })
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<ErrorBoundary><App /></ErrorBoundary>)
+ReactDOM.createRoot(document.getElementById('root')!).render(<ErrorBoundary><LockGate><App /></LockGate></ErrorBoundary>)

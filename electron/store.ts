@@ -7,7 +7,7 @@ import { utils } from 'ssh2'
 import { generateKey } from './keys'
 import { z } from 'zod'
 import { createWorkspace } from '../src/shared/defaults'
-import { backupSchema, workspaceSchema, secretSchema, type Backup, type IdentityInput, type Secret, type Workspace } from '../src/shared/schema'
+import { backupSchema, workspaceSchema, secretSchema, type Backup, type Identity, type IdentityInput, sameConnectionTarget, type Secret, type Workspace } from '../src/shared/schema'
 import { cloudUrl, uploadBackup, type CloudCredentials } from './cloud'
 import { deriveSyncKey, encryptedDocument, encryptBackup, openWorkspace, sealWorkspace } from './crypto'
 import { normalizeKnownHostPins, persistedSyncDocumentSchema, syncDocumentSchema, syncVaultSchema, upgradeSyncDocument, type PersistedSyncDocument, type SyncDocument, type SyncResult } from '../src/shared/sync'
@@ -139,6 +139,11 @@ export class Store {
     return `Postern ${platform} / ${this.deviceId.slice(0, 8)}`
   }
   private get protocol(): 1 | 2 { return this.syncAccount.workspaceId ? 2 : 1 }
+
+  teamSession() {
+    if (!this.vault || !this.syncAccount.workspaceId || !this.syncToken) throw new Error('请先在偏好设置登录加密同步账号。')
+    return {endpoint:this.syncAccount.endpoint, token:this.syncToken, key:this.vault.key, workspace:this.syncAccount.workspaceId}
+  }
 
   syncStatus(): SyncStatus {
     const { endpoint, username, revision, lastSynced } = this.syncAccount
@@ -290,10 +295,14 @@ export class Store {
 
   private syncDocument(): SyncDocument {
     const { hosts, settings, snippets, identities, cloud } = this.workspace
+    const local = new Set(identities.filter(i => i.syncMode === 'local').map(i => i.id))
     const parsed = syncDocumentSchema.safeParse({
-      hosts, settings, snippets, ...(this.workspace.tunnels?.length && { tunnels: this.workspace.tunnels }),
+      hosts: hosts.map(h => local.has(h.identityId) ? { ...h, identityId: '' } : h),
+      ...(this.workspace.groups?.length && { groups: this.workspace.groups }), settings, snippets, ...(this.workspace.tunnels?.length && { tunnels: this.workspace.tunnels }),
       knownHosts: Object.fromEntries(Object.entries(this.knownHosts).map(([key, pin]) => [key, pin || this.unverifiedPins[key] || ''])),
-      identities: identities.map(identity => ({ ...identity, secret: this.secrets[identity.id] ?? {} })),
+      identities: identities.filter(i => !local.has(i.id)).map(identity => ({
+        ...identity, secret: identity.syncMode === 'metadata' ? {} : this.secrets[identity.id] ?? {}
+      })),
       cloud: { endpoint: cloud.endpoint, username: cloud.username, lastBackup: cloud.lastBackup, password: this.cloudPassword }
     })
     if (!parsed.success) throw new Error('本机工作区数据不完整，无法同步。')
@@ -304,13 +313,32 @@ export class Store {
     const { hosts, snippets, settings, identities, cloud, knownHosts } = document
     if (cloud.endpoint) cloudUrl(cloud.endpoint)
     const { password, ...cloudConfig } = cloud
+    const local = this.workspace.identities.filter(i => i.syncMode === 'local')
+    const localIds = new Set(local.map(i => i.id))
+    const prior = new Map(this.workspace.hosts.map(h => [h.id, h]))
+    const previous = new Map(this.workspace.identities.map(i => [i.id, i]))
+    const saved = this.secrets
+    const incoming = identities.filter(i => !localIds.has(i.id))
     this.workspace = {
-      version: 1, hosts, snippets, settings, ...(document.tunnels?.length && { tunnels: document.tunnels }),
-      identities: identities.map(({ secret, ...identity }) => identity),
+      version: 1, hosts: hosts.map(host => {
+        const old = prior.get(host.id)
+        if (localIds.has(host.identityId)) return { ...host, identityId: '' }
+        return old && !host.identityId && localIds.has(old.identityId) && sameConnectionTarget({ ...old, identityId: '' }, host)
+          ? { ...host, identityId: old.identityId } : host
+      }), snippets, settings, ...(document.groups?.length && { groups: document.groups }), ...(document.tunnels?.length && { tunnels: document.tunnels }),
+      identities: [...incoming.map(({ secret, ...identity }) => identity), ...local],
       cloud: { ...cloudConfig, hasPassword: !!password }
     }
     this.cloudPassword = password
-    this.secrets = Object.fromEntries(identities.map(identity => [identity.id, identity.secret]))
+    this.secrets = Object.fromEntries([
+      ...incoming.map(identity => {
+        const before = previous.get(identity.id)
+        const retain = identity.syncMode === 'metadata' && before?.syncMode === 'metadata' &&
+          before.kind === identity.kind && before.fingerprint === identity.fingerprint
+        return [identity.id, retain ? saved[identity.id] ?? {} : identity.secret]
+      }),
+      ...local.map(i => [i.id, saved[i.id] ?? {}])
+    ])
     this.unverifiedPins = {}
     this.knownHosts = Object.fromEntries(Object.entries(knownHosts).map(([address, fingerprint]) => {
       if (Object.hasOwn(this.knownHosts, address) && normalizeKnownHostPins(this.knownHosts[address]) !== fingerprint) {
@@ -479,10 +507,14 @@ export class Store {
       if (error instanceof SyncUnauthorized) this.revisionStream?.close()
     })
   }
-  async createIdentity(input: IdentityInput): Promise<Workspace> {
+  async createIdentity(input: IdentityInput, original?: Identity): Promise<Workspace> {
     const generation = this.workspaceGeneration
     let secret: Secret = {}, fingerprint = '', publicKey = ''
-    if (input.kind === 'password') {
+    const keep = original && original.kind === input.kind && !input.password && !input.privateKey && !input.generate
+    if (keep) {
+      fingerprint = original.fingerprint
+      publicKey = original.publicKey
+    } else if (input.kind === 'password') {
       if (!input.password) throw new Error('请输入密码。')
       secret = { password: input.password }
     } else if (input.kind === 'key') {
@@ -501,8 +533,21 @@ export class Store {
       secret = { privateKey, passphrase: input.passphrase }
     }
     return this.transaction(() => {
-      const id = randomUUID()
-      this.workspace.identities.push({ id, name: input.name, kind: input.kind, username: input.username, fingerprint, publicKey, createdAt: new Date().toISOString() })
+      const id = original?.id ?? randomUUID()
+      const current = this.workspace.identities.find(i => i.id === id)
+      if (original && (!current || !isDeepStrictEqual(current, original))) throw new Error('身份已变更，请重新打开。')
+      if (keep) secret = this.secrets[id] ?? {}
+      if (input.syncMode !== 'metadata' && ((input.kind === 'password' && !secret.password) || (input.kind === 'key' && !secret.privateKey))) throw new Error('请先在本机补充凭据。')
+      if (current && input.syncMode !== current.syncMode && input.syncMode !== 'full') {
+        // A previously queued full snapshot must not be replayed after restricting a credential.
+        this.pendingSync = undefined
+        if (this.vault) this.vault = { ...this.vault, pending: undefined }
+      }
+      const identity: Identity = { id, name: input.name, kind: input.kind, username: input.username, fingerprint, publicKey,
+        createdAt: current?.createdAt ?? new Date().toISOString(), ...(input.syncMode && { syncMode: input.syncMode }),
+        ...(current && { revision: randomUUID() }) }
+      if (current) Object.assign(current, identity)
+      else this.workspace.identities.push(identity)
       this.secrets[id] = secret
     }, generation)
   }

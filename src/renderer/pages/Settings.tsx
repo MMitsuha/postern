@@ -2,6 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { uiFonts } from '../../shared/ui-fonts'
 import { resolveTerminalTheme, terminalPresets } from '../../shared/terminal-theme'
 import './appearance.css'
+import { DesktopTools } from '../components/WorkspaceTools'
+import { DeviceSettings } from '../components/DeviceSettings'
 import { SyncSettings } from './SyncSettings'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { Check, Download, FileKey, FolderCog, FolderOpen, Import, Keyboard, Monitor, RefreshCw, ScrollText, ShieldCheck, SlidersHorizontal, Trash2 } from 'lucide-react'
@@ -140,6 +142,7 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       </div>
       <p className="field-hint">导入的 OpenSSH 主机不会携带私钥；请在“身份管理”中单独导入密钥。导入操作只读取你选择的文件。</p>
     </div></section>
+    {isDesktop && <DeviceSettings />}
     {isDesktop && <SyncSettings unsaved={changed || busy} onSyncBusy={setSyncBusy} update={next => {
       update(next)
       window.dispatchEvent(new Event('postern:known-hosts-changed'))
@@ -157,17 +160,7 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       </div>}
       <p className="field-hint">更新清单使用固定的 Ed25519 公钥验证，更新包必须在 HTTPS 下载；安装前请确认版本和摘要。</p>
     </div></section>
-    <section className="settings-section"><div className="settings-label"><Keyboard size={19} /><div><h3>快捷键</h3></div></div><div className="settings-content shortcut-list">
-      <div><span>命令面板</span><kbd>{mac ? '⌘ + Shift + P' : 'Ctrl + Shift + P'}</kbd></div>
-      <div><span>页面后退 / 前进（焦点不在终端）</span><kbd>Alt + ← / →</kbd></div>
-      <div><span>新建主机</span><kbd>{mac ? '⌘ + N' : 'Ctrl + Shift + N'}</kbd></div>
-      <div><span>查找主机</span><kbd>{mac ? '⌘ + K' : 'Ctrl + Shift + K'}</kbd></div>
-      <div><span>查找终端内容</span><kbd>{mac ? '⌘ + F' : 'Ctrl + Shift + F'}</kbd></div>
-      <div><span>关闭当前会话</span><kbd>{mac ? '⌘ + W' : 'Ctrl + Shift + W'}</kbd></div>
-      <div><span>复制终端选区</span><kbd>{mac ? '⌘ + C 或 ⌘ + Shift + C' : 'Ctrl + Shift + C'}</kbd></div>
-      <div><span>分屏显示</span><kbd>{mac ? '⌘ + Shift + D' : 'Ctrl + Shift + D'}</kbd></div>
-      <div><span>切换会话</span><kbd>Ctrl + Tab</kbd></div>
-    </div></section>
+    {isDesktop && <DesktopTools mac={mac} />}
     {!secureStorage && isDesktop && <p className="form-error" role="status">系统密钥库不可用，无法保存凭据。</p>}
     <div className="settings-about"><span className="brand">Postern</span><span>v{version}</span></div>
     <Presence>{forgetting && <Modal title="移除信任的服务器？" subtitle={`${forgetting.host} 的指纹将被删除；下次连接会重新核对。`} onClose={() => setForgetting(null)}><div className="modal-actions"><Button onClick={() => setForgetting(null)}>取消</Button><Button variant="danger" onClick={() => void forget()}>移除指纹</Button></div></Modal>}</Presence>

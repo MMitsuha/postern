@@ -1,3 +1,4 @@
+import { liveSockets } from './live'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { syncCredentialsSchema } from '../src/shared/sync-auth'
 import { deviceNameSchema, documentLimit, revisionQuerySchema, syncRequestSchema } from '../src/shared/sync-protocol'
@@ -28,6 +29,17 @@ export function createSyncServer(directory: string, { secureCookies = false } = 
     if (request.method !== 'POST') throw new RequestError(path.startsWith('/v') ? 405 : 404, '接口或请求方式无效。')
     switch (path) {
       // Negotiate at the existing sign-in endpoint, without retrying passwords or registrations.
+      case '/v2/team': {
+        authenticate()
+        if(reading>=8) throw new RequestError(429,'团队服务繁忙。')
+        reading++
+        try {
+          const body=await readJson(request,documentLimit)
+          const result=store.teams.run(authenticate(),body)
+          if (body && typeof body==='object' && 'op' in body && ['control','stop','member','delete'].includes(String(body.op))) live.wake()
+          return send(response,200,result)
+        } finally {reading--}
+      }
       case '/v1/login': case '/v1/register': {
         return limiter.run(request, async () => {
           const { username, password } = syncCredentialsSchema.parse(await readJson(request, 8192))
@@ -99,10 +111,12 @@ export function createSyncServer(directory: string, { secureCookies = false } = 
       else send(response, status, { error: message })
     })
   })
+  const live = liveSockets(server,store)
   server.maxConnections = 128
   function close() {
     if (closing) return
     closing = true
+    live.close()
     server.close()
     notifications.close()
     // Browsers can keep speculative connections without an HTTP request. Drain

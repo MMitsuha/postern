@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:flutter_test/flutter_test.dart';
 import 'package:postern/connection.dart';
+import 'package:postern/files.dart';
 import 'package:postern/hosts.dart';
 
 void main() {
@@ -38,6 +39,87 @@ void main() {
       channel.resizeTerminal(97, 31);
       channel.write(utf8.encode('test'));
       expect(utf8.decode(await channel.stdout.first), 'echo:test');
+      final available = await ServerSocket.bind(
+        InternetAddress.loopbackIPv4,
+        0,
+      );
+      final localPort = available.port;
+      await available.close();
+      await first.startTunnel('test', {
+        'kind': 'local',
+        'localPort': localPort,
+        'remoteHost': 'echo.test',
+        'remotePort': 1234,
+      });
+      final socket = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        localPort,
+      );
+      socket.add(utf8.encode('via-ssh'));
+      expect(
+        utf8.decode(await socket.first.timeout(const Duration(seconds: 4))),
+        'via-ssh',
+      );
+      socket.destroy();
+      await first.stopTunnel(first.tunnels.single);
+      expect(first.tunnels, isEmpty);
+      await first.startTunnel('dynamic', {
+        'kind': 'dynamic',
+        'localPort': localPort,
+      });
+      final socks = await Socket.connect(
+        InternetAddress.loopbackIPv4,
+        localPort,
+      );
+      socks.add([5, 1, 0]);
+      expect(await socks.first.timeout(const Duration(seconds: 4)), [5, 0]);
+      socks.destroy();
+      await first.stopTunnel(first.tunnels.single);
+      await expectLater(
+        first.startTunnel('public', {
+          'kind': 'remote',
+          'bindAddress': '0.0.0.0',
+          'bindPort': 4400,
+          'targetHost': 'localhost',
+          'targetPort': 22,
+        }),
+        throwsFormatException,
+      );
+      final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+      final incoming = listener.first;
+      await first.startTunnel('reverse', {
+        'kind': 'remote',
+        'bindAddress': '127.0.0.1',
+        'bindPort': 4431,
+        'targetHost': '127.0.0.1',
+        'targetPort': listener.port,
+      });
+      final forwarded = await incoming.timeout(const Duration(seconds: 4));
+      expect(
+        utf8.decode(await forwarded.first.timeout(const Duration(seconds: 4))),
+        'incoming',
+      );
+      forwarded.destroy();
+      await first.stopTunnel(first.tunnels.single);
+      await listener.close();
+      final sftp = await first.sftp();
+      final initial = utf8.encode('原始文件');
+      await writeNew(sftp, '/readme', initial);
+      await expectLater(
+        writeNew(sftp, '/readme', utf8.encode('other')),
+        throwsA(anything),
+      );
+      expect(await readFileBytes(sftp, '/readme', maxText), initial);
+      await replaceText(sftp, '/readme', initial, 'updated');
+      await expectLater(
+        replaceText(sftp, '/readme', initial, 'stale'),
+        throwsFormatException,
+      );
+      expect(
+        utf8.decode(await readFileBytes(sftp, '/readme', maxText)),
+        'updated',
+      );
+      await sftp.close();
       first.close();
       final again = Connection();
       addTearDown(again.close);

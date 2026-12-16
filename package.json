@@ -29,6 +29,8 @@
     "dist:win": "npm run build && electron-builder --win",
     "dist:mac": "npm run build && electron-builder --mac",
     "dist:linux": "npm run build && electron-builder --linux",
+    "test:integrations": "npm run build && npm run sync:build && node scripts/integrations-smoke.mjs",
+    "test:workspace": "npm run build && node scripts/workspace-smoke.mjs",
     "test:features": "npm run build && node scripts/features.mjs",
     "build:linux": "npm run build && electron-builder --linux AppImage deb",
     "test:linux": "sh scripts/test-linux.sh",
@@ -39,8 +41,12 @@
     "test:windows-signing": "bash scripts/test-windows-signing.sh"
   },
   "dependencies": {
+    "@serialport/bindings-cpp": "^13.0.1",
+    "@serialport/stream": "^13.0.0",
     "node-pty": "^1.1.0",
+    "sax": "^1.6.2",
     "ssh2": "^1.17.0",
+    "ws": "^8.23.2",
     "zod": "^4.6.7"
   },
   "devDependencies": {
@@ -58,7 +64,9 @@
     "@types/node": "^24.0.0",
     "@types/react": "^19.0.0",
     "@types/react-dom": "^19.0.0",
+    "@types/sax": "^1.2.7",
     "@types/ssh2": "^1.15.0",
+    "@types/ws": "^8.18.2",
     "@vitejs/plugin-react": "^6.1.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/addon-search": "^0.16.0",
@@ -86,7 +94,10 @@
       "package.json"
     ],
     "asar": true,
-    "asarUnpack": ["node_modules/node-pty/**"],
+    "asarUnpack": [
+      "node_modules/node-pty/**",
+      "node_modules/@serialport/bindings-cpp/**"
+    ],
     "icon": "build/icon",
     "extraResources": [
       {

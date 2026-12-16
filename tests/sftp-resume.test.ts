@@ -6,6 +6,7 @@ import { Readable } from 'node:stream'
 import type { SFTPWrapper } from 'ssh2'
 import type { TransferEvent } from '../src/shared/api'
 import { transferFiles } from '../electron/sftp-transfer'
+import {TransferIndex} from '../electron/transfer-index'
 import { Transfers } from '../electron/transfers'
 import { LocalFolders } from '../electron/sftp-local'
 
@@ -14,7 +15,7 @@ afterEach(async () => {
   await Promise.all(roots.splice(0).map(root => rm(root, { recursive: true, force: true })))
 })
 
-async function fixture(mtime = 1700000000, disconnect = false) {
+async function fixture(mtime = 1700000000, disconnect = false, journal?:TransferIndex) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'postern-resume-')))
   roots.push(root)
   const target = join(root, 'data')
@@ -23,7 +24,7 @@ async function fixture(mtime = 1700000000, disconnect = false) {
   let fail = true
   const reads: { start: number; end?: number }[] = []
   const events: TransferEvent[] = []
-  const transfers = new Transfers(event => events.push(event))
+  let transfers = new Transfers(event => events.push(event),journal)
   const route = () => ({
     direction: 'download' as const, endpoint: 'test-host', to: null,
     from: {
@@ -53,10 +54,23 @@ async function fixture(mtime = 1700000000, disconnect = false) {
   else expect(result.failed).toHaveLength(1)
   const [partial] = await readdir(root)
   expect(partial).toMatch(/\.part$/)
-  return { root, target, transfers, run, reads, bytes, offset, events, partial: join(root, partial) }
+  return { root, target, transfers, run, reads, bytes, offset, events, restart:(index:TransferIndex)=>{transfers=new Transfers(()=>{},index)},partial: join(root, partial) }
 }
 
 describe('SFTP download checkpoints', () => {
+  it('verifies and resumes a partially written file after recreating the transfer service', async()=>{
+    const dir=await mkdtemp(join(tmpdir(),'p4-index-'))
+    roots.push(dir)
+    const path=join(dir,'resume.bin'),key=Buffer.alloc(32,3)
+    const result=await fixture(1700000000,true,new TransferIndex(path,key))
+    expect(await readFile(path,'utf8')).not.toContain(result.root)
+    expect(new TransferIndex(path,Buffer.alloc(32)).list()).toHaveLength(0)
+    result.restart(new TransferIndex(path,key))
+    expect((await result.run('new-session')).failed).toEqual([])
+    expect(result.reads.at(-1)).toEqual({start:result.offset})
+    expect((await readFile(result.target)).equals(result.bytes)).toBe(true)
+    expect(new TransferIndex(path,key).list()).toHaveLength(0)
+  })
   it('keeps private parts out of the local browser and expires them after 30 minutes', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     try {

@@ -1,4 +1,8 @@
 import 'dart:io';
+import 'dart:convert';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 
 import 'package:material_ui/material_ui.dart';
 
@@ -46,13 +50,51 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<void> run({bool logout = false}) async {
     if (busy) return;
-    if (logout &&
-        !await confirm(
-          context,
-          '退出同步账号？',
-          '将从本机移除同步凭据、工作区和未上传的改动，恢复登录前的本机主机库。',
-          '退出',
-        )) {
+    var discard = false;
+    if (logout && vault.pending) {
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('退出前处理离线修改'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.all(16),
+              child: Text(vault.describeChanges(vault.changes)),
+            ),
+            for (final label in [
+              '同步成功后退出',
+              '加密保留在本机并退出',
+              '加密导出后退出',
+              '放弃修改',
+              '取消',
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, label),
+                child: Text(label),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null || choice == '取消') return;
+      if (choice == '同步成功后退出') {
+        await run();
+        if (!mounted ||
+            vault.pending ||
+            vault.account == null ||
+            error != null) {
+          return;
+        }
+      }
+      if (choice == '加密导出后退出' && !await exportDraftFile()) return;
+      if (choice == '放弃修改') {
+        if (!mounted ||
+            !await confirm(context, '永久放弃离线修改？', '未上传的修改无法恢复。', '确认放弃')) {
+          return;
+        }
+        discard = true;
+      }
+    } else if (logout &&
+        !await confirm(context, '退出同步账号？', '将移除账号工作区和同步凭据，恢复本机主机库。', '退出')) {
       return;
     }
     if (!mounted) return;
@@ -62,7 +104,7 @@ class _SyncPageState extends State<SyncPage> {
     });
     try {
       if (logout) {
-        await vault.logout();
+        await vault.logout(discard: discard);
         status = '已退出，已恢复本机主机库。';
       } else {
         final login = vault.account != null
@@ -84,11 +126,59 @@ class _SyncPageState extends State<SyncPage> {
         mergeLocal = false;
       }
     } on SyncError catch (e) {
-      error = logout ? '已在本机退出，服务器会话未能注销，请在管理页撤销设备。' : e.message;
+      error = logout && vault.account == null
+          ? '已在本机退出，服务器会话未能注销，请在管理页撤销设备。'
+          : e.message;
     } catch (_) {
       error = '无法完成操作，请检查本机安全存储。';
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<bool> exportDraftFile() async {
+    try {
+      return await FilePicker.saveFile(
+            fileName:
+                'offline-${DateTime.now().millisecondsSinceEpoch}.postern-draft',
+            bytes: utf8.encode(vault.exportDraft()),
+          ) !=
+          null;
+    } catch (_) {
+      if (mounted) setState(() => error = '导出失败，未退出账号。');
+      return false;
+    }
+  }
+
+  Future<void> recover({String? content}) async {
+    try {
+      if (content == null) {
+        final file = await openFile();
+        if (file == null) return;
+        if (await file.length() > 20000000) throw const SyncError('离线文件过大。');
+        content = await file.readAsString();
+      }
+      final rows = vault.account!.decryptDraft(content);
+      if (!mounted ||
+          !await confirm(
+            context,
+            '恢复为本机待上传修改？',
+            vault.describeChanges(rows),
+            '恢复',
+          )) {
+        return;
+      }
+      await vault.restoreDraft(content);
+      if (mounted) {
+        setState(() {
+          status = '已恢复，请检查并立即同步。';
+          error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = e is SyncError ? e.message : '未能读取离线文件。');
+      }
     }
   }
 
@@ -147,7 +237,39 @@ class _SyncPageState extends State<SyncPage> {
                       const SizedBox(height: 8),
                       Text(account.endpoint),
                       Text('${account.device} · 版本 ${account.revision}'),
-                      if (vault.pending) const Text('本机有改动待上传'),
+                      if (vault.pending) ...[
+                        const Text('本机有改动待上传'),
+                        Text(vault.describeChanges(vault.changes)),
+                        TextButton(
+                          onPressed: busy ? null : exportDraftFile,
+                          child: const Text('加密导出待上传修改'),
+                        ),
+                      ] else ...[
+                        FutureBuilder<String?>(
+                          future: vault.archived(),
+                          builder: (_, s) {
+                            if (!s.hasData) return const SizedBox.shrink();
+                            final drafts = List<String>.from(
+                              jsonDecode(s.data!),
+                            );
+                            return Column(
+                              children: [
+                                for (final (i, draft) in drafts.indexed)
+                                  TextButton(
+                                    onPressed: busy
+                                        ? null
+                                        : () => recover(content: draft),
+                                    child: Text('查看本机离线副本 ${i + 1}'),
+                                  ),
+                              ],
+                            );
+                          },
+                        ),
+                        TextButton(
+                          onPressed: busy ? null : () => recover(),
+                          child: const Text('导入加密离线修改'),
+                        ),
+                      ],
                     ],
                     const SizedBox(height: 16),
                     if (busy) const LinearProgressIndicator(),

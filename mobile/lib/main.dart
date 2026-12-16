@@ -3,6 +3,7 @@ import 'dart:isolate';
 import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'app_lock.dart';
 import 'console.dart';
 import 'connection.dart';
 import 'dialogs.dart';
@@ -11,11 +12,12 @@ import 'sync_page.dart';
 import 'vault.dart';
 import 'workspace.dart';
 
-void main() => runApp(Postern(vault: Vault()));
+void main() => runApp(Postern(vault: Vault(), useLock: true));
 
 class Postern extends StatelessWidget {
   final Vault vault;
-  const Postern({super.key, required this.vault});
+  final bool useLock;
+  const Postern({super.key, required this.vault, this.useLock = false});
   @override
   Widget build(BuildContext context) {
     ThemeData theme(Brightness brightness) {
@@ -38,6 +40,9 @@ class Postern extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: theme(Brightness.light),
       darkTheme: theme(Brightness.dark),
+      builder: useLock
+          ? (context, child) => AppLock(storage: vault.storage, child: child!)
+          : null,
       home: HostsPage(vault: vault),
     );
   }
@@ -55,6 +60,31 @@ class _HostsPageState extends State<HostsPage> {
   bool busy = true, failed = false, favorites = false;
   final search = TextEditingController();
   String query = '';
+  final sessions = <List<Hop>>[];
+  int active = 0;
+
+  void select(int index) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() => active = index);
+  }
+
+  Future<void> closeSession(List<Hop> route) async {
+    if (!await confirm(context, '关闭会话？', route.last.host.endpoint, '断开连接') ||
+        !mounted) {
+      return;
+    }
+    setState(() {
+      final index = sessions.indexOf(route);
+      if (index < 0) return;
+      sessions.removeAt(index);
+      if (active > index) active--;
+    });
+  }
+
+  void closeAll() {
+    sessions.clear();
+    active = 0;
+  }
 
   @override
   void initState() {
@@ -90,6 +120,7 @@ class _HostsPageState extends State<HostsPage> {
       final conflicts = await vault.sync();
       if (conflicts > 0) message(syncStatus(vault, conflicts));
     } on SyncError catch (e) {
+      if (vault.account == null && mounted) setState(closeAll);
       message(vault.pending ? '${e.message}本机改动尚未上传。' : e.message);
     } catch (_) {
       message('同步未完成，请检查安全存储后重试。');
@@ -104,11 +135,16 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Future<void> syncSettings() async {
+    final before = vault.account;
     await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => SyncPage(vault: vault)),
     );
     if (!mounted) return;
+    if (before?.username != vault.account?.username ||
+        before?.endpoint != vault.account?.endpoint) {
+      closeAll();
+    }
     search.clear();
     setState(() {
       favorites = false;
@@ -152,11 +188,8 @@ class _HostsPageState extends State<HostsPage> {
       return;
     }
     if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => Console(route, vault)),
-    );
-    if (mounted) setState(() {});
+    sessions.add(route);
+    select(sessions.length);
   }
 
   Future<void> edit({Host? original, bool quick = false}) async {
@@ -166,6 +199,7 @@ class _HostsPageState extends State<HostsPage> {
         builder: (_) => HostEditor(
           original: original,
           quick: quick,
+          lockGroup: vault.account?.base.rows[original?.id]?['inherit'] != null,
           lockTarget:
               original != null &&
               (vault.account?.base.locksTarget(original.id) ?? false),
@@ -294,15 +328,81 @@ class _HostsPageState extends State<HostsPage> {
 
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: active == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && active != 0) select(0);
+      },
+      child: Scaffold(
+        body: IndexedStack(
+          index: active,
+          children: [
+            ExcludeFocus(excluding: active != 0, child: inventory(context)),
+            for (final (index, route) in sessions.indexed)
+              ExcludeFocus(
+                key: ObjectKey(route),
+                excluding: active != index + 1,
+                child: Console(
+                  route,
+                  vault,
+                  active: active == index + 1,
+                  home: () => select(0),
+                  close: () => closeSession(route),
+                ),
+              ),
+          ],
+        ),
+        bottomNavigationBar: sessions.isEmpty
+            ? null
+            : SafeArea(
+                top: false,
+                child: SizedBox(
+                  height: 54,
+                  child: ListView(
+                    scrollDirection: Axis.horizontal,
+                    padding: const EdgeInsets.symmetric(horizontal: 8),
+                    children: [
+                      IconButton(
+                        tooltip: '主机列表',
+                        onPressed: () => select(0),
+                        icon: const Icon(Icons.dns_outlined),
+                      ),
+                      for (final (index, route) in sessions.indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 6),
+                          child: InputChip(
+                            selected: active == index + 1,
+                            showCheckmark: false,
+                            label: ConstrainedBox(
+                              constraints: const BoxConstraints(maxWidth: 140),
+                              child: Text(
+                                '${index + 1} · ${route.last.host.name}',
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ),
+                            onSelected: (_) => select(index + 1),
+                            onDeleted: () => closeSession(route),
+                            deleteButtonTooltipMessage: '关闭会话',
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+      ),
+    );
+  }
+
+  Widget inventory(BuildContext context) {
     final colors = Theme.of(context).colorScheme;
     final filtered =
         vault.hosts
             .where(
               (h) =>
                   (!favorites || h.favorite) &&
-                  '${h.name} ${h.endpoint} ${h.group}'.toLowerCase().contains(
-                    query,
-                  ),
+                  '${h.name} ${h.endpoint} ${h.group} ${h.tags.join(' ')}'
+                      .toLowerCase()
+                      .contains(query),
             )
             .toList()
           ..sort(
@@ -320,6 +420,12 @@ class _HostsPageState extends State<HostsPage> {
         ),
         centerTitle: false,
         actions: [
+          if (AppLock.of(context) case final lock?)
+            IconButton(
+              tooltip: '应用锁',
+              onPressed: () => lock.settings(context),
+              icon: Icon(lock.enabled ? Icons.lock : Icons.lock_open),
+            ),
           IconButton(
             tooltip: '加密同步',
             icon: Icon(

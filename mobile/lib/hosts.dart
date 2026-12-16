@@ -15,6 +15,7 @@ String randomId(int bytes) =>
 
 class Host {
   final String id, name, address, username, group, proxyJumpId;
+  final List<String> tags;
   final int port;
   final bool favorite;
   const Host._(
@@ -26,6 +27,7 @@ class Host {
     this.group,
     this.favorite,
     this.proxyJumpId,
+    this.tags,
   );
   String get key => jsonEncode([address.toLowerCase(), port, username]);
   String get pinKey => '[${address.toLowerCase()}]:$port';
@@ -33,6 +35,9 @@ class Host {
       '$username@${address.contains(':') ? '[$address]' : address}:$port';
 
   factory Host.fromMap(Map<String, dynamic> map) {
+    if (map['proxy'] != null || map['transport'] != null) {
+      throw const FormatException('此连接方式需要在桌面使用');
+    }
     if ((map['routeReview'] ?? false) != false) {
       throw const FormatException('请在桌面端复核跳板机配置');
     }
@@ -59,6 +64,10 @@ class Host {
       throw const FormatException('请检查主机地址、用户名和端口');
     }
     final name = field('name', map['name'] == address ? 253 : 100);
+    final tags = List<String>.from(map['tags'] ?? const []);
+    if (tags.length > 24 || tags.any((tag) => tag.isEmpty || tag.length > 32)) {
+      throw const FormatException('最多 24 个标签，每个标签限 32 个字符。');
+    }
     return Host._(
       map['id'] ?? randomId(16),
       name.isEmpty ? address : name,
@@ -68,6 +77,7 @@ class Host {
       field('group', 60),
       map['favorite'] == true,
       map['proxyJumpId'] ?? '',
+      tags,
     );
   }
   Map<String, dynamic> toMap() => {
@@ -78,6 +88,7 @@ class Host {
     'port': port,
     'username': username,
     'group': group,
+    if (tags.isNotEmpty) 'tags': tags,
     'favorite': favorite,
   };
 }

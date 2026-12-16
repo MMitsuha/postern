@@ -7,7 +7,23 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
     if (ctx.method === 'password' && ctx.username === 'tester' && ctx.password === 'fixture-only') ctx.accept()
     else ctx.reject()
   })
+  client.on('request',(accept,reject,name,info)=>{
+    if (name==='cancel-tcpip-forward') return accept?.()
+    if (name!=='tcpip-forward' || info.bindAddr!=='127.0.0.1') return reject?.()
+    accept?.()
+    setTimeout(()=>client.forwardOut(info.bindAddr,info.bindPort,'127.0.0.1',4321,(error,stream)=>{
+      if (error) return
+      stream.on('error',()=>{})
+      stream.write('incoming')
+    }),50)
+  })
   client.on('tcpip', (accept, reject, { destIP, destPort }) => {
+    if (destIP === 'echo.test' && destPort === 1234) {
+      const stream = accept()
+      stream.on('error', () => {})
+      stream.on('data', data => stream.write(data))
+      return
+    }
     if (destIP !== 'behind.test' || destPort !== 22) return reject()
     const stream = accept()
     const target = connect(server.address().port, '127.0.0.1')
@@ -17,6 +33,36 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
   })
   client.on('session', accept => {
     const session = accept()
+    session.on('sftp', accept => {
+      const sftp = accept()
+      sftp.on('end', () => sftp.end())
+      sftp.on('error', () => {})
+      const files = new Map()
+      const ok = id => sftp.status(id, 0)
+      sftp.on('OPEN', (id, path, flags) => {
+        if ((flags & 32) && files.has(path)) return sftp.status(id, 4)
+        if (flags & 8) files.set(path, Buffer.alloc(0))
+        if (!files.has(path)) return sftp.status(id, 2)
+        sftp.handle(id, Buffer.from(path))
+      })
+      sftp.on('FSETSTAT', ok).on('SETSTAT', ok).on('CLOSE', ok)
+      sftp.on('LSTAT', (id, path) => files.has(path)
+        ? sftp.attrs(id, { mode: 0o100600, size: files.get(path).length }) : sftp.status(id, 2))
+      sftp.on('WRITE', (id, handle, offset, data) => {
+        const path = handle.toString()
+        files.set(path, Buffer.concat([files.get(path).subarray(0,offset),data]))
+        ok(id)
+      })
+      sftp.on('READ', (id, handle, offset, length) => {
+        const bytes = files.get(handle.toString()).subarray(offset,offset+length)
+        if (bytes.length) sftp.data(id, bytes)
+        else sftp.status(id,1)
+      })
+      sftp.on('RENAME', (id, from, to) => {
+        files.set(to, files.get(from)); files.delete(from); ok(id)
+      })
+      sftp.on('REMOVE', (id, path) => { files.delete(path); ok(id) })
+    })
     session.on('pty', accept => accept?.())
     session.on('window-change', accept => accept?.())
     session.on('shell', accept => {

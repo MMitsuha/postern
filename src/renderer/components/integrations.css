@@ -1,0 +1,90 @@
+.tools-trigger {
+  width: auto;
+  min-width: max-content;
+  padding: 0 12px;
+  flex: none;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+.integrations {
+  padding-bottom: 24px;
+}
+.integrations fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+.integrations .segmented button {
+  white-space: nowrap;
+  flex: 1;
+}
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.tool-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.tool-row > select,
+.tool-row > input,
+.tool-title {
+  flex: 1;
+  width: auto;
+  min-width: 115px;
+  max-width: 100%;
+}
+.tool-title {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+.tool-title small {
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.tool-list,
+.team-panel,
+.tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+.tool-list {
+  overflow: auto;
+  max-height: 235px;
+}
+.tool-section {
+  padding: 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--paper);
+}
+.tool-section summary {
+  cursor: pointer;
+  color: var(--brass);
+  padding: 4px 0;
+}
+.tool-section details .check-label {
+  margin-top: 8px;
+}
+.live-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 5px 12px;
+  background: var(--brass-light);
+  color: var(--brass-dark);
+  font-size: 12px;
+}
+.live-strip .btn {
+  margin-left: auto;
+  height: 28px;
+}

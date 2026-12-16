@@ -69,6 +69,11 @@ class Workspace {
     pins = Map<String, String>.from(document['knownHosts']);
     rows = index('hosts', 5000);
     identities = index('identities', 1000);
+    for (final group in document['groups'] ?? []) {
+      if ((group['proxyJumpId'] ?? '') != '') {
+        referenced.add(group['proxyJumpId']);
+      }
+    }
     for (final rule in document['tunnels'] ?? []) {
       referenced.add(rule['hostId']);
     }
@@ -104,7 +109,8 @@ class Workspace {
     final row = rows[id];
     return referenced.contains(id) ||
         (row != null &&
-            (row['identityId'] != '' ||
+            (row['inherit'] != null ||
+                row['identityId'] != '' ||
                 (row['proxyJumpId'] ?? '') != '' ||
                 (row['startupCommand'] ?? '') != '' ||
                 row['agentForward'] == true));
@@ -149,10 +155,19 @@ Merged mergeHosts(Workspace base, List<Host> local, Workspace remote) {
     final prior = before.toMap(), mine = left.toMap(), theirs = right.toMap();
     for (final field in ['name', 'group', 'favorite']) {
       if (mine[field] == prior[field] || mine[field] == theirs[field]) continue;
-      if (theirs[field] != prior[field]) {
+      if ((field == 'group' && row['inherit'] != null) ||
+          theirs[field] != prior[field]) {
         conflicts++;
       } else {
         patch[field] = mine[field];
+      }
+    }
+    if (jsonEncode(left.tags) != jsonEncode(before.tags) &&
+        jsonEncode(left.tags) != jsonEncode(right.tags)) {
+      if (jsonEncode(right.tags) != jsonEncode(before.tags)) {
+        conflicts++;
+      } else {
+        patch['tags'] = left.tags;
       }
     }
     if (!_sameTarget(before, left) && !_sameTarget(left, right)) {

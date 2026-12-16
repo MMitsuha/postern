@@ -7,7 +7,9 @@ import { api } from '../src/renderer/api'
 
 vi.mock('../src/renderer/api', () => ({
   isDesktop: true, errorMessage: String,
-  api: { syncInspect: vi.fn(), openExternal: vi.fn(), updateStatus: async () => null, onUpdateProgress: () => () => {}, knownHosts: async () => [], onSyncEvent: vi.fn(() => () => {}), syncStatus: vi.fn(), syncLogin: vi.fn(), syncRegister: vi.fn(), syncRun: vi.fn(), syncLogout: vi.fn() }
+  api: { desktopOptions: async () => ({autoLog:false,shortcuts:{}}), lockStatus: async () => ({ enabled:false, locked:false, minutes:5, available:false, biometric:false }),
+    onLock: () => () => {}, history: async () => ({ enabled:false, commands:[] }),
+    syncInspect: vi.fn(), openExternal: vi.fn(), updateStatus: async () => null, onUpdateProgress: () => () => {}, knownHosts: async () => [], onSyncEvent: vi.fn(() => () => {}), syncStatus: vi.fn(), syncLogin: vi.fn(), syncRegister: vi.fn(), syncRun: vi.fn(), syncLogout: vi.fn() }
 }))
 
 afterEach(() => { cleanup(); vi.resetAllMocks() })

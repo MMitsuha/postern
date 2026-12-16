@@ -10,11 +10,22 @@ import 'package:dartssh2/dartssh2.dart';
 import 'connection.dart';
 import 'hosts.dart';
 import 'vault.dart';
+import 'files.dart';
+import 'session_tools.dart';
 
 class Console extends StatefulWidget {
   final List<Hop> route;
   final Vault vault;
-  const Console(this.route, this.vault, {super.key});
+  final bool active;
+  final VoidCallback home, close;
+  const Console(
+    this.route,
+    this.vault, {
+    super.key,
+    required this.active,
+    required this.home,
+    required this.close,
+  });
   @override
   State<Console> createState() => _ConsoleState();
 }
@@ -32,6 +43,12 @@ class _ConsoleState extends State<Console> {
   void initState() {
     super.initState();
     connect();
+  }
+
+  @override
+  void didUpdateWidget(Console oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active && connected) focus.requestFocus();
   }
 
   Future<bool> trust(Host host, String fingerprint) async {
@@ -115,7 +132,7 @@ class _ConsoleState extends State<Console> {
         busy = false;
         status = '已连接';
       });
-      focus.requestFocus();
+      if (widget.active) focus.requestFocus();
       await shell.done;
       finish('连接已关闭');
     } catch (e) {
@@ -166,6 +183,11 @@ class _ConsoleState extends State<Console> {
     return Scaffold(
       backgroundColor: const Color(0xff17191f),
       appBar: AppBar(
+        leading: IconButton(
+          tooltip: '返回主机',
+          icon: const Icon(Icons.arrow_back),
+          onPressed: widget.home,
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -179,6 +201,52 @@ class _ConsoleState extends State<Console> {
           ],
         ),
         actions: [
+          IconButton(
+            tooltip: 'SFTP 文件',
+            icon: const Icon(Icons.folder_open),
+            onPressed: !connected
+                ? null
+                : () {
+                    final client = connection!;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => RemoteFiles(client, host.name),
+                      ),
+                    );
+                  },
+          ),
+          PopupMenuButton<String>(
+            tooltip: '会话操作',
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'tools',
+                enabled: connected,
+                child: const Text('命令片段与端口转发'),
+              ),
+              const PopupMenuItem(value: 'close', child: Text('断开连接')),
+            ],
+            onSelected: (value) async {
+              if (value == 'close') {
+                widget.close();
+                return;
+              }
+              final current = connection;
+              if (current == null) return;
+              final text = await Navigator.push<String>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => SessionTools(current, widget.vault, host),
+                ),
+              );
+              if (mounted &&
+                  connected &&
+                  connection == current &&
+                  text != null) {
+                terminal.paste(text);
+              }
+            },
+          ),
           IconButton(
             tooltip: '粘贴',
             icon: const Icon(Icons.content_paste),
@@ -242,7 +310,7 @@ class _ConsoleState extends State<Console> {
                             entry.value,
                             ctrl: entry.key == 'Ctrl+C',
                           );
-                          focus.requestFocus();
+                          if (widget.active) focus.requestFocus();
                         },
                         child: Text(
                           entry.key,

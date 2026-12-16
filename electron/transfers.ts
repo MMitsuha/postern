@@ -1,6 +1,8 @@
+import type {TransferIndex} from './transfer-index'
 import { randomUUID } from 'node:crypto'
 import type { TransferEvent } from '../src/shared/api'
 import { TransferCancelled, type TransferOptions } from './file-transfer'
+import { UploadCache } from './upload-resume'
 import { DownloadCache } from './sftp-resume'
 
 type Job = {
@@ -14,9 +16,16 @@ type Job = {
 }
 
 export class Transfers {
-  readonly downloads = new DownloadCache()
+  readonly uploads:UploadCache
+  readonly downloads:DownloadCache
   private jobs = new Map<string, Job>()
-  constructor(private emit: (event: TransferEvent) => void) {}
+  constructor(private emit: (event: TransferEvent) => void, private index?:TransferIndex) {
+    this.uploads=new UploadCache(index)
+    this.downloads=new DownloadCache(index)
+  }
+  suspend(){
+    for(const id of this.jobs.keys())this.cancel(id,true)
+  }
 
   private update(job: Job, state: TransferEvent['state'], changes: Partial<TransferEvent> = {}): void {
     job.event = { ...job.event, state, ...changes }
@@ -100,6 +109,6 @@ export class Transfers {
 
   cancelAll(): void {
     for (const id of this.jobs.keys()) this.cancel(id)
-    this.downloads.clear()
+    this.downloads.clear(); this.uploads.clear();this.index?.clear()
   }
 }

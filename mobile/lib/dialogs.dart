@@ -180,7 +180,9 @@ class HostEditor extends StatefulWidget {
   final Host? original;
   final bool quick;
   final bool lockTarget;
+  final bool lockGroup;
   const HostEditor({
+    this.lockGroup = false,
     super.key,
     this.original,
     this.quick = false,
@@ -198,7 +200,8 @@ class _HostEditorState extends State<HostEditor> {
     padding: const EdgeInsets.only(bottom: 16),
     child: TextFormField(
       readOnly:
-          widget.lockTarget && ['address', 'port', 'username'].contains(key),
+          (key == 'group' && widget.lockGroup) ||
+          (widget.lockTarget && ['address', 'port', 'username'].contains(key)),
       initialValue: fields[key]?.toString(),
       onChanged: (text) => fields[key] = text,
       keyboardType: number ? TextInputType.number : TextInputType.text,
@@ -252,6 +255,18 @@ class _HostEditorState extends State<HostEditor> {
           ),
           if (!widget.quick) ...[
             field('group', '分组（可选）'),
+            Padding(
+              padding: const EdgeInsets.only(bottom: 16),
+              child: TextFormField(
+                initialValue: widget.original?.tags.join(', '),
+                decoration: const InputDecoration(labelText: '标签（空格或逗号分隔）'),
+                onChanged: (s) => fields['tags'] = s
+                    .split(RegExp(r'[,，\s]+'))
+                    .where((tag) => tag.isNotEmpty)
+                    .toSet()
+                    .toList(),
+              ),
+            ),
             SwitchListTile(
               contentPadding: EdgeInsets.zero,
               title: const Text('加入收藏'),

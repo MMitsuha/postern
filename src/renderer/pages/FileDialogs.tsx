@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { Save } from 'lucide-react'
 import type { RemoteText } from '../../shared/api'
 import { api, errorMessage } from '../api'
@@ -11,6 +11,27 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
   const [loaded, setLoaded] = useState<RemoteText>()
   const [draft, setDraft] = useState(''), [error, setError] = useState('')
   const [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false)
+  const external = useRef(''), mounted=useRef(true)
+  const [outside,setOutside]=useState(false)
+  useEffect(()=>{mounted.current=true;return ()=>{
+    mounted.current=false
+    if(external.current) void api.closeExternal(external.current).catch(()=>{})
+  }},[])
+  async function edit() {
+    setBusy(true);setError('')
+    try {
+      if (!external.current) {
+        const id=await api.editExternally(sessionId,draft)
+        if(!mounted.current){await api.closeExternal(id);return}
+        external.current=id;setOutside(true)
+      } else {
+        const text=await api.readExternal(sessionId,external.current)
+        setDraft(text)
+        await api.closeExternal(external.current)
+        external.current='';setOutside(false)
+      }
+    } catch(e){setError(errorMessage(e))} finally{setBusy(false)}
+  }
   const dirty = loaded && loaded.text !== draft
   useEffect(() => {
     let active = true
@@ -21,7 +42,7 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
   }, [sessionId, path])
   function requestClose() {
     if (busy) return
-    if (dirty) setDiscard(true)
+    if (dirty || outside) setDiscard(true)
     else close()
   }
   async function save() {
@@ -35,15 +56,16 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
 
   return <Modal title="编辑文本" subtitle={path} wide onClose={requestClose}>
     <div className="form-body">
-      {loaded ? <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} readOnly={busy || discard}
+      {loaded ? <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} readOnly={busy || discard || outside}
         value={draft} onChange={event => setDraft(event.target.value)} /> : !error && <p role="status">正在读取文件…</p>}
+      {outside && <p className="field-hint">已用系统默认文本编辑器打开临时副本。保存后点击“读回修改”，核对内容后再保存至服务器。关闭将删除临时副本。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {discard ? <div className="modal-actions">
         <Button onClick={() => setDiscard(false)}>继续编辑</Button><Button variant="danger" onClick={close}>放弃更改</Button>
       </div> : <div className="modal-actions">
-        <span className="small">UTF-8</span>
+        <Button disabled={!loaded || busy} onClick={()=>void edit()}>{outside?'读回修改':'外部编辑'}</Button>
         <Button disabled={busy} onClick={requestClose}>取消</Button>
-        <Button variant="primary" disabled={!dirty} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
+        <Button variant="primary" disabled={!dirty || outside} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
       </div>}
     </div>
   </Modal>

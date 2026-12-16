@@ -7,6 +7,8 @@ import type { SFTPWrapper } from 'ssh2'
 import { LocalFolders, localChild } from '../electron/sftp-local'
 import { chmod as changeMode, maxTextBytes, readRemoteText, saveRemoteText } from '../electron/sftp-remote'
 import { transferFiles } from '../electron/sftp-transfer'
+import { TransferIndex } from '../electron/transfer-index'
+import { UploadCache } from '../electron/upload-resume'
 import { Transfers } from '../electron/transfers'
 import type { TransferEvent } from '../src/shared/api'
 
@@ -39,6 +41,30 @@ async function remote() {
   } satisfies Record<string, (...args: any[]) => unknown>
   return { sftp: sftp as unknown as SFTPWrapper, local }
 }
+
+describe('resuming uploads',()=>{
+  it.each([false,true])('checks remote bytes on retry, modified=%s',async changed=>{
+    const files=await remote(),dir=await directory()
+    const source=join(dir,'large'), data=Buffer.alloc(1024*1024,7)
+    await writeFile(source,data)
+    const index=join(dir,'resume-index'),key=Buffer.alloc(32,5)
+    const cache=new UploadCache(new TransferIndex(index,key))
+    const abort=new AbortController()
+    await expect(cache.upload('test',files.sftp,source,'/doc','/doc',{total:data.length,signal:abort.signal,
+      onProgress:n=>{if(n>=256*1024)abort.abort('disconnected')}})).rejects.toThrow()
+    const parts=await readdir(files.local('/'))
+    expect(parts).toHaveLength(1)
+    const part=files.local('/'+parts[0]),size=(await lstat(part)).size
+    expect(size).toBeGreaterThan(0)
+    if(changed)await writeFile(part,Buffer.alloc(size,2))
+    const progress:number[]=[]
+    const restarted=new UploadCache(new TransferIndex(index,key))
+    await restarted.upload('test',files.sftp,source,'/doc','/doc',{total:data.length,onProgress:n=>progress.push(n)})
+    expect(new TransferIndex(index,key).list()).toHaveLength(0)
+    expect(progress[0]).toBe(changed?0:size)
+    expect((await readFile(files.local('/doc'))).equals(data)).toBe(true)
+  })
+})
 
 describe('recursive SFTP', () => {
   it('renames a conflicting save-dialog target using the chosen basename only', async () => {

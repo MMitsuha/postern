@@ -1,4 +1,5 @@
-import type { ConnectInput, ForwardInput, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
+import type { Candidate,ModelInput,Peripheral,Provider } from './integrations'
+import type { ConnectInput, ForwardInput, Group, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
 import type { SyncServerInfo } from './sync-protocol'
 import type { Tunnel } from './schema'
 import type { HostMutation } from './host-batch'
@@ -11,10 +12,11 @@ export type SnippetResult = {
   code: number | null; output: string; truncated: boolean; cancelled: boolean; timedOut: boolean
 }
 export type SessionEvent =
+  | { type:'access'; sessionId:string;sharing:boolean;writable:boolean;team?:string;room?:string;cols?:number;rows?:number }
   | { sessionId: string; type: 'data'; data?: string }
-  | { sessionId: string; type: 'ready' }
-  | { sessionId: string; type: 'closed'; exitCode?: number }
-  | { sessionId: string; type: 'error'; data?: string }
+  | { sessionId: string; type: 'ready'; logPath?: string }
+  | { sessionId: string; type: 'closed'; exitCode?: number; interrupted?: boolean }
+  | { sessionId: string; type: 'error'; data?: string; interrupted?: boolean }
   | { sessionId: string; type: 'prompt'; requestId: string; host: string; name: string; instructions: string; prompts: KeyboardPrompt[] }
   | { sessionId: string; type: 'prompt-end'; requestId: string }
 export type RemoteFile = { name: string; size: number; isDirectory: boolean; isSymlink: boolean; mode: number; modified: number }
@@ -48,8 +50,30 @@ export type SyncOutcome = { workspace: Workspace; status: SyncStatus; conflicts:
 export type SyncEvent = ({ type: 'synced' } & SyncOutcome)
   | { type: 'switched'; status: SyncStatus; workspace: Workspace }
   | { type: 'error'; status: SyncStatus; error: string }
+export type LockStatus = { enabled: boolean; locked: boolean; available: boolean; biometric: boolean; minutes: number }
 export interface PosternAPI {
+  team(action:import('./team').TeamAction):Promise<import('./team').TeamResult>
+  openTeam(input:import('./team').TeamOpen):Promise<void>
+  stopSharing(id:string):Promise<void>
+  generateCommand(input:ModelInput):Promise<string>
+  schedule(input:Provider|import('./integrations').CloudAction|null|'status'|'check'):Promise<import('./integrations').ImportState>
+  inventory(input:Provider):Promise<{rows:Candidate[];findings:import('./integrations').Finding[]}>
+  applyCloud(input:{provider:Provider;host:string;before:string;after:string}):Promise<Workspace>
+  readArchive(name:string):Promise<string>
+  importCloud(rows:Candidate[]):Promise<{workspace:Workspace;imported:number}>
+  serialPorts():Promise<string[]>
+  openPeripheral(id:string,target:Peripheral,cols:number,rows:number):Promise<void>
+  desktopOptions(input?: import('./desktop').DesktopOptions):Promise<import('./desktop').DesktopOptions>
+  searchArchive(query:string):Promise<import('./desktop').LogMatch[]>
+  revealArchive(name:string):Promise<void>
+  lockStatus(): Promise<LockStatus>
+  lockNow(): Promise<void>
+  unlock(pin: string | null): Promise<LockStatus>
+  configureLock(change: { current: string; pin: string; disable: boolean; biometric: boolean; minutes: number }): Promise<LockStatus>
+  onLock(listener: (state: LockStatus) => void): () => void
+  history(input: { host: string; command?: string; clear?: boolean; enabled?: boolean }): Promise<{ enabled: boolean; commands: string[] }>
   initialize(): Promise<InitialState>
+  editGroup(group: Group, original?: Group, remove?: boolean, apply?: boolean): Promise<Workspace>
   saveHost(host: Host, original?: Host): Promise<Workspace>
   deleteHost(id: string): Promise<Workspace>
   batchHosts(hosts: Host[], action: HostMutation): Promise<Workspace>
@@ -57,7 +81,7 @@ export interface PosternAPI {
   deleteSnippet(id: string): Promise<Workspace>
   runSnippet(input: SnippetRun): Promise<SnippetResult>
   cancelSnippet(sessionId: string, requestId: string): Promise<void>
-  createIdentity(input: IdentityInput): Promise<Workspace>
+  createIdentity(input: IdentityInput, original?: Identity): Promise<Workspace>
   renameIdentity(id: string, name: string): Promise<Workspace>
   deleteIdentity(id: string, original?: Identity): Promise<Workspace>
   pickPrivateKey(): Promise<string | null>
@@ -92,6 +116,9 @@ export interface PosternAPI {
   uploadDropped(sessionId: string, path: string, files: File[], conflict?: ConflictPolicy): Promise<UploadResult>
   download(sessionId: string, paths: string[], conflict?: ConflictPolicy, local?: LocalLocation): Promise<DownloadResult>
   copyRemote(sessionId: string, paths: string[], targetSessionId: string, path: string, conflict?: ConflictPolicy): Promise<UploadResult>
+  editExternally(sessionId:string,text:string):Promise<string>
+  readExternal(sessionId:string,id:string):Promise<string>
+  closeExternal(id:string):Promise<void>
   readRemoteText(sessionId: string, path: string): Promise<RemoteText>
   saveRemoteText(sessionId: string, path: string, file: RemoteText): Promise<RemoteText>
   chmod(sessionId: string, path: string, mode: number): Promise<void>

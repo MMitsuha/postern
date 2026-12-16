@@ -1,0 +1,327 @@
+import 'dart:convert';
+
+import 'package:material_ui/material_ui.dart';
+
+import 'connection.dart';
+import 'dialogs.dart';
+import 'hosts.dart';
+import 'tunnels.dart';
+import 'vault.dart';
+
+class SessionTools extends StatefulWidget {
+  final Vault vault;
+  final Connection connection;
+  final Host host;
+  const SessionTools(this.connection, this.vault, this.host, {super.key});
+  @override
+  State<SessionTools> createState() => _SessionToolsState();
+}
+
+class _SessionToolsState extends State<SessionTools> {
+  List<Rule> local = [];
+  bool busy = true;
+  String error = '', query = '';
+  String get key =>
+      'postern.tools.v1.${base64Url.encode(utf8.encode(jsonEncode([widget.vault.account?.endpoint, widget.vault.account?.username])))}';
+  @override
+  void initState() {
+    super.initState();
+    run(() async {
+      final raw = await widget.vault.storage.read(key: key);
+      local = List<Rule>.from(jsonDecode(raw ?? '[]'));
+    });
+  }
+
+  Future<void> run(Future<void> Function() operation) async {
+    setState(() {
+      busy = true;
+      error = '';
+    });
+    try {
+      await operation();
+    } catch (e) {
+      error = e is FormatException ? e.message : '操作失败，请检查连接、端口占用和设备安全存储。';
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<void> save(List<Rule> next) async {
+    await widget.vault.storage.write(key: key, value: jsonEncode(next));
+    local = next;
+  }
+
+  Future<void> edit(bool snippet, [Rule? original]) async {
+    final item = await Navigator.push<Rule>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ToolEditor(snippet, original, widget.host),
+      ),
+    );
+    if (item == null || !mounted) return;
+    await run(() => save([...local.where((r) => r != original), item]));
+  }
+
+  Future<void> remove(Rule row) async {
+    if (await confirm(context, '移除本机记录？', row['name'], '移除') && mounted) {
+      await run(() => save(local.where((item) => item != row).toList()));
+    }
+  }
+
+  Future<void> use(Rule row) async {
+    final route = row['route'];
+    if (route == null) {
+      final text = (row['command'] as String).trimRight();
+      if (text.isEmpty ||
+          RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(text)) {
+        setState(() => error = '命令为空或含控制字符。');
+        return;
+      }
+      if (await confirm(
+            context,
+            '插入到 ${widget.host.name}？',
+            '${widget.host.endpoint}\n\n$text\n\n多行命令可能被 Shell 立即执行。',
+            '插入',
+          ) &&
+          mounted) {
+        Navigator.pop(context, text);
+      }
+      return;
+    }
+    if (await confirm(
+          context,
+          '启动端口转发？',
+          '${widget.host.endpoint}\n${describeRoute(route)}\n关闭 SSH 会话将停止监听。',
+          '启动',
+        ) &&
+        mounted) {
+      await run(() => widget.connection.startTunnel(row['name'], route));
+    }
+  }
+
+  Widget page(bool snippet) {
+    final doc = widget.vault.account?.base.document;
+    final synced = List<Rule>.from(
+      doc?[snippet ? 'snippets' : 'tunnels'] ?? [],
+    );
+    final rows = [...local, ...synced]
+        .where(
+          (r) =>
+              (r['command'] != null) == snippet &&
+              (snippet ||
+                  (r['hostId'] == widget.host.id &&
+                      (r['endpoint'] == null ||
+                          r['endpoint'] == widget.host.key))) &&
+              '${r["name"]} ${r["group"] ?? ""} ${r["command"] ?? ""}'
+                  .toLowerCase()
+                  .contains(query),
+        )
+        .toList();
+    return ListView(
+      padding: const EdgeInsets.all(12),
+      children: [
+        if (!snippet)
+          for (final t in widget.connection.tunnels)
+            ListTile(
+              leading: const Icon(Icons.play_circle),
+              title: Text(t.name),
+              subtitle: Text(describeRoute(t.route)),
+              trailing: TextButton(
+                onPressed: busy
+                    ? null
+                    : () => run(() => widget.connection.stopTunnel(t)),
+                child: const Text('停止'),
+              ),
+            ),
+        FilledButton.tonalIcon(
+          onPressed: busy ? null : () => edit(snippet),
+          icon: const Icon(Icons.add),
+          label: Text(snippet ? '新建本机片段' : '新建本机规则'),
+        ),
+        if (snippet)
+          Padding(
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            child: TextField(
+              decoration: const InputDecoration(labelText: '搜索名称、分组或命令'),
+              onChanged: (v) => setState(() => query = v.toLowerCase()),
+            ),
+          ),
+        if (rows.isEmpty)
+          const Center(
+            child: Padding(padding: EdgeInsets.all(20), child: Text('暂无匹配项')),
+          ),
+        for (final row in rows)
+          ListTile(
+            title: Text(row['name']),
+            onTap: busy ? null : () => use(row),
+            subtitle: Text(
+              '${local.contains(row) ? "本机" : "同步"} · ${snippet ? row["command"] : describeRoute(row["route"])}',
+              maxLines: 3,
+              overflow: TextOverflow.ellipsis,
+            ),
+            trailing: local.contains(row)
+                ? PopupMenuButton<String>(
+                    enabled: !busy,
+                    onSelected: (v) =>
+                        v == 'edit' ? edit(snippet, row) : remove(row),
+                    itemBuilder: (_) => const [
+                      PopupMenuItem(value: 'edit', child: Text('编辑')),
+                      PopupMenuItem(value: 'remove', child: Text('移除')),
+                    ],
+                  )
+                : const Icon(Icons.chevron_right),
+          ),
+      ],
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => DefaultTabController(
+    length: 2,
+    child: Scaffold(
+      appBar: AppBar(
+        title: Text(widget.host.name),
+        bottom: const TabBar(
+          tabs: [
+            Tab(text: '命令片段'),
+            Tab(text: '端口转发'),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: Column(
+          children: [
+            if (busy) const LinearProgressIndicator(),
+            if (error.isNotEmpty) Text(error),
+            Expanded(child: TabBarView(children: [page(true), page(false)])),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
+class ToolEditor extends StatefulWidget {
+  final bool snippet;
+  final Rule? original;
+  final Host host;
+  const ToolEditor(this.snippet, this.original, this.host, {super.key});
+  @override
+  State<ToolEditor> createState() => _ToolEditorState();
+}
+
+class _ToolEditorState extends State<ToolEditor> {
+  late final Rule data = {...?widget.original};
+  late final Rule route = {...?widget.original?['route'] as Rule?};
+  late String kind = route['kind'] ?? 'local';
+  String error = '';
+  Widget field(
+    Rule map,
+    String key,
+    String label, {
+    bool number = false,
+    int lines = 1,
+    String fallback = '',
+  }) => Padding(
+    padding: const EdgeInsets.only(bottom: 14),
+    child: TextFormField(
+      key: ValueKey(key),
+      initialValue: (map[key] ?? fallback).toString(),
+      decoration: InputDecoration(labelText: label),
+      maxLines: lines,
+      autocorrect: false,
+      enableSuggestions: false,
+      keyboardType: number ? TextInputType.number : TextInputType.multiline,
+      onChanged: (v) => map[key] = number ? int.tryParse(v) : v,
+    ),
+  );
+  void submit() {
+    if ((data['name'] ?? '').trim().isEmpty) {
+      setState(() => error = '请输入名称');
+      return;
+    }
+    if (widget.snippet) {
+      if ((data['command'] ?? '').trim().isEmpty) {
+        setState(() => error = '请输入命令');
+        return;
+      }
+    } else {
+      final remote = kind == 'remote';
+      final port = route[remote ? 'bindPort' : 'localPort'];
+      final dest = route[remote ? 'targetPort' : 'remotePort'];
+      if (port == null ||
+          port < 1024 ||
+          port > 65535 ||
+          (kind != 'dynamic' && (dest == null || dest < 1 || dest > 65535))) {
+        setState(() => error = '监听端口为 1024 至 65535，目标端口为 1 至 65535');
+        return;
+      }
+      data['hostId'] = widget.host.id;
+      data['endpoint'] = widget.host.key;
+      data['route'] = {
+        'kind': kind,
+        if (remote) ...{
+          'bindPort': port,
+          'bindAddress': '127.0.0.1',
+          'targetHost': route['targetHost'] ?? '127.0.0.1',
+          'targetPort': dest,
+        } else ...{
+          'localPort': port,
+          if (kind == 'local') ...{
+            'remoteHost': route['remoteHost'] ?? '127.0.0.1',
+            'remotePort': dest,
+          },
+        },
+      };
+    }
+    Navigator.pop(context, data);
+  }
+
+  @override
+  Widget build(BuildContext context) => Scaffold(
+    appBar: AppBar(title: Text(widget.snippet ? '本机命令片段' : '本机端口转发')),
+    body: ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        field(data, 'name', '名称'),
+        if (widget.snippet)
+          field(data, 'command', '命令', lines: 6)
+        else ...[
+          SegmentedButton<String>(
+            segments: const [
+              ButtonSegment(value: 'local', label: Text('本地')),
+              ButtonSegment(value: 'remote', label: Text('远程')),
+              ButtonSegment(value: 'dynamic', label: Text('SOCKS5')),
+            ],
+            selected: {kind},
+            onSelectionChanged: (v) => setState(() => kind = v.first),
+          ),
+          const SizedBox(height: 16),
+          field(
+            route,
+            kind == 'remote' ? 'bindPort' : 'localPort',
+            '监听端口',
+            number: true,
+          ),
+          if (kind != 'dynamic') ...[
+            field(
+              route,
+              kind == 'remote' ? 'targetHost' : 'remoteHost',
+              '目标地址',
+              fallback: '127.0.0.1',
+            ),
+            field(
+              route,
+              kind == 'remote' ? 'targetPort' : 'remotePort',
+              '目标端口',
+              number: true,
+            ),
+          ],
+          const Text('仅监听回环地址。保存后点击规则启动。'),
+        ],
+        if (error.isNotEmpty) Text(error),
+        FilledButton(onPressed: submit, child: const Text('保存')),
+      ],
+    ),
+  );
+}

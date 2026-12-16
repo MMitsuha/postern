@@ -1,8 +1,10 @@
+import type { Peripheral } from '../shared/integrations'
+import type { TeamTarget } from '../shared/team'
 import type { Host } from '../shared/schema'
 import type { LocalProfile } from '../shared/local-terminal'
 export type View = 'workspace' | 'identities' | 'snippets' | 'files' | 'forwards' | 'backup' | 'settings'
 export type Tool = 'files' | 'forwards'
-export type Session = { id: string; route?: Host[]; tool?: Tool; attempt?: number; host: Host & { temporary?: true; local?: LocalProfile }; password?: string; status: 'restored' | 'connecting' | 'connected' | 'closed' | 'error'; error?: string }
+export type Session = { id: string; route?: Host[]; tool?: Tool; attempt?: number; host: Host & { temporary?: true; local?: LocalProfile; peripheral?:Peripheral; team?:TeamTarget; sharedCredential?:boolean }; password?: string; status: 'restored' | 'connecting' | 'connected' | 'closed' | 'error'; error?: string }
 export function localHost(profile: LocalProfile): Session['host'] {
   return {
     id: 'local:' + profile.id, local: profile, temporary: true, name: profile.label, address: '', username: '', port: 0,
@@ -11,6 +13,9 @@ export function localHost(profile: LocalProfile): Session['host'] {
 }
 export function sessionEndpoint({ host }: Pick<Session, 'host'>) {
   if (host.local) return '本地终端'
+  if(host.peripheral?.kind==='serial')return host.peripheral.path+' · '+host.peripheral.baudRate
+  if(host.peripheral?.kind==='telnet')return 'Telnet · '+host.address+':'+host.port
+  if(host.team?.kind==='room')return '实时协作 · '+host.team.id.slice(0,6)
   return `${host.username}@${host.address.includes(':') ? '[' + host.address + ']' : host.address}:${host.port}`
 }
 export type Notify = (message: string, type?: 'success' | 'error') => void

@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:dartssh2/dartssh2.dart';
 
 import 'hosts.dart';
+import 'tunnels.dart';
 
 class PinMismatch implements Exception {}
 
@@ -115,9 +116,34 @@ class Connection {
     }
   }
 
+  final tunnels = <Tunnel>[];
+  Future<void> startTunnel(String name, Rule route) async {
+    if (_closed || _clients.isEmpty) throw StateError('会话已关闭');
+    final tunnel = Tunnel(name, route);
+    await tunnel.start(_clients.last);
+    if (_closed) {
+      await tunnel.stop();
+      throw StateError('会话已关闭');
+    }
+    tunnels.add(tunnel);
+  }
+
+  Future<void> stopTunnel(Tunnel tunnel) async {
+    if (tunnels.remove(tunnel)) await tunnel.stop();
+  }
+
+  Future<SftpClient> sftp() {
+    if (_closed || _clients.isEmpty) throw StateError('会话已断开');
+    return _clients.last.sftp();
+  }
+
   void close() {
     if (_closed) return;
     _closed = true;
+    for (final t in tunnels) {
+      unawaited(t.stop().catchError((_) {}));
+    }
+    tunnels.clear();
     for (final client in _clients.reversed) {
       client.close();
     }

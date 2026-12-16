@@ -56,7 +56,8 @@ async function signature(host: Host, byId: Map<string, Host>) {
   while (current) {
     if (current.routeReview || chain.length >= maxChainLength) return
     const { address, port, username, identityId, proxyJumpId, agentForward, startupCommand } = current
-    chain.push([address, port, username, identityId, proxyJumpId, agentForward, startupCommand])
+    chain.push([address, port, username, identityId, proxyJumpId, agentForward, startupCommand,
+      ...(current.proxy || current.transport || current.retryNetwork ? [current.proxy, current.transport, current.retryNetwork] : [])])
     if (!proxyJumpId) break
     current = byId.get(proxyJumpId)
     if (!current) return
@@ -119,6 +120,6 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
 
 export function canResumeTogether(session: Session, hosts: Host[]) {
   const host = session.host
-  if (session.status !== 'restored' || host.temporary || host.routeReview || !host.identityId || host.proxyJumpId || host.agentForward || host.startupCommand.trim()) return false
+  if (session.status !== 'restored' || host.temporary || host.transport || host.routeReview || !host.identityId || host.proxyJumpId || host.agentForward || host.startupCommand.trim()) return false
   return hosts.some(item => item.id === host.id && sameConnectionTarget(item, host))
 }

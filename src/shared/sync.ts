@@ -1,6 +1,6 @@
 import { z } from 'zod'
 import { cloudUrl } from './cloud-url'
-import { cloudSchema, hostSchema, identitySchema, invalidProxyJumps, secretSchema, settingsSchema, snippetSchema, tunnelsSchema, validTunnelHosts } from './schema'
+import { cloudSchema, groupsSchema, hostSchema, identitySchema, invalidProxyJumps, secretSchema, settingsSchema, snippetSchema, tunnelsSchema, validTunnelHosts } from './schema'
 
 // Defaults are appropriate for migrating local files. On the wire, an omitted
 // field must not turn into an edit that resets a setting on every other device.
@@ -38,7 +38,7 @@ const syncCloudSchema = cloudSchema.omit({ hasPassword: true }).extend({
 export const syncVaultSchema = z.string().min(40).max(20 * 1024 * 1024).regex(/^[A-Za-z0-9+/]+={0,2}$/)
 export const syncDocumentSchema = z.strictObject({
   vault: syncVaultSchema.optional(),
-  tunnels: tunnelsSchema,
+  groups: groupsSchema, tunnels: tunnelsSchema,
   settings: syncSettingsSchema,
   hosts: z.array(hostSchema.strict()).max(5000),
   identities: z.array(syncIdentitySchema).max(1000),
@@ -47,7 +47,7 @@ export const syncDocumentSchema = z.strictObject({
   cloud: syncCloudSchema
 }).superRefine((doc, ctx) => {
   if (!validTunnelHosts(doc)) ctx.addIssue({ code: 'custom', path: ['tunnels'], message: '隧道引用的主机不存在。' })
-  if (doc.vault && (doc.tunnels?.length || doc.hosts.length || doc.identities.length || doc.snippets.length || Object.keys(doc.knownHosts).length ||
+  if (doc.vault && (doc.groups?.length || doc.tunnels?.length || doc.hosts.length || doc.identities.length || doc.snippets.length || Object.keys(doc.knownHosts).length ||
       doc.cloud.password || doc.cloud.endpoint || doc.cloud.username || doc.cloud.lastBackup)) {
     ctx.addIssue({ code: 'custom', message: '加密工作区不能同时包含明文记录。' })
   }
@@ -60,10 +60,17 @@ export const syncDocumentSchema = z.strictObject({
   if (doc.hosts.some(host => host.identityId && !identities.has(host.identityId))) {
     ctx.addIssue({ code: 'custom', path: ['hosts'], message: '同步数据引用了缺失的身份。' })
   }
+  const hostIds = new Set(doc.hosts.map(h => h.id))
+  for (const group of doc.groups ?? []) {
+    if ((group.identityId && !identities.has(group.identityId)) || (group.proxyJumpId && !hostIds.has(group.proxyJumpId))) {
+      ctx.addIssue({ code: 'custom', path: ['groups'], message: '分组引用的身份或跳板机不存在。' })
+    }
+  }
   const jumps = invalidProxyJumps(doc.hosts)
   if (jumps.missing.length || jumps.cycles.length) ctx.addIssue({ code: 'custom', path: ['hosts'], message: '同步数据的跳板机链路无效。' })
-  if (doc.identities.some(identity => (identity.kind === 'key' && !identity.secret.privateKey) ||
-    (identity.kind === 'password' && !identity.secret.password))) {
+  if (doc.identities.some(identity => identity.syncMode === 'local' || (identity.syncMode === 'metadata'
+    ? Object.keys(identity.secret).length > 0 : (identity.kind === 'key' && !identity.secret.privateKey) ||
+    (identity.kind === 'password' && !identity.secret.password)))) {
     ctx.addIssue({ code: 'custom', path: ['identities'], message: '同步数据缺少身份凭据。' })
   }
 })

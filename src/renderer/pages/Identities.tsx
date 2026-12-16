@@ -9,6 +9,7 @@ import { Button, Presence, Empty, Field, Modal, PageHeader, formatDate } from '.
 
 const identityKinds = { key: 'SSH 密钥', agent: 'SSH Agent', password: '登录密码' }
 export function Identities({ workspace, update, notify }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify }) {
+  const [editing, setEditing] = useState<Identity | null>(null)
   const [adding, setAdding] = useState(false), [selected, setSelected] = useState('')
   const [deleting, setDeleting] = useState<Identity | null>(null)
   const [renaming, setRenaming] = useState<string | null>(null)
@@ -31,14 +32,17 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
       <article className="identity-folio" key={identity.id}>
         <header className="identity-title">
           <h2>{identity.name}</h2>
+          <Button onClick={() => setEditing(identity)}>编辑凭据</Button>
           <Button variant="ghost" onClick={() => setRenaming(identity.id)}><Pencil size={14} />重命名</Button>
         </header>
         <div className="identity-meta"><div><span>用户名</span><strong>{identity.username || '由主机指定'}</strong></div><div><span>创建时间</span><strong>{formatDate(identity.createdAt)}</strong></div><div><span>关联主机</span><strong>{hosts.length} 台</strong></div></div>
+        <p className="field-hint">同步范围 · {{ full: '完整凭据', metadata: '仅身份信息', local: '仅本机' }[identity.syncMode ?? 'full']}</p>
         {identity.publicKey && <><div className="section-caption"><span>公钥</span><Button variant="ghost" onClick={() => { void navigator.clipboard.writeText(identity.publicKey).then(() => notify('公钥已复制')).catch(e => notify(errorMessage(e), 'error')) }}><Copy size={13} />复制公钥</Button></div><div className="code-block">{identity.publicKey}</div><div className="fingerprint" title="公钥指纹"><Fingerprint size={15} />{identity.fingerprint}</div></>}
         <div className="section-caption"><span>关联主机</span></div><div className="tags">{hosts.length ? hosts.map(host => <span className="tag" key={host.id}>{host.name}</span>) : <span className="muted small">暂无关联主机</span>}</div>
         <div className="folio-footer"><Button variant="ghost" onClick={() => { setSelected(identity.id); setDeleting({ ...identity }) }}><Trash2 size={14} />删除身份</Button></div>
       </article>
     </div> : <Empty icon={<KeyRound size={30} />} title="暂无身份" description="新建身份后，多台主机可以共用同一把密钥或登录凭据。" />}
+    <Presence>{editing && <IdentityForm original={editing} onClose={() => setEditing(null)} onSave={w => { update(w); notify('身份已更新，下次连接时生效') }} />}</Presence>
     <Presence>{adding && <IdentityForm onClose={() => setAdding(false)} onSave={w => { update(w); setSelected(w.identities.at(-1)?.id ?? ''); notify('身份已保存') }} />}</Presence>
     <Presence>{identity && renaming === identity.id && <RenameIdentityForm key={identity.id} identity={identity}
       onClose={() => setRenaming(null)}
@@ -86,15 +90,25 @@ function RenameIdentityForm({ identity, onClose, onSave }: {
     </form>
   </Modal>
 }
-function IdentityForm({ onSave, onClose }: { onSave: (w: Workspace) => void; onClose: () => void }) {
-  const [kind, setKind] = useState<'generate' | 'import' | 'password' | 'agent'>('generate')
-  const [name, setName] = useState(''), [username, setUsername] = useState(''), [password, setPassword] = useState(''), [privateKey, setPrivateKey] = useState(''), [passphrase, setPassphrase] = useState('')
+function IdentityForm({ original, onSave, onClose }: { original?: Identity; onSave: (w: Workspace) => void; onClose: () => void }) {
+  const [kind, setKind] = useState<'generate' | 'import' | 'password' | 'agent'>(original?.kind === 'key' ? 'import' : original?.kind ?? 'generate')
+  const [syncMode, setMode] = useState<NonNullable<Identity['syncMode']>>(original?.syncMode ?? 'full')
+  const [name, setName] = useState(original?.name ?? ''), [username, setUsername] = useState(original?.username ?? ''), [password, setPassword] = useState(''), [privateKey, setPrivateKey] = useState(''), [passphrase, setPassphrase] = useState('')
   const [keyType, setKeyType] = useState<'ed25519' | 'rsa' | 'ecdsa'>('ed25519'), [keyBits, setKeyBits] = useState(3072), [ecdsaCurve, setEcdsaCurve] = useState<256 | 384 | 521>(256)
   const [busy, setBusy] = useState(false), [error, setError] = useState('')
   async function submit(e: FormEvent) {
     e.preventDefault(); setBusy(true); setError('')
-    const input: IdentityInput = { name, username, kind: kind === 'generate' || kind === 'import' ? 'key' : kind, generate: kind === 'generate', keyType, keyBits, ecdsaCurve, ...(kind === 'password' ? { password } : { privateKey, passphrase }) }
-    try { onSave(await api.createIdentity(input)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
+    const input: IdentityInput = { name, username, syncMode, kind: kind === 'generate' || kind === 'import' ? 'key' : kind, generate: kind === 'generate', keyType, keyBits, ecdsaCurve, ...(kind === 'password' ? { password } : { privateKey, passphrase }) }
+    try { onSave(await api.createIdentity(input, original)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  return <Modal title="新建身份" onClose={onClose}><form className="form-body" onSubmit={submit}><div className="segmented">{(['generate', 'import', 'password', 'agent'] as const).map(k => <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => setKind(k)}>{{ generate: '生成密钥', import: '导入密钥', password: '密码', agent: 'SSH Agent' }[k]}</button>)}</div><Field label="身份名称"><input autoFocus required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="默认用户名（可选）"><input value={username} onChange={e => setUsername(e.target.value)} /></Field>{kind === 'generate' && <p className="field-hint">密钥类型：Ed25519</p>}{kind === 'import' && <Field label="SSH 私钥"><textarea className="mono" required rows={5} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" value={privateKey} onChange={e => setPrivateKey(e.target.value)} /><Button type="button" onClick={async () => { try { const text = await api.pickPrivateKey(); if (text) setPrivateKey(text) } catch (e) { setError(errorMessage(e)) } }}><Upload size={14} />从文件导入</Button></Field>}{(kind === 'import' || kind === 'generate') && <Field label={kind === 'import' ? '私钥口令（如有）' : '私钥口令（可选）'}><input type="password" autoComplete="new-password" value={passphrase} onChange={e => setPassphrase(e.target.value)} /></Field>}{kind === 'password' && <Field label="登录密码"><input type="password" required autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>}{kind === 'agent' && <div className="inline-note">使用系统 SSH Agent 中的密钥。请先将所需密钥加入 Agent。</div>}{error && <p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><Button type="button" onClick={onClose}>取消</Button><Button type="submit" variant="primary" busy={busy}>{kind === 'generate' ? '生成并保存' : '保存身份'}<ArrowUpRight size={14} /></Button></div></form></Modal>
+  return <Modal title={original ? '编辑凭据' : '新建身份'} onClose={onClose}><form className="form-body" onSubmit={submit}>
+  {original ? <p className="field-hint">{identityKinds[original.kind]} · 留空保留原凭据。替换后所有关联主机下次连接时使用新凭据。请先在服务器上完成变更。</p> : <div className="segmented">{(['generate', 'import', 'password', 'agent'] as const).map(k => <button type="button" key={k} className={kind === k ? 'active' : ''} onClick={() => setKind(k)}>{{ generate: '生成密钥', import: '导入密钥', password: '密码', agent: 'SSH Agent' }[k]}</button>)}</div>}
+  <Field label="同步范围" hint="仅影响后续工作区同步。历史版本和单独导出的加密备份仍可能包含原凭据。">
+    <select value={syncMode} onChange={e => setMode(e.target.value as typeof syncMode)}>
+      <option value="local">仅本机，不同步身份</option>
+      <option value="metadata">仅身份信息，不同步密码或私钥</option>
+      <option value="full">同步完整凭据</option>
+    </select>
+  </Field>
+  <Field label="身份名称"><input autoFocus required value={name} onChange={e => setName(e.target.value)} /></Field><Field label="默认用户名（可选）"><input value={username} onChange={e => setUsername(e.target.value)} /></Field>{kind === 'generate' && <p className="field-hint">密钥类型：Ed25519</p>}{kind === 'import' && <Field label="SSH 私钥"><textarea className="mono" required={!original} rows={5} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" value={privateKey} onChange={e => setPrivateKey(e.target.value)} /><Button type="button" onClick={async () => { try { const text = await api.pickPrivateKey(); if (text) setPrivateKey(text) } catch (e) { setError(errorMessage(e)) } }}><Upload size={14} />从文件导入</Button></Field>}{(kind === 'import' || kind === 'generate') && <Field label={kind === 'import' ? '私钥口令（如有）' : '私钥口令（可选）'}><input type="password" autoComplete="new-password" value={passphrase} onChange={e => setPassphrase(e.target.value)} /></Field>}{kind === 'password' && <Field label="登录密码"><input type="password" required={!original} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>}{kind === 'agent' && <div className="inline-note">使用系统 SSH Agent 中的密钥。请先将所需密钥加入 Agent。</div>}{error && <p className="form-error" role="alert">{error}</p>}<div className="modal-actions"><Button type="button" onClick={onClose}>取消</Button><Button type="submit" variant="primary" busy={busy}>{kind === 'generate' ? '生成并保存' : '保存身份'}<ArrowUpRight size={14} /></Button></div></form></Modal>
 }
