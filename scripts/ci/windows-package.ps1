@@ -6,8 +6,10 @@ function Invoke-Checked([string]$Command, [string[]]$Arguments) {
 }
 
 Invoke-Checked 'npm.cmd' @('run', 'ci:install')
-Invoke-Checked 'npm.cmd' @('test')
-Invoke-Checked 'npm.cmd' @('run', 'build')
+if ($env:GITLAB_CI -ne 'true') {
+  Invoke-Checked 'npm.cmd' @('test')
+  Invoke-Checked 'npm.cmd' @('run', 'build')
+}
 
 if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
   $env:CSC_LINK = $env:WIN_CSC_LINK

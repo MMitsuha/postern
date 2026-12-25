@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2, Save } from 'lucide-react'
+import { TextDiff } from './TextDiff'
 import type { RemoteText } from '../../shared/api'
 import { api, errorMessage } from '../api'
 import { Button, Field, Modal } from '../components/ui'
@@ -11,6 +12,53 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
   const [loaded, setLoaded] = useState<RemoteText>()
   const [draft, setDraft] = useState(''), [error, setError] = useState('')
   const [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false)
+  const external = useRef(''), mounted=useRef(true)
+  const [outside,setOutside]=useState(false)
+  useEffect(()=>{mounted.current=true;return ()=>{
+    mounted.current=false
+    if(external.current) void api.closeExternal(external.current).catch(()=>{})
+  }},[])
+  async function edit() {
+    setBusy(true);setError('')
+    try {
+      if (!external.current) {
+        const id=await api.editExternally(sessionId,draft)
+        if(!mounted.current){await api.closeExternal(id);return}
+        external.current=id;setOutside(true);mark(false);preview(undefined)
+      } else {
+        const text=await api.readExternal(sessionId,external.current)
+        setDraft(text);compare(loaded);preview(undefined);mark(false)
+        await api.closeExternal(external.current)
+        external.current='';setOutside(false)
+      }
+    } catch(e){setError(errorMessage(e))} finally{setBusy(false)}
+  }
+  const [comparison,compare]=useState<RemoteText>()
+  const [changed,mark]=useState(false)
+  const [incoming,preview]=useState<string>()
+  useEffect(()=>{
+    if(!outside)return
+    let request=0
+    const refresh=async(id:string)=>{
+      if(!id||id!==external.current)return
+      const n=++request
+      try{
+        const value=await api.readExternal(sessionId,id)
+        if(n!==request||id!==external.current||!mounted.current)return
+        mark(value!==draft);preview(value);compare(loaded)
+      }catch(e){if(n===request&&mounted.current)setError(errorMessage(e))}
+    }
+    const off=api.onExternalChange(id=>void refresh(id))
+    const focus=()=>void refresh(external.current)
+    window.addEventListener('focus',focus)
+    void refresh(external.current)
+    return ()=>{request++;off();window.removeEventListener('focus',focus)}
+  },[outside,sessionId,loaded,draft])
+  async function latest(){
+    setBusy(true)
+    try{compare(await api.readRemoteText(sessionId,path));setError('')}
+    catch(e){setError(errorMessage(e))}finally{setBusy(false)}
+  }
   const dirty = loaded && loaded.text !== draft
   const gutter = useRef<HTMLPreElement>(null)
   const lines = useMemo(() => draft.split(/\r\n|\r|\n/).length, [draft])
@@ -26,7 +74,7 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
   }, [sessionId, path])
   function requestClose() {
     if (busy) return
-    if (dirty) setDiscard(true)
+    if (dirty || outside) setDiscard(true)
     else close()
   }
   async function save() {
@@ -43,25 +91,39 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
       {loaded ? <div className={`code-editor ${dirty ? 'is-dirty' : ''}`}>
         <div className="code-editor-head">
           <span className="code-editor-file"><FileCode2 size={14} /><span title={path}>{name}</span></span>
-          <span className={`code-editor-state ${dirty ? 'dirty' : ''}`}>{dirty ? '有未保存的更改' : '无更改'}</span>
+          <span className={`code-editor-state ${outside || dirty ? 'dirty' : ''}`}>
+            {outside ? (changed ? '外部编辑器已保存' : '正在外部编辑') : dirty ? '有未保存的更改' : '无更改'}
+          </span>
         </div>
         <div className="code-editor-body">
           <pre className="code-editor-gutter" ref={gutter} aria-hidden="true">{numbers}</pre>
-          <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} wrap="off" readOnly={busy || discard}
+          <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} wrap="off" readOnly={busy || discard || outside}
             value={draft} onChange={event => setDraft(event.target.value)}
             onScroll={event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop }} />
         </div>
         <div className="code-editor-foot">
           <span>UTF-8</span><span>{lines} 行</span><span>{characters} 个字符</span>
-          {(busy || discard) && <span>只读</span>}
+          {(busy || discard || outside) && <span>只读</span>}
         </div>
       </div> : !error && <p className="file-loading" role="status">正在读取文件…</p>}
+      {outside && changed && <p className="field-hint" role="status">已检测到外部编辑器保存。读回后可核对修改并上传。</p>}
+      {comparison && (!outside || changed) && <>
+        <TextDiff before={comparison.text} after={incoming ?? draft} />
+        {comparison.revision !== loaded?.revision && !outside && <div className="tool-section">
+          <strong>远端已变化，请先合并所需内容。草稿仍保留。</strong>
+          <Button onClick={() => { setLoaded(comparison); setError('') }}>以此远端版本为基准，保留草稿</Button>
+        </div>}
+      </>}
+      {outside && <p className="field-hint">已用系统默认文本编辑器打开临时副本。保存后点击“读回修改”，核对内容后再保存至服务器。关闭将删除临时副本。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {discard ? <div className="modal-actions">
         <Button onClick={() => setDiscard(false)}>继续编辑</Button><Button variant="danger" onClick={close}>放弃更改</Button>
       </div> : <div className="modal-actions">
+        <Button disabled={!loaded || busy} onClick={() => void latest()}>比较远端</Button>
+        {comparison && <Button onClick={() => compare(undefined)}>收起差异</Button>}
+        <Button disabled={!loaded || busy} onClick={() => void edit()}>{outside ? '读回修改' : '外部编辑'}</Button>
         <Button disabled={busy} onClick={requestClose}>取消</Button>
-        <Button variant="primary" disabled={!dirty} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
+        <Button variant="primary" disabled={!dirty || outside || (!!comparison&&comparison.revision!==loaded?.revision)} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
       </div>}
     </div>
   </Modal>

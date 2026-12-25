@@ -54,11 +54,11 @@ export async function discoverProductionPackages(root) {
   const packages = new Set()
   for (const [path, metadata] of Object.entries(lock.packages ?? {})) {
     if (metadata.dev === true) continue
-    const match = path.replaceAll('\\', '/').match(/node_modules\/((?:@[^/]+\/)?[^/]+)$/)
-    if (!match) continue
-    try { await readFile(join(root, 'node_modules', ...match[1].split('/'), 'package.json'), 'utf8') }
-    catch (error) { if (error.code === 'ENOENT') continue; throw error }
-    packages.add(match[1])
+    // Nested runtime dependencies can have a different version than the hoisted copy.
+    if (!path.startsWith('node_modules/')) continue
+    try { await readFile(join(root, path, 'package.json'), 'utf8') }
+    catch (error) { if (error.code === 'ENOENT' && metadata.optional) continue; throw error }
+    packages.add(path)
   }
   return [...packages].sort()
 }

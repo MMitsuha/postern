@@ -12,13 +12,21 @@ afterEach(async () => {
 describe('redistribution notices', () => {
   it('includes the SSH runtime notices and full licenses for the bundled fonts', async () => {
     const generated = spawnSync(process.execPath, ['scripts/sync-licenses.mjs'], { encoding: 'utf8' })
-    expect(generated.status).toBe(0)
+    expect(generated.status, generated.stderr).toBe(0)
     const notices = await readFile('.cache/postern-licenses/THIRD_PARTY_NOTICES.txt', 'utf8')
     const productionPackages = ['ssh2', 'zod', 'asn1', 'bcrypt-pbkdf', 'buildcheck', 'cpu-features', 'nan', 'safer-buffer', 'tweetnacl']
     for (const name of productionPackages) {
       const metadata = JSON.parse(await readFile(join('node_modules', ...name.split('/'), 'package.json'), 'utf8'))
       expect(notices, `missing ${name}@${metadata.version}`).toContain(`${name}@${metadata.version}`)
     }
+    const lock = JSON.parse(await readFile('package-lock.json', 'utf8'))
+    for (const [path, entry] of Object.entries<{ dev?: boolean; optional?: boolean; version: string }>(lock.packages)) {
+      if (entry.dev || entry.optional || !path.startsWith('node_modules/')) continue
+      const name = path.split('node_modules/').at(-1)
+      expect(notices, path).toContain(name + '@' + entry.version + '\n')
+    }
+    const msLicense = (await readFile('node_modules/ms/license.md', 'utf8')).trim()
+    expect(notices).toContain(msLicense)
     for (const family of ['fira-code', 'inter', 'jetbrains-mono', 'noto-sans-sc', 'source-code-pro']) {
       const name = `@fontsource-variable/${family}`
       const directory = join('node_modules', name)
@@ -48,7 +56,7 @@ describe('redistribution notices', () => {
     await mkdir('.cache/postern-licenses', { recursive: true })
     await writeFile(stale, 'obsolete package notice')
     const generated = spawnSync(process.execPath, ['scripts/sync-licenses.mjs'], { encoding: 'utf8' })
-    expect(generated.status).toBe(0)
+    expect(generated.status, generated.stderr).toBe(0)
     await expect(readFile(stale, 'utf8')).rejects.toThrow()
   })
 })

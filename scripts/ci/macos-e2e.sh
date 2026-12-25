@@ -9,8 +9,9 @@ cd "$root"
 
 npm run ci:install
 npm run build
+npm run sync:build
 CSC_IDENTITY_AUTO_DISCOVERY=false npx electron-builder --mac dir --publish never
 
 app=$(find release -maxdepth 3 -type d -name 'Postern.app' | head -1)
 test -n "$app" || { echo "未生成 Postern.app。" >&2; exit 1; }
-node scripts/test-packaged.mjs "$app/Contents/MacOS/Postern"
+node scripts/test-packaged.mjs "$app/Contents/MacOS/Postern" --extended

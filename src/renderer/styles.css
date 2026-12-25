@@ -2167,6 +2167,178 @@ select option {
 }
 
 /* ==========================================================================
+   Device Lock, Shell Integration, Command Hints & Archive Search
+   ========================================================================== */
+
+dialog.lock-screen[open] {
+  display: grid;
+  place-items: center;
+  position: fixed;
+  inset: 0;
+  margin: 0;
+  width: 100%;
+  height: 100%;
+  max-width: none;
+  max-height: none;
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  border: 0;
+}
+
+.lock-screen::backdrop {
+  background: var(--bg-canvas);
+}
+
+.lock-screen form {
+  width: 340px;
+  max-width: calc(100vw - 32px);
+  padding: 28px 24px;
+  gap: 16px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-xl);
+  background: var(--bg-surface);
+  box-shadow: var(--shadow-lg);
+}
+
+.lock-screen form > svg {
+  color: var(--accent-text);
+}
+
+body.device-locked dialog:not(.lock-screen) {
+  visibility: hidden;
+}
+
+.terminal-pane > .command-hints {
+  position: absolute;
+  bottom: 0;
+  left: 0;
+  right: 0;
+  z-index: 5;
+}
+
+.command-hints {
+  flex: none;
+  max-height: 32%;
+  overflow: auto;
+  background: var(--bg-surface);
+  border-top: 1px solid var(--border-default);
+  box-shadow: var(--shadow-md);
+  padding: 4px;
+}
+
+.command-hints button {
+  display: block;
+  width: 100%;
+  text-align: left;
+  font-family: var(--font-mono);
+  font-size: 13px;
+  line-height: 1.45;
+  padding: 5px 10px;
+  color: var(--text-primary);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-radius: var(--radius-xs);
+}
+
+.command-hints button:hover,
+.command-hints button[aria-selected="true"] {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.archive-match {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  width: 100%;
+  text-align: left;
+  overflow-wrap: anywhere;
+  padding: 10px 12px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+}
+
+.archive-match:hover,
+.shortcut-list button:hover {
+  background: var(--bg-hover);
+}
+
+.archive-match:hover {
+  border-color: var(--border-strong);
+}
+
+.archive-match small {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+}
+
+.shortcut-list button {
+  padding: 4px;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+}
+
+.shell-info {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  border-bottom: 1px solid var(--border-default);
+  padding: 5px 14px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.shell-info span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.shell-info strong {
+  white-space: nowrap;
+  color: var(--success);
+  font-weight: 600;
+}
+
+.shell-info .exit-error {
+  color: var(--danger);
+}
+
+.launch-review {
+  overflow: auto;
+  max-height: 46%;
+  margin: 6px;
+  flex: none;
+}
+
+.terminal-pane:has(.launch-review) .launch-review code {
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+@container (max-width: 420px) {
+  .shell-info {
+    padding: 4px 8px;
+    font-size: 10px;
+  }
+}
+
+.ai-explanation,
+.launch-review code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  max-height: 260px;
+  overflow: auto;
+}
+
+/* ==========================================================================
    Responsive Adjustments
    ========================================================================== */
 

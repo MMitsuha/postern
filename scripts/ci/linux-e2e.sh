@@ -1,13 +1,16 @@
 #!/bin/bash
 # Headless Linux desktop regression. Requires the GUI libraries, Xvfb, D-Bus
-# and gnome-keyring packages installed by the GitLab job before this runs.
+# and gnome-keyring packages from setup-linux-e2e.sh.
 set -euo pipefail
 
 root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
 npm run ci:install
-npm run build
+if [ "${GITLAB_CI:-}" != true ]; then
+  npm run build
+  npm run sync:build
+fi
 npx electron-builder --linux dir --publish never
 
 executable=$(find "$root/release" -maxdepth 2 -type f -name postern | head -1)
@@ -27,5 +30,5 @@ chmod 700 "$XDG_RUNTIME_DIR"
 dbus-run-session -- bash -c '
   mkdir -p "$HOME"
   eval "$(printf "postern-ci-keyring" | gnome-keyring-daemon --unlock --components=secrets 2>/dev/null)" || true
-  xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/test-packaged.mjs "$POSTERN_TEST_EXE"
+  xvfb-run -a -s "-screen 0 1600x1000x24" node scripts/test-packaged.mjs "$POSTERN_TEST_EXE" --extended
 '

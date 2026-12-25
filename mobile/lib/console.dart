@@ -7,10 +7,18 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
 
+import 'assistant.dart';
 import 'connection.dart';
+import 'dialogs.dart';
+import 'files.dart';
 import 'hosts.dart';
+import 'session_tools.dart';
+import 'team.dart';
+import 'team_page.dart';
+import 'terminal_tools.dart';
 import 'theme.dart';
 import 'vault.dart';
+import 'workspace.dart';
 
 // Obsidian Terminal Theme — matches Desktop `obsidian` preset
 const _obsidianTerminalTheme = TerminalTheme(
@@ -125,12 +133,22 @@ class _StickyModifierHandler implements TerminalInputHandler {
 class Console extends StatefulWidget {
   final List<Hop> route;
   final Vault vault;
-  const Console(this.route, this.vault, {super.key});
+  final bool active, teamSession;
+  final VoidCallback home, close;
+  const Console(
+    this.route,
+    this.vault, {
+    super.key,
+    required this.active,
+    this.teamSession = false,
+    required this.home,
+    required this.close,
+  });
   @override
   State<Console> createState() => _ConsoleState();
 }
 
-class _ConsoleState extends State<Console> {
+class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   static const _minFontSize = 11.0;
   static const _maxFontSize = 20.0;
 
@@ -142,7 +160,17 @@ class _ConsoleState extends State<Console> {
     inputHandler: _modifiers,
   );
   final focus = FocusNode();
+  final remotePaths = RemotePaths();
+  final terminalController = TerminalController();
   Connection? connection;
+  LiveLink? sharing;
+  SSHSession? channel;
+  List<Json> participants = [];
+  List<String> history = [], hints = [];
+  bool remember = false;
+  String prefix = '';
+  String? cwd;
+  bool pathsEnabled = false;
   String status = '正在连接';
   bool connected = false;
   bool busy = true;
@@ -150,10 +178,206 @@ class _ConsoleState extends State<Console> {
 
   Host get host => widget.route.last.host;
 
+  Future<void> share() async {
+    final ch = channel;
+    if (ch == null) return;
+    final selection =
+        await Navigator.push<
+          ({TeamClient api, Json group, List<String> guests})
+        >(
+          context,
+          MaterialPageRoute(
+            builder: (_) => TeamPage(widget.vault, sharing: true),
+          ),
+        );
+    if (selection == null || !mounted || ch != channel || !connected) return;
+    try {
+      final link = await LiveLink.start(
+        selection.api,
+        selection.group,
+        selection.guests,
+        (data) {
+          if (mounted && ch == channel) ch.write(utf8.encode(data));
+        },
+        () {
+          if (mounted) setState(() {});
+        },
+        (reason) {
+          if (mounted && sharing != null) {
+            setState(() => sharing = null);
+            ScaffoldMessenger.of(
+              context,
+            ).showSnackBar(SnackBar(content: Text(reason)));
+          }
+        },
+      );
+      if (!mounted || ch != channel) {
+        link.stop();
+        return;
+      }
+      participants = List<Json>.from(
+        selection.group['members'],
+      ).where((m) => selection.guests.contains(m['key'])).toList();
+      setState(() => sharing = link);
+      link.cols = terminal.viewWidth;
+      link.rows = terminal.viewHeight;
+      await link.connect();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(
+          context,
+        ).showSnackBar(const SnackBar(content: Text('共享失败，请刷新团队或重新登录。')));
+      }
+    }
+  }
+
+  Future<void> assistant([String? selected]) async {
+    final current = connection;
+    final result = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => AssistantPage(widget.vault, selection: selected),
+      ),
+    );
+    if (mounted && current == connection && connected && result != null) {
+      terminal.paste(result);
+    }
+  }
+
+  Future<void> search() async {
+    final lines = terminal.buffer.getText().split('\n');
+    final selected = await Navigator.push<String>(
+      context,
+      MaterialPageRoute(builder: (_) => OutputSearch(lines)),
+    );
+    if (mounted && selected != null) await assistant(selected);
+  }
+
+  String get historyKey =>
+      'postern.history.${base64Url.encode(utf8.encode(jsonEncode([widget.vault.account?.workspaceId, host.key])))}';
+
+  Future<void> readHistory() async {
+    try {
+      final cached = await widget.vault.storage.read(key: historyKey);
+      if (cached != null && mounted) {
+        setState(() {
+          history = List<String>.from(jsonDecode(cached));
+          remember = true;
+        });
+      }
+    } catch (_) {}
+  }
+
+  String line() {
+    if (terminal.isUsingAltBuffer) return '';
+    final b = terminal.buffer, row = b.lines[b.absoluteCursorY];
+    if (row.getText(b.cursorX).trim().isNotEmpty) return '';
+    return shellCommand(row.getText(0, b.cursorX));
+  }
+
+  void updateHints() {
+    if (!mounted || !connected) return;
+    final text = line();
+    if (prefix == text) return;
+    prefix = text;
+    final entries = widget.vault
+        .items('snippets')
+        .map((s) => s['command'] as String);
+    final next = text.isEmpty ? <String>[] : complete(text, history, entries);
+    if (next.isNotEmpty || hints.isNotEmpty) setState(() => hints = next);
+    final current = connection;
+    if (pathsEnabled &&
+        current != null &&
+        !host.mosh &&
+        sharing?.writable != false) {
+      remotePaths.request(PathQuery.parse(text, cwd), current.sftp, (paths) {
+        if (mounted &&
+            current == connection &&
+            prefix == text &&
+            line() == text) {
+          setState(() => hints = {...paths, ...next}.take(8).toList());
+        }
+      });
+    } else {
+      remotePaths.cancel();
+    }
+  }
+
+  void record(String data) {
+    if (data != '\r' && data != '\n') return;
+    final cmd = line();
+    if (remember && cmd.isNotEmpty) {
+      history = {cmd, ...history}.take(300).toList();
+      unawaited(
+        widget.vault.storage
+            .write(key: historyKey, value: jsonEncode(history))
+            .catchError((_) {}),
+      );
+    }
+    remotePaths.cancel();
+    prefix = '';
+    if (hints.isNotEmpty) setState(() => hints = []);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      sharing?.stop();
+    }
+    if (state == AppLifecycleState.resumed) {
+      unawaited(connection?.mosh?.rehome().catchError((_) {}));
+    }
+  }
+
+  Future<String?> askProxy(String user) async {
+    String secret = '';
+    return showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        title: Text('代理认证 · $user'),
+        content: TextField(
+          obscureText: true,
+          autofocus: true,
+          onChanged: (s) => secret = s,
+          decoration: const InputDecoration(
+            labelText: '本次代理密码',
+            helperText: '代理认证本身未加密',
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, secret),
+            child: const Text('连接'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    terminal.onPrivateOSC = (code, args) {
+      if (code == '7') {
+        cwd = shellDirectory(args);
+        prefix = '';
+        remotePaths.cancel();
+      }
+    };
+    readHistory();
     connect();
+  }
+
+  @override
+  void didUpdateWidget(Console oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.active && !oldWidget.active && connected) focus.requestFocus();
   }
 
   void _adjustFontSize(double delta) {
@@ -163,16 +387,18 @@ class _ConsoleState extends State<Console> {
   }
 
   void _sendKey(TerminalKey key, {bool ctrl = false}) {
+    if (sharing?.writable == false) return;
     if (ctrl) {
       _modifiers.clear();
       terminal.keyInput(key, ctrl: true);
     } else {
       terminal.keyInput(key);
     }
-    focus.requestFocus();
+    if (widget.active) focus.requestFocus();
   }
 
   void _sendSymbol(String symbol) {
+    if (sharing?.writable == false) return;
     if (_modifiers.ctrl) {
       if (symbol == '_' || symbol == '/') {
         terminal.textInput('\x1f');
@@ -186,7 +412,7 @@ class _ConsoleState extends State<Console> {
     } else {
       terminal.textInput(symbol);
     }
-    focus.requestFocus();
+    if (widget.active) focus.requestFocus();
   }
 
   Future<bool> trust(Host host, String fingerprint) async {
@@ -263,6 +489,13 @@ class _ConsoleState extends State<Console> {
     void finish(String message) {
       if (!mounted || connection != current) return;
       connection = null;
+      channel = null;
+      remotePaths.cancel();
+      prefix = '';
+      hints = [];
+      cwd = null;
+      pathsEnabled = false;
+      sharing?.stop();
       terminal.onOutput = null;
       terminal.onResize = null;
       _modifiers.reset();
@@ -275,6 +508,57 @@ class _ConsoleState extends State<Console> {
     }
 
     try {
+      final proxy = widget.route.first.host.proxy;
+      if (proxy != null && proxy['user'] != '') {
+        await WidgetsBinding.instance.endOfFrame;
+        if (!mounted) return;
+        final password = await askProxy(proxy['user']);
+        if (password == null || password.isEmpty) {
+          finish('已取消代理连接');
+          return;
+        }
+        current.proxyPassword = password;
+      }
+      if (host.mosh) {
+        final m = await current.openMosh(
+          widget.route,
+          (h) => widget.vault.pins[h.pinKey],
+          widget.vault.allowsPin,
+          trust,
+        );
+        if (!mounted || connection != current) {
+          current.close();
+          return;
+        }
+        terminal.onOutput = (data) {
+          record(data);
+          m.send(utf8.encode(data));
+        };
+        terminal.onResize = (w, h, _, _) => m.resize(w, h);
+        m.resize(terminal.viewWidth, terminal.viewHeight);
+        m.stdout.transform(const Utf8Decoder(allowMalformed: true)).listen((
+          text,
+        ) {
+          if (connection == current) {
+            terminal.write(text);
+            updateHints();
+          }
+        });
+        m.errors.listen((_) {
+          if (mounted && connection == current) {
+            setState(() => status = 'Mosh 网络波动');
+          }
+        });
+        setState(() {
+          busy = false;
+          connected = true;
+          status = 'Mosh';
+        });
+        if (widget.active) focus.requestFocus();
+        await m.done;
+        finish('Mosh 会话结束');
+        return;
+      }
       final shell = await current.openRoute(
         widget.route,
         (h) => widget.vault.pins[h.pinKey],
@@ -285,15 +569,28 @@ class _ConsoleState extends State<Console> {
         current.close();
         return;
       }
-      terminal.onOutput = (data) => shell.write(utf8.encode(data));
-      terminal.onResize = (w, h, pw, ph) => shell.resizeTerminal(w, h, pw, ph);
+      channel = shell;
+      terminal.onOutput = (data) {
+        if (sharing?.writable == false) return;
+        record(data);
+        shell.write(utf8.encode(data));
+      };
+      terminal.onResize = (w, h, pw, ph) {
+        sharing?.cols = w;
+        sharing?.rows = h;
+        shell.resizeTerminal(w, h, pw, ph);
+      };
       shell.resizeTerminal(terminal.viewWidth, terminal.viewHeight);
       for (final source in [shell.stdout, shell.stderr]) {
         source
             .cast<List<int>>()
             .transform(const Utf8Decoder(allowMalformed: true))
             .listen((data) {
-              if (connection == current) terminal.write(data);
+              if (connection == current) {
+                terminal.write(data);
+                sharing?.enqueue(data);
+                updateHints();
+              }
             }, onError: (_) => finish('连接已中断'));
       }
       setState(() {
@@ -301,7 +598,7 @@ class _ConsoleState extends State<Console> {
         busy = false;
         status = '已连接';
       });
-      focus.requestFocus();
+      if (widget.active) focus.requestFocus();
       await shell.done;
       finish('连接已关闭');
     } catch (e) {
@@ -311,10 +608,33 @@ class _ConsoleState extends State<Console> {
         TimeoutException() => '连接超时',
         SocketException() => '网络连接失败，请检查地址和端口',
         SSHAuthFailError() => '身份验证失败，请检查用户名和凭据',
-        _ => '无法建立终端，请检查服务器和登录凭据',
+        _ =>
+          host.mosh
+              ? '请检查远端 mosh-server、UTF-8 环境和 UDP 端口。'
+              : '无法建立终端，请检查服务器和登录凭据',
       });
     }
   }
+
+  Future<bool> confirmHistory() async =>
+      await showDialog<bool>(
+        context: context,
+        builder: (ctx) => AlertDialog(
+          title: const Text('开启本机命令历史？'),
+          content: const Text('在安全存储中保存最近 300 条已回显的命令。敏感信息过滤可能遗漏。'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(ctx, false),
+              child: const Text('取消'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(ctx, true),
+              child: const Text('开启'),
+            ),
+          ],
+        ),
+      ) ??
+      false;
 
   Future<void> paste() async {
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
@@ -334,7 +654,10 @@ class _ConsoleState extends State<Console> {
             ),
             child: Text(
               text,
-              style: PosternTheme.monoStyle(fontSize: 12.5, color: c.textPrimary),
+              style: PosternTheme.monoStyle(
+                fontSize: 12.5,
+                color: c.textPrimary,
+              ),
             ),
           ),
         ),
@@ -355,8 +678,15 @@ class _ConsoleState extends State<Console> {
 
   @override
   void dispose() {
+    final previous = sharing;
+    sharing = null;
+    previous?.stop();
     connection?.close();
     connection = null;
+    WidgetsBinding.instance.removeObserver(this);
+    remotePaths.cancel();
+    terminalController.clearSelection();
+    terminalController.dispose();
     focus.dispose();
     super.dispose();
   }
@@ -409,10 +739,60 @@ class _ConsoleState extends State<Console> {
     );
   }
 
+  Widget _buildHintsBar() {
+    const dark = PosternColors.dark;
+    return Container(
+      height: 40,
+      decoration: BoxDecoration(
+        color: dark.rail,
+        border: Border(top: BorderSide(color: dark.borderSubtle)),
+      ),
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+        children: [
+          for (final hint in hints)
+            Padding(
+              padding: const EdgeInsets.only(right: 6),
+              child: Material(
+                color: dark.accentSoft,
+                shape: RoundedRectangleBorder(
+                  borderRadius: const BorderRadius.all(Radius.circular(7)),
+                  side: BorderSide(color: dark.accentBorder),
+                ),
+                child: InkWell(
+                  borderRadius: const BorderRadius.all(Radius.circular(7)),
+                  onTap: () {
+                    final text = line();
+                    if (text.isNotEmpty && hint.startsWith(text)) {
+                      terminal.paste(hint.substring(text.length));
+                      setState(() => hints = []);
+                    }
+                  },
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 10),
+                    child: Center(
+                      child: Text(
+                        hint,
+                        style: PosternTheme.monoStyle(
+                          fontSize: 12.5,
+                          color: dark.accentText,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   Widget _buildVirtualKeyboard() {
     const dark = PosternColors.dark;
     return Container(
-      decoration: const BoxDecoration(
+      decoration: BoxDecoration(
         color: dark.rail,
         border: Border(top: BorderSide(color: dark.border)),
       ),
@@ -430,7 +810,7 @@ class _ConsoleState extends State<Console> {
                   active: _modifiers.ctrl,
                   onTap: () {
                     _modifiers.toggleCtrl();
-                    focus.requestFocus();
+                    if (widget.active) focus.requestFocus();
                   },
                 ),
                 _keyCap(
@@ -438,7 +818,7 @@ class _ConsoleState extends State<Console> {
                   active: _modifiers.alt,
                   onTap: () {
                     _modifiers.toggleAlt();
-                    focus.requestFocus();
+                    if (widget.active) focus.requestFocus();
                   },
                 ),
                 _keyCap(
@@ -502,16 +882,101 @@ class _ConsoleState extends State<Console> {
     );
   }
 
+  Widget _buildSharingBar(LiveLink link) {
+    const dark = PosternColors.dark;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+      decoration: BoxDecoration(
+        color: dark.elevated,
+        border: Border(bottom: BorderSide(color: dark.accentBorder)),
+      ),
+      child: Row(
+        children: [
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
+            decoration: BoxDecoration(
+              color: dark.accentSoft,
+              borderRadius: const BorderRadius.all(Radius.circular(999)),
+              border: Border.all(color: dark.accentBorder),
+            ),
+            child: Text(
+              '共享中',
+              style: TextStyle(
+                color: dark.accentText,
+                fontSize: 11.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: DropdownButton<String>(
+              isExpanded: true,
+              isDense: true,
+              underline: const SizedBox.shrink(),
+              dropdownColor: dark.surface,
+              iconEnabledColor: dark.textSecondary,
+              style: TextStyle(color: dark.textPrimary, fontSize: 13.5),
+              value: link.control ?? '',
+              items: [
+                const DropdownMenuItem(value: '', child: Text('我来输入')),
+                for (final m in participants)
+                  DropdownMenuItem(
+                    value: m['key'] as String,
+                    child: Text(m['username']),
+                  ),
+              ],
+              onChanged: (k) async {
+                if (k == null) return;
+                if (k.isNotEmpty &&
+                    !await confirm(
+                      context,
+                      '授予输入权？',
+                      '对方可使用你的登录身份执行命令。',
+                      '允许',
+                    )) {
+                  return;
+                }
+                try {
+                  await link.handover(k.isEmpty ? null : k);
+                } catch (_) {
+                  link.stop('输入权变更失败，共享已结束。');
+                }
+              },
+            ),
+          ),
+          TextButton(
+            style: TextButton.styleFrom(foregroundColor: dark.danger),
+            onPressed: () => link.stop(),
+            child: const Text('停止共享'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     const dark = PosternColors.dark;
-    final stateColor = connected
+    final moshWarning = connected && status == 'Mosh 网络波动';
+    final stateColor = moshWarning
+        ? dark.warning
+        : connected
         ? dark.success
         : busy
         ? dark.warning
         : dark.danger;
-    final stateLabel = connected
-        ? '已连接'
+    final stateBg = moshWarning
+        ? dark.warningSoft
+        : connected
+        ? dark.successSoft
+        : busy
+        ? dark.warningSoft
+        : dark.dangerSoft;
+    final stateLabel = moshWarning
+        ? '网络波动'
+        : connected
+        ? (host.mosh ? 'Mosh' : '已连接')
         : busy
         ? '连接中'
         : '已断开';
@@ -521,13 +986,15 @@ class _ConsoleState extends State<Console> {
       appBar: AppBar(
         backgroundColor: dark.rail,
         foregroundColor: dark.textPrimary,
-        iconTheme: const IconThemeData(color: dark.textSecondary, size: 22),
-        actionsIconTheme: const IconThemeData(
-          color: dark.textSecondary,
-          size: 20,
-        ),
-        shape: const Border(bottom: BorderSide(color: dark.borderSubtle)),
+        iconTheme: IconThemeData(color: dark.textSecondary, size: 22),
+        actionsIconTheme: IconThemeData(color: dark.textSecondary, size: 20),
+        shape: Border(bottom: BorderSide(color: dark.borderSubtle)),
         titleSpacing: 4,
+        leading: IconButton(
+          tooltip: '返回主机',
+          icon: const Icon(Icons.arrow_back_rounded),
+          onPressed: widget.home,
+        ),
         title: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -547,7 +1014,7 @@ class _ConsoleState extends State<Console> {
                     host.name,
                     maxLines: 1,
                     overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(
+                    style: TextStyle(
                       color: dark.textPrimary,
                       fontSize: 15,
                       fontWeight: FontWeight.w600,
@@ -561,11 +1028,7 @@ class _ConsoleState extends State<Console> {
                     vertical: 1.5,
                   ),
                   decoration: BoxDecoration(
-                    color: connected
-                        ? dark.successSoft
-                        : busy
-                        ? dark.warningSoft
-                        : dark.dangerSoft,
+                    color: stateBg,
                     borderRadius: const BorderRadius.all(Radius.circular(999)),
                   ),
                   child: Text(
@@ -593,20 +1056,181 @@ class _ConsoleState extends State<Console> {
         ),
         actions: [
           IconButton(
-            tooltip: '减小字号',
+            tooltip: 'SFTP 文件',
             visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.text_decrease_rounded),
-            onPressed: fontSize > _minFontSize
-                ? () => _adjustFontSize(-1)
-                : null,
+            icon: const Icon(Icons.folder_open_rounded),
+            onPressed: !connected
+                ? null
+                : () {
+                    final client = connection!;
+                    Navigator.push(
+                      context,
+                      MaterialPageRoute<void>(
+                        builder: (_) => RemoteFiles(
+                          client,
+                          host.name,
+                          widget.vault.storage,
+                        ),
+                      ),
+                    );
+                  },
           ),
-          IconButton(
-            tooltip: '增大字号',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.text_increase_rounded),
-            onPressed: fontSize < _maxFontSize
-                ? () => _adjustFontSize(1)
-                : null,
+          PopupMenuButton<String>(
+            tooltip: '会话操作',
+            itemBuilder: (_) => [
+              PopupMenuItem(
+                value: 'tools',
+                enabled: connected,
+                child: const Text('命令片段与端口转发'),
+              ),
+              const PopupMenuItem(value: 'search', child: Text('搜索终端输出')),
+              if (!host.mosh)
+                PopupMenuItem(
+                  value: 'paths',
+                  enabled: connected,
+                  child: Text(pathsEnabled ? '关闭路径补全' : '开启 SFTP 路径补全'),
+                ),
+              if (terminalController.selection != null)
+                const PopupMenuItem(value: 'selection', child: Text('分析选中内容')),
+              PopupMenuItem(
+                value: 'ai',
+                enabled: connected,
+                child: const Text('终端 AI'),
+              ),
+              PopupMenuItem(
+                value: 'history',
+                child: Text(remember ? '关闭并清除本机历史' : '开启本机历史'),
+              ),
+              if (remember)
+                const PopupMenuItem(value: 'commands', child: Text('历史命令')),
+              if (widget.vault.account != null &&
+                  !widget.teamSession &&
+                  !host.mosh &&
+                  sharing == null)
+                PopupMenuItem(
+                  value: 'share',
+                  enabled: connected,
+                  child: const Text('共享终端'),
+                ),
+              if (host.mosh)
+                const PopupMenuItem(value: 'roam', child: Text('重新绑定 Mosh 网络')),
+              PopupMenuItem(
+                value: 'font_up',
+                enabled: fontSize < _maxFontSize,
+                child: Text('增大字号（${fontSize.toInt()}pt）'),
+              ),
+              PopupMenuItem(
+                value: 'font_down',
+                enabled: fontSize > _minFontSize,
+                child: const Text('减小字号'),
+              ),
+              const PopupMenuItem(value: 'close', child: Text('断开连接')),
+            ],
+            onSelected: (value) async {
+              if (value == 'close') {
+                widget.close();
+                return;
+              }
+              if (value == 'font_up') {
+                _adjustFontSize(1);
+                return;
+              }
+              if (value == 'font_down') {
+                _adjustFontSize(-1);
+                return;
+              }
+              if (value == 'share') {
+                await share();
+                return;
+              }
+              if (value == 'history') {
+                if (!remember && !await confirmHistory()) return;
+                final next = !remember;
+                await widget.vault.storage.write(
+                  key: historyKey,
+                  value: next ? '[]' : null,
+                );
+                if (mounted) {
+                  setState(() {
+                    history = [];
+                    remember = next;
+                    hints = [];
+                  });
+                }
+                return;
+              }
+              if (value == 'commands') {
+                final cmd = await showDialog<String>(
+                  context: context,
+                  builder: (ctx) => SimpleDialog(
+                    title: const Text('历史命令'),
+                    children: [
+                      if (history.isEmpty)
+                        const Padding(
+                          padding: EdgeInsets.symmetric(
+                            horizontal: 24,
+                            vertical: 12,
+                          ),
+                          child: Text('暂无命令'),
+                        ),
+                      for (final row in history)
+                        SimpleDialogOption(
+                          onPressed: () => Navigator.pop(ctx, row),
+                          child: Text(
+                            row,
+                            style: PosternTheme.monoStyle(fontSize: 13),
+                          ),
+                        ),
+                    ],
+                  ),
+                );
+                if (mounted && connected && cmd != null) terminal.paste(cmd);
+                return;
+              }
+              if (value == 'roam') {
+                await connection?.mosh?.rehome();
+                return;
+              }
+              if (value == 'search') {
+                await search();
+                return;
+              }
+              if (value == 'paths') {
+                remotePaths.cancel();
+                setState(() {
+                  pathsEnabled = !pathsEnabled;
+                  prefix = '';
+                  hints = [];
+                });
+                updateHints();
+                return;
+              }
+              if (value == 'selection') {
+                final selection = terminalController.selection;
+                if (selection != null) {
+                  await assistant(terminal.buffer.getText(selection));
+                }
+                return;
+              }
+              if (value == 'ai') {
+                await assistant();
+                return;
+              }
+              final current = connection;
+              if (current == null) return;
+              final text = await Navigator.push<String>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => SessionTools(current, widget.vault, host),
+                ),
+              );
+              if (mounted &&
+                  connected &&
+                  connection == current &&
+                  text != null) {
+                terminal.paste(text);
+              }
+            },
           ),
           IconButton(
             tooltip: '粘贴',
@@ -619,8 +1243,9 @@ class _ConsoleState extends State<Console> {
       body: SafeArea(
         child: Column(
           children: [
+            if (sharing case final link?) _buildSharingBar(link),
             if (busy)
-              const LinearProgressIndicator(
+              LinearProgressIndicator(
                 minHeight: 2,
                 color: dark.accent,
                 backgroundColor: dark.borderSubtle,
@@ -630,8 +1255,9 @@ class _ConsoleState extends State<Console> {
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                 child: TerminalView(
                   terminal,
+                  controller: terminalController,
                   focusNode: focus,
-                  readOnly: !connected,
+                  readOnly: !connected || sharing?.writable == false,
                   theme: _obsidianTerminalTheme,
                   textStyle: TerminalStyle(fontSize: fontSize),
                 ),
@@ -662,14 +1288,14 @@ class _ConsoleState extends State<Console> {
                     Expanded(
                       child: Text(
                         status,
-                        style: const TextStyle(
+                        style: TextStyle(
                           color: dark.textPrimary,
                           fontSize: 13.5,
                           fontWeight: FontWeight.w500,
                         ),
                       ),
                     ),
-                    if (!busy) ...[
+                    if (!busy && !widget.teamSession) ...[
                       const SizedBox(width: 10),
                       FilledButton.icon(
                         style: FilledButton.styleFrom(
@@ -689,6 +1315,7 @@ class _ConsoleState extends State<Console> {
                   ],
                 ),
               ),
+            if (connected && hints.isNotEmpty) _buildHintsBar(),
             if (connected) _buildVirtualKeyboard(),
           ],
         ),

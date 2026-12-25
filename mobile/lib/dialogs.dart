@@ -13,6 +13,7 @@ Future<bool> confirm(
   bool destructive = false,
 }) async {
   final c = PosternColors.of(context);
+  final onError = Theme.of(context).colorScheme.onError;
   return await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -27,7 +28,7 @@ Future<bool> confirm(
               style: destructive
                   ? FilledButton.styleFrom(
                       backgroundColor: c.danger,
-                      foregroundColor: const Color(0xFFFFFFFF),
+                      foregroundColor: onError,
                     )
                   : null,
               onPressed: () => Navigator.pop(ctx, true),
@@ -176,7 +177,7 @@ class _LoginState extends State<LoginDialog> {
                   icon: const Icon(Icons.key_rounded, size: 18),
                   onPressed: () => Navigator.pop(context, credential.login),
                   label: Text(
-                    '使用同步${credential.login.keyText == null ? "密码" : "私钥"}：${credential.name}',
+                    '使用已保存${credential.login.keyText == null ? "密码" : "私钥"}：${credential.name}',
                   ),
                 ),
               ),
@@ -257,7 +258,9 @@ class HostEditor extends StatefulWidget {
   final Host? original;
   final bool quick;
   final bool lockTarget;
+  final bool lockGroup;
   const HostEditor({
+    this.lockGroup = false,
     super.key,
     this.original,
     this.quick = false,
@@ -271,6 +274,12 @@ class _HostEditorState extends State<HostEditor> {
   late final Map<String, dynamic> fields =
       widget.original?.toMap() ?? {'port': 22};
   String? error;
+  late String mode = widget.original?.mosh == true
+      ? 'mosh'
+      : widget.original?.proxy?['kind'] ?? 'ssh';
+  late String proxyAddress = widget.original?.proxy?['address'] ?? '';
+  late String proxyPort = widget.original?.proxy?['port']?.toString() ?? '';
+  late String proxyUser = widget.original?.proxy?['user'] ?? '';
 
   Widget field(
     String key,
@@ -282,7 +291,8 @@ class _HostEditorState extends State<HostEditor> {
     padding: EdgeInsets.only(bottom: bottomPadding),
     child: TextFormField(
       readOnly:
-          widget.lockTarget && ['address', 'port', 'username'].contains(key),
+          (key == 'group' && widget.lockGroup) ||
+          (widget.lockTarget && ['address', 'port', 'username'].contains(key)),
       initialValue: fields[key]?.toString(),
       onChanged: (text) => fields[key] = text,
       keyboardType: number ? TextInputType.number : TextInputType.text,
@@ -296,6 +306,17 @@ class _HostEditorState extends State<HostEditor> {
 
   void submit() {
     try {
+      fields.remove('proxy');
+      fields.remove('transport');
+      if (mode == 'mosh') fields['transport'] = 'mosh';
+      if (['socks5', 'http'].contains(mode)) {
+        fields['proxy'] = {
+          'kind': mode,
+          'address': proxyAddress.trim(),
+          'port': int.tryParse(proxyPort) ?? 0,
+          'user': proxyUser.trim(),
+        };
+      }
       final host = Host.fromMap({
         ...fields,
         'port': int.tryParse(fields['port'].toString()) ?? 0,
@@ -319,6 +340,40 @@ class _HostEditorState extends State<HostEditor> {
     ),
   );
 
+  Widget _noteBox(
+    PosternColors c,
+    String text, {
+    bool warning = false,
+    IconData? icon,
+  }) => Container(
+    margin: const EdgeInsets.only(top: 12),
+    padding: const EdgeInsets.all(12),
+    decoration: BoxDecoration(
+      color: warning ? c.warningSoft : c.elevated,
+      borderRadius: const BorderRadius.all(Radius.circular(10)),
+      border: Border.all(color: warning ? c.warning : c.borderSubtle),
+    ),
+    child: Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (icon != null) ...[
+          Icon(icon, size: 17, color: warning ? c.warning : c.textMuted),
+          const SizedBox(width: 8),
+        ],
+        Expanded(
+          child: Text(
+            text,
+            style: TextStyle(
+              color: warning ? c.textPrimary : c.textMuted,
+              fontSize: 12.5,
+              height: 1.45,
+            ),
+          ),
+        ),
+      ],
+    ),
+  );
+
   @override
   Widget build(BuildContext context) {
     final c = PosternColors.of(context);
@@ -336,9 +391,11 @@ class _HostEditorState extends State<HostEditor> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 560),
-            child: ListView(
+            child: SingleChildScrollView(
               padding: const EdgeInsets.all(16),
-              children: [
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
                 Card(
                   child: Padding(
                     padding: const EdgeInsets.all(16),
@@ -417,7 +474,24 @@ class _HostEditorState extends State<HostEditor> {
                         crossAxisAlignment: CrossAxisAlignment.stretch,
                         children: [
                           _sectionLabel(c, '分组与标记'),
-                          field('group', '分组（可选）', bottomPadding: 6),
+                          field('group', '分组（可选）'),
+                          Padding(
+                            padding: const EdgeInsets.only(bottom: 6),
+                            child: TextFormField(
+                              initialValue: widget.original?.tags.join(', '),
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              textInputAction: TextInputAction.next,
+                              decoration: const InputDecoration(
+                                labelText: '标签（空格或逗号分隔）',
+                              ),
+                              onChanged: (s) => fields['tags'] = s
+                                  .split(RegExp(r'[,，\s]+'))
+                                  .where((tag) => tag.isNotEmpty)
+                                  .toSet()
+                                  .toList(),
+                            ),
+                          ),
                           SwitchListTile(
                             contentPadding: EdgeInsets.zero,
                             title: const Text('加入收藏'),
@@ -425,6 +499,96 @@ class _HostEditorState extends State<HostEditor> {
                             onChanged: (v) =>
                                 setState(() => fields['favorite'] = v),
                           ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (!widget.lockTarget) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _sectionLabel(c, '传输与代理'),
+                          DropdownButtonFormField<String>(
+                            initialValue: mode,
+                            decoration: const InputDecoration(
+                              labelText: '连接方式',
+                            ),
+                            items: const [
+                              DropdownMenuItem(
+                                value: 'ssh',
+                                child: Text('SSH'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'mosh',
+                                child: Text('Mosh · 直连 UDP'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'http',
+                                child: Text('HTTP CONNECT'),
+                              ),
+                              DropdownMenuItem(
+                                value: 'socks5',
+                                child: Text('SOCKS5'),
+                              ),
+                            ],
+                            onChanged: (s) => setState(() => mode = s!),
+                          ),
+                          if (mode == 'mosh')
+                            _noteBox(
+                              c,
+                              '需要可达的 UDP 端口和远端 mosh-server。',
+                              icon: Icons.info_outline_rounded,
+                            ),
+                          if (['http', 'socks5'].contains(mode)) ...[
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              initialValue: proxyAddress,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              textInputAction: TextInputAction.next,
+                              style: PosternTheme.monoStyle(fontSize: 14),
+                              decoration: const InputDecoration(
+                                labelText: '代理地址',
+                              ),
+                              onChanged: (v) => proxyAddress = v,
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              initialValue: proxyPort,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              textInputAction: TextInputAction.next,
+                              keyboardType: TextInputType.number,
+                              style: PosternTheme.monoStyle(fontSize: 14),
+                              decoration: const InputDecoration(
+                                labelText: '代理端口',
+                              ),
+                              onChanged: (v) => proxyPort = v,
+                            ),
+                            const SizedBox(height: 14),
+                            TextFormField(
+                              initialValue: proxyUser,
+                              autocorrect: false,
+                              enableSuggestions: false,
+                              textInputAction: TextInputAction.done,
+                              style: PosternTheme.monoStyle(fontSize: 14),
+                              decoration: const InputDecoration(
+                                labelText: '代理用户名（可选）',
+                              ),
+                              onChanged: (v) => proxyUser = v,
+                            ),
+                            _noteBox(
+                              c,
+                              '仅在可信网络中使用，代理认证本身未加密。',
+                              warning: true,
+                              icon: Icons.warning_amber_rounded,
+                            ),
+                          ],
                         ],
                       ),
                     ),
@@ -459,6 +623,7 @@ class _HostEditorState extends State<HostEditor> {
                   ),
                 ),
               ],
+              ),
             ),
           ),
         ),

@@ -1,22 +1,35 @@
 import 'dart:isolate';
 
 import 'package:file_selector/file_selector.dart';
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
-import 'console.dart';
+import 'app_lock.dart';
 import 'connection.dart';
+import 'console.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
+import 'identities.dart';
+import 'session_tools.dart';
 import 'sync_page.dart';
+import 'team.dart';
+import 'team_page.dart';
 import 'theme.dart';
+import 'transfer.dart';
+import 'transfer_cache.dart';
 import 'vault.dart';
 import 'workspace.dart';
 
-void main() => runApp(Postern(vault: Vault()));
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await TransferCache.cleanupExports().catchError((_) {});
+  runApp(Postern(vault: Vault(), useLock: true));
+}
 
 class Postern extends StatelessWidget {
   final Vault vault;
-  const Postern({super.key, required this.vault});
+  final bool useLock;
+  const Postern({super.key, required this.vault, this.useLock = false});
   @override
   Widget build(BuildContext context) {
     return MaterialApp(
@@ -24,6 +37,9 @@ class Postern extends StatelessWidget {
       debugShowCheckedModeBanner: false,
       theme: PosternTheme.light(),
       darkTheme: PosternTheme.dark(),
+      builder: useLock
+          ? (context, child) => AppLock(storage: vault.storage, child: child!)
+          : null,
       home: HostsPage(vault: vault),
     );
   }
@@ -42,15 +58,65 @@ class _HostsPageState extends State<HostsPage> {
   final search = TextEditingController();
   String query = '';
   String? selectedGroup;
+  final sessions = <List<Hop>>[];
+  int active = 0;
+  int pinned = 0;
+
+  void split() {
+    if (sessions.length < 2 || active == 0) return;
+    setState(() {
+      pinned = pinned == 0 ? (active == 1 ? 2 : 1) : 0;
+    });
+  }
+
+  void select(int index) {
+    FocusManager.instance.primaryFocus?.unfocus();
+    setState(() {
+      if (index == pinned) pinned = active;
+      if (index == 0) pinned = 0;
+      active = index;
+    });
+  }
+
+  Future<void> closeSession(List<Hop> route) async {
+    if (!await confirm(
+          context,
+          '关闭会话？',
+          route.last.host.endpoint,
+          '断开连接',
+          destructive: true,
+        ) ||
+        !mounted) {
+      return;
+    }
+    setState(() {
+      final index = sessions.indexOf(route);
+      if (index < 0) return;
+      sessions.removeAt(index);
+      pinned = 0;
+      if (active > index) active--;
+    });
+  }
+
+  void closeAll() {
+    sessions.clear();
+    pinned = 0;
+    active = 0;
+  }
 
   @override
   void initState() {
     super.initState();
+    vault.onAccountClosed = () {
+      LiveLink.stopAll();
+      if (mounted) setState(closeAll);
+    };
     load();
   }
 
   @override
   void dispose() {
+    vault.onAccountClosed = null;
     search.dispose();
     super.dispose();
   }
@@ -84,6 +150,7 @@ class _HostsPageState extends State<HostsPage> {
       final conflicts = await vault.sync();
       if (conflicts > 0) message(syncStatus(vault, conflicts));
     } on SyncError catch (e) {
+      if (vault.account == null && mounted) setState(closeAll);
       message(vault.pending ? '${e.message}本机改动尚未上传。' : e.message);
     } catch (_) {
       message('同步未完成，请检查安全存储后重试。');
@@ -98,12 +165,19 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Future<void> syncSettings() async {
+    final before = vault.account;
     await Navigator.push(
       context,
       MaterialPageRoute<void>(builder: (_) => SyncPage(vault: vault)),
     );
     if (!mounted) return;
-    setState(_resetFilters);
+    setState(() {
+      if (before?.username != vault.account?.username ||
+          before?.endpoint != vault.account?.endpoint) {
+        closeAll();
+      }
+      _resetFilters();
+    });
   }
 
   Future<bool> save(List<Host> hosts, [Map<String, String>? pins]) async {
@@ -142,11 +216,8 @@ class _HostsPageState extends State<HostsPage> {
       return;
     }
     if (!mounted) return;
-    await Navigator.push(
-      context,
-      MaterialPageRoute<void>(builder: (_) => Console(route, vault)),
-    );
-    if (mounted) setState(() {});
+    sessions.add(route);
+    select(sessions.length);
   }
 
   Future<void> edit({Host? original, bool quick = false}) async {
@@ -156,6 +227,7 @@ class _HostsPageState extends State<HostsPage> {
         builder: (_) => HostEditor(
           original: original,
           quick: quick,
+          lockGroup: vault.account?.base.rows[original?.id]?['inherit'] != null,
           lockTarget:
               original != null &&
               (vault.account?.base.locksTarget(original.id) ?? false),
@@ -233,8 +305,36 @@ class _HostsPageState extends State<HostsPage> {
     }
   }
 
+  Future<void> clearCache() async {
+    try {
+      final bytes = await TransferCache.size();
+      if (!mounted ||
+          !await confirm(
+            context,
+            '清理本机传输缓存？',
+            '将删除所有账号的本机断点（${(bytes / 1048576).toStringAsFixed(2)} MiB）及分享临时文件。中断的传输需要重新开始，远端临时文件不会删除。',
+            '清理',
+            destructive: true,
+          )) {
+        return;
+      }
+      await MobileTransfer.clear();
+      if (mounted) message('已清理传输缓存。');
+    } on FormatException catch (e) {
+      if (mounted) message(e.message);
+    } catch (_) {
+      if (mounted) message('无法清理缓存，请稍后重试。');
+    }
+  }
+
   Future<void> action(String action, Host h) async {
     switch (action) {
+      case 'tools':
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(builder: (_) => SessionTools(null, vault, h)),
+        );
+        if (mounted) setState(() {});
       case 'edit':
         await edit(original: h);
       case 'favorite':
@@ -292,6 +392,7 @@ class _HostsPageState extends State<HostsPage> {
 
     return IconButton(
       tooltip: '加密同步',
+      visualDensity: VisualDensity.compact,
       onPressed: busy || failed ? null : syncSettings,
       icon: Stack(
         clipBehavior: Clip.none,
@@ -359,11 +460,7 @@ class _HostsPageState extends State<HostsPage> {
         mainAxisSize: MainAxisSize.min,
         children: [
           if (icon != null) ...[
-            Icon(
-              icon,
-              size: 12,
-              color: accent ? c.accentText : c.textMuted,
-            ),
+            Icon(icon, size: 12, color: accent ? c.accentText : c.textMuted),
             const SizedBox(width: 4),
           ],
           Text(
@@ -380,7 +477,13 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   Widget _buildHostCard(PosternColors c, Host h) {
-    final pinned = vault.pins.containsKey(h.pinKey);
+    final hasPin = vault.pins.containsKey(h.pinKey);
+    final hasMeta =
+        h.group.isNotEmpty ||
+        h.proxyJumpId.isNotEmpty ||
+        h.mosh ||
+        h.proxy != null ||
+        h.tags.isNotEmpty;
     return Card(
       clipBehavior: Clip.antiAlias,
       child: InkWell(
@@ -432,7 +535,7 @@ class _HostsPageState extends State<HostsPage> {
                         color: c.textMuted,
                       ),
                     ),
-                    if (h.group.isNotEmpty || h.proxyJumpId.isNotEmpty) ...[
+                    if (hasMeta) ...[
                       const SizedBox(height: 6),
                       Wrap(
                         spacing: 6,
@@ -451,6 +554,20 @@ class _HostsPageState extends State<HostsPage> {
                               accent: true,
                               icon: Icons.route_outlined,
                             ),
+                          if (h.mosh)
+                            _buildMetaPill(
+                              c,
+                              'Mosh',
+                              accent: true,
+                              icon: Icons.bolt_rounded,
+                            ),
+                          if (h.proxy != null)
+                            _buildMetaPill(
+                              c,
+                              '${(h.proxy!['kind'] as String).toUpperCase()} 代理',
+                              icon: Icons.route_outlined,
+                            ),
+                          for (final tag in h.tags) _buildMetaPill(c, '#$tag'),
                         ],
                       ),
                     ],
@@ -492,7 +609,21 @@ class _HostsPageState extends State<HostsPage> {
                       ],
                     ),
                   ),
-                  if (pinned)
+                  PopupMenuItem(
+                    value: 'tools',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.tune_rounded,
+                          size: 18,
+                          color: c.textSecondary,
+                        ),
+                        const SizedBox(width: 10),
+                        const Text('片段与转发'),
+                      ],
+                    ),
+                  ),
+                  if (hasPin)
                     PopupMenuItem(
                       value: 'pin',
                       child: Row(
@@ -517,10 +648,7 @@ class _HostsPageState extends State<HostsPage> {
                           color: c.danger,
                         ),
                         const SizedBox(width: 10),
-                        Text(
-                          '移除主机',
-                          style: TextStyle(color: c.danger),
-                        ),
+                        Text('移除主机', style: TextStyle(color: c.danger)),
                       ],
                     ),
                   ),
@@ -553,9 +681,7 @@ class _HostsPageState extends State<HostsPage> {
                     border: Border.all(color: c.accentBorder),
                   ),
                   child: Icon(
-                    emptyVault
-                        ? Icons.dns_outlined
-                        : Icons.search_off_rounded,
+                    emptyVault ? Icons.dns_outlined : Icons.search_off_rounded,
                     size: 26,
                     color: c.accentText,
                   ),
@@ -597,8 +723,188 @@ class _HostsPageState extends State<HostsPage> {
     );
   }
 
+  Widget _buildSessionBar(BuildContext context) {
+    final onTerminal = active > 0;
+    final barColors = onTerminal
+        ? PosternColors.dark
+        : PosternColors.of(context);
+    final barTheme = onTerminal ? PosternTheme.dark() : Theme.of(context);
+    return Theme(
+      data: barTheme,
+      child: Container(
+        decoration: BoxDecoration(
+          color: barColors.rail,
+          border: Border(top: BorderSide(color: barColors.borderSubtle)),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 54,
+            child: ListView(
+              scrollDirection: Axis.horizontal,
+              padding: const EdgeInsets.symmetric(horizontal: 8),
+              children: [
+                IconButton(
+                  tooltip: '主机列表',
+                  onPressed: () => select(0),
+                  icon: Icon(
+                    Icons.dns_outlined,
+                    color: active == 0
+                        ? barColors.accentText
+                        : barColors.textSecondary,
+                  ),
+                ),
+                if (MediaQuery.sizeOf(context).width >= 800 &&
+                    sessions.length >= 2 &&
+                    active > 0)
+                  IconButton(
+                    tooltip: pinned == 0 ? '左右分屏' : '结束分屏',
+                    onPressed: split,
+                    icon: Icon(
+                      pinned == 0
+                          ? Icons.vertical_split
+                          : Icons.close_fullscreen,
+                      color: pinned != 0
+                          ? barColors.accentText
+                          : barColors.textSecondary,
+                    ),
+                  ),
+                for (final (index, route) in sessions.indexed)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 6),
+                    child: Center(
+                      child: InputChip(
+                        selected: active == index + 1,
+                        showCheckmark: false,
+                        side: BorderSide(
+                          color: active == index + 1
+                              ? barColors.accentBorder
+                              : barColors.border,
+                        ),
+                        label: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 140),
+                          child: Text(
+                            '${index + 1} · ${route.last.host.name}',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                        onSelected: (_) => select(index + 1),
+                        onDeleted: () => closeSession(route),
+                        deleteButtonTooltipMessage: '关闭会话',
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    return PopScope(
+      canPop: active == 0,
+      onPopInvokedWithResult: (popped, _) {
+        if (!popped && active != 0) select(0);
+      },
+      child: Scaffold(
+        body: CallbackShortcuts(
+          bindings: {
+            const SingleActivator(LogicalKeyboardKey.tab, control: true): () =>
+                select(sessions.isEmpty ? 0 : active % sessions.length + 1),
+            const SingleActivator(
+              LogicalKeyboardKey.keyD,
+              control: true,
+              shift: true,
+            ): split,
+            const SingleActivator(
+              LogicalKeyboardKey.keyW,
+              control: true,
+              shift: true,
+            ): () {
+              if (active > 0) closeSession(sessions[active - 1]);
+            },
+            const SingleActivator(
+              LogicalKeyboardKey.keyH,
+              control: true,
+              shift: true,
+            ): () =>
+                select(0),
+          },
+          child: LayoutBuilder(
+            builder: (context, size) {
+              final dual =
+                  size.maxWidth >= 800 &&
+                  pinned > 0 &&
+                  pinned != active &&
+                  active > 0;
+              final width = dual ? (size.maxWidth - 2) / 2 : size.maxWidth;
+              return Stack(
+                children: [
+                  Positioned.fill(
+                    child: Offstage(
+                      offstage: active != 0,
+                      child: ExcludeFocus(
+                        excluding: active != 0,
+                        child: inventory(context),
+                      ),
+                    ),
+                  ),
+                  if (dual)
+                    Positioned(
+                      top: 0,
+                      bottom: 0,
+                      left: width,
+                      width: 2,
+                      child: const ColoredBox(color: Color(0xFF273145)),
+                    ),
+                  for (final (index, route) in sessions.indexed)
+                    Positioned(
+                      key: ObjectKey(route),
+                      top: 0,
+                      bottom: 0,
+                      width: width,
+                      left: dual && index + 1 == active ? width + 2 : 0,
+                      child: Offstage(
+                        offstage:
+                            active != index + 1 &&
+                            (!dual || pinned != index + 1),
+                        child: Listener(
+                          onPointerDown: (_) {
+                            if (dual && pinned == index + 1) {
+                              FocusManager.instance.primaryFocus?.unfocus();
+                            }
+                          },
+                          child: ExcludeFocus(
+                            excluding:
+                                active != index + 1 &&
+                                (!dual || pinned != index + 1),
+                            child: Console(
+                              route,
+                              vault,
+                              active: active == index + 1,
+                              home: () => select(0),
+                              close: () => closeSession(route),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                ],
+              );
+            },
+          ),
+        ),
+        bottomNavigationBar: sessions.isEmpty
+            ? null
+            : _buildSessionBar(context),
+      ),
+    );
+  }
+
+  Widget inventory(BuildContext context) {
     final c = PosternColors.of(context);
     final groups =
         vault.hosts
@@ -607,8 +913,7 @@ class _HostsPageState extends State<HostsPage> {
             .toSet()
             .toList()
           ..sort();
-    final activeGroup =
-        selectedGroup != null && groups.contains(selectedGroup)
+    final activeGroup = selectedGroup != null && groups.contains(selectedGroup)
         ? selectedGroup
         : null;
     final filtered =
@@ -617,9 +922,9 @@ class _HostsPageState extends State<HostsPage> {
               (h) =>
                   (!favorites || h.favorite) &&
                   (activeGroup == null || h.group == activeGroup) &&
-                  '${h.name} ${h.endpoint} ${h.group}'.toLowerCase().contains(
-                    query,
-                  ),
+                  '${h.name} ${h.endpoint} ${h.group} ${h.tags.join(' ')}'
+                      .toLowerCase()
+                      .contains(query),
             )
             .toList()
           ..sort(
@@ -632,13 +937,13 @@ class _HostsPageState extends State<HostsPage> {
 
     return Scaffold(
       appBar: AppBar(
-        titleSpacing: 16,
+        titleSpacing: 12,
         title: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
             Container(
-              width: 28,
-              height: 28,
+              width: 26,
+              height: 26,
               decoration: BoxDecoration(
                 color: c.accentSoft,
                 borderRadius: const BorderRadius.all(Radius.circular(8)),
@@ -646,11 +951,11 @@ class _HostsPageState extends State<HostsPage> {
               ),
               child: Icon(
                 Icons.terminal_rounded,
-                size: 16,
+                size: 15,
                 color: c.accentText,
               ),
             ),
-            const SizedBox(width: 10),
+            const SizedBox(width: 8),
             const Flexible(
               child: Text(
                 'Postern',
@@ -662,14 +967,95 @@ class _HostsPageState extends State<HostsPage> {
           ],
         ),
         actions: [
+          PopupMenuButton<String>(
+            tooltip: '工作区工具',
+            enabled: !busy && !failed,
+            icon: Icon(Icons.more_vert_rounded, color: c.textSecondary),
+            onSelected: (value) async {
+              if (value == 'cache') {
+                await clearCache();
+                return;
+              }
+              final before = vault.account;
+              await Navigator.push<void>(
+                context,
+                MaterialPageRoute(
+                  builder: (_) =>
+                      value == 'team' ? TeamPage(vault) : Identities(vault),
+                ),
+              );
+              if (mounted) {
+                setState(() {
+                  if (before != null && vault.account == null) closeAll();
+                });
+              }
+            },
+            itemBuilder: (_) => [
+              if (vault.account != null)
+                PopupMenuItem(
+                  value: 'team',
+                  child: Row(
+                    children: [
+                      Icon(
+                        Icons.groups_outlined,
+                        size: 18,
+                        color: c.accentText,
+                      ),
+                      const SizedBox(width: 10),
+                      const Text('团队工作区'),
+                    ],
+                  ),
+                ),
+              PopupMenuItem(
+                value: 'identities',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.key_rounded,
+                      size: 18,
+                      color: c.textSecondary,
+                    ),
+                    const SizedBox(width: 10),
+                    const Text('身份与密钥'),
+                  ],
+                ),
+              ),
+              PopupMenuItem(
+                value: 'cache',
+                child: Row(
+                  children: [
+                    Icon(
+                      Icons.cleaning_services_outlined,
+                      size: 18,
+                      color: c.textSecondary,
+                    ),
+                    const SizedBox(width: 10),
+                    const Text('清理传输缓存'),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          if (AppLock.of(context) case final lock?)
+            IconButton(
+              tooltip: '应用锁',
+              visualDensity: VisualDensity.compact,
+              onPressed: () => lock.settings(context),
+              icon: Icon(
+                lock.enabled ? Icons.lock_rounded : Icons.lock_open_rounded,
+                color: lock.enabled ? c.accentText : c.textSecondary,
+              ),
+            ),
           _buildSyncAction(c),
           IconButton(
             tooltip: '导入加密备份',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.file_open_outlined),
             onPressed: busy || failed ? null : import,
           ),
           IconButton(
             tooltip: '新建主机',
+            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.add_rounded),
             onPressed: busy || failed ? null : () => edit(),
           ),
@@ -714,7 +1100,7 @@ class _HostsPageState extends State<HostsPage> {
                             controller: search,
                             decoration: InputDecoration(
                               isDense: true,
-                              hintText: '搜索主机、分组或地址',
+                              hintText: '搜索主机、分组、标签或地址',
                               prefixIcon: const Icon(
                                 Icons.search_rounded,
                                 size: 20,

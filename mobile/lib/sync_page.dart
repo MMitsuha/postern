@@ -1,5 +1,8 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
+import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dialogs.dart';
@@ -32,14 +35,15 @@ class _SyncPageState extends State<SyncPage> {
       phrase = TextEditingController(),
       device = TextEditingController(
         text: Platform.isIOS ? 'Postern iOS' : 'Postern Android',
-      );
-  bool busy = false, mergeLocal = false;
+      ),
+      repeat = TextEditingController();
+  bool busy = false, mergeLocal = false, register = false;
   String? error, status;
   Vault get vault => widget.vault;
 
   @override
   void dispose() {
-    for (final field in [server, username, password, phrase, device]) {
+    for (final field in [server, username, password, phrase, device, repeat]) {
       field.dispose();
     }
     super.dispose();
@@ -47,11 +51,81 @@ class _SyncPageState extends State<SyncPage> {
 
   Future<void> run({bool logout = false}) async {
     if (busy) return;
-    if (logout &&
+    var discard = false;
+    if (logout && vault.pending) {
+      final c = PosternColors.of(context);
+      final choice = await showDialog<String>(
+        context: context,
+        builder: (ctx) => SimpleDialog(
+          title: const Text('退出前处理离线修改'),
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
+              child: Container(
+                padding: const EdgeInsets.all(12),
+                decoration: BoxDecoration(
+                  color: c.elevated,
+                  borderRadius: const BorderRadius.all(Radius.circular(10)),
+                  border: Border.all(color: c.borderSubtle),
+                ),
+                child: Text(
+                  vault.describeChanges(vault.changes),
+                  style: TextStyle(
+                    color: c.textSecondary,
+                    fontSize: 13,
+                    height: 1.45,
+                  ),
+                ),
+              ),
+            ),
+            for (final label in [
+              '同步成功后退出',
+              '加密保留在本机并退出',
+              '加密导出后退出',
+              '放弃修改',
+              '取消',
+            ])
+              SimpleDialogOption(
+                onPressed: () => Navigator.pop(ctx, label),
+                child: Text(
+                  label,
+                  style: label == '放弃修改'
+                      ? TextStyle(color: c.danger, fontWeight: FontWeight.w600)
+                      : null,
+                ),
+              ),
+          ],
+        ),
+      );
+      if (!mounted || choice == null || choice == '取消') return;
+      if (choice == '同步成功后退出') {
+        await run();
+        if (!mounted ||
+            vault.pending ||
+            vault.account == null ||
+            error != null) {
+          return;
+        }
+      }
+      if (choice == '加密导出后退出' && !await exportDraftFile()) return;
+      if (choice == '放弃修改') {
+        if (!mounted ||
+            !await confirm(
+              context,
+              '永久放弃离线修改？',
+              '未上传的修改无法恢复。',
+              '确认放弃',
+              destructive: true,
+            )) {
+          return;
+        }
+        discard = true;
+      }
+    } else if (logout &&
         !await confirm(
           context,
           '退出同步账号？',
-          '将从本机移除同步凭据、工作区和未上传的改动，恢复登录前的本机主机库。',
+          '将移除账号工作区和同步凭据，恢复本机主机库。',
           '退出',
           destructive: true,
         )) {
@@ -64,9 +138,12 @@ class _SyncPageState extends State<SyncPage> {
     });
     try {
       if (logout) {
-        await vault.logout();
+        await vault.logout(discard: discard);
         status = '已退出，已恢复本机主机库。';
       } else {
+        if (vault.account == null && register && repeat.text != phrase.text) {
+          throw const SyncError('两次同步口令不同。');
+        }
         final login = vault.account != null
             ? null
             : await SyncAccount.login(
@@ -75,6 +152,7 @@ class _SyncPageState extends State<SyncPage> {
                 password: password.text,
                 phrase: phrase.text,
                 device: device.text,
+                register: register,
               );
         final conflicts = await vault.sync(
           login: login,
@@ -83,14 +161,73 @@ class _SyncPageState extends State<SyncPage> {
         status = syncStatus(vault, conflicts);
         password.clear();
         phrase.clear();
+        repeat.clear();
+        register = false;
         mergeLocal = false;
       }
     } on SyncError catch (e) {
-      error = logout ? '已在本机退出，服务器会话未能注销，请在管理页撤销设备。' : e.message;
+      error = logout && vault.account == null
+          ? '已在本机退出，服务器会话未能注销，请在管理页撤销设备。'
+          : e.message;
     } catch (_) {
       error = '无法完成操作，请检查本机安全存储。';
     } finally {
       if (mounted) setState(() => busy = false);
+    }
+  }
+
+  Future<bool> exportDraftFile() async {
+    try {
+      if (vault.edits.any((row) => row['collection'] == 'identities') &&
+          !await confirm(
+            context,
+            '导出含凭据的加密草稿？',
+            '身份变更可能包含新旧密码、私钥和口令。请妥善保存导出文件，与同步口令分开存放。',
+            '加密导出',
+          )) {
+        return false;
+      }
+      return await FilePicker.saveFile(
+            fileName:
+                'offline-${DateTime.now().millisecondsSinceEpoch}.postern-draft',
+            bytes: utf8.encode(vault.exportDraft()),
+          ) !=
+          null;
+    } catch (_) {
+      if (mounted) setState(() => error = '导出失败，未退出账号。');
+      return false;
+    }
+  }
+
+  Future<void> recover({String? content}) async {
+    try {
+      if (content == null) {
+        final file = await openFile();
+        if (file == null) return;
+        if (await file.length() > 20000000) throw const SyncError('离线文件过大。');
+        content = await file.readAsString();
+      }
+      final rows = vault.account!.decryptDraft(content);
+      if (!mounted ||
+          !await confirm(
+            context,
+            '恢复为本机待上传修改？',
+            vault.describeChanges(rows),
+            '恢复',
+          )) {
+        return;
+      }
+      await vault.restoreDraft(content);
+      if (mounted) {
+        setState(() {
+          status = '已恢复，请检查并立即同步。';
+          error = null;
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        setState(() => error = e is SyncError ? e.message : '未能读取离线文件。');
+      }
     }
   }
 
@@ -136,7 +273,11 @@ class _SyncPageState extends State<SyncPage> {
         Expanded(
           child: Text(
             text,
-            style: TextStyle(color: fg, fontSize: 13.5, fontWeight: FontWeight.w500),
+            style: TextStyle(
+              color: fg,
+              fontSize: 13.5,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
       ],
@@ -161,9 +302,11 @@ class _SyncPageState extends State<SyncPage> {
                   children: [
                     if (busy) const LinearProgressIndicator(minHeight: 2),
                     Expanded(
-                      child: ListView(
+                      child: SingleChildScrollView(
                         padding: const EdgeInsets.all(16),
-                        children: [
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
                           if (account == null) ...[
                             Card(
                               child: Padding(
@@ -219,6 +362,20 @@ class _SyncPageState extends State<SyncPage> {
                               ),
                             ),
                             const SizedBox(height: 12),
+                            SegmentedButton<bool>(
+                              segments: const [
+                                ButtonSegment(value: false, label: Text('登录')),
+                                ButtonSegment(
+                                  value: true,
+                                  label: Text('注册新账号'),
+                                ),
+                              ],
+                              showSelectedIcon: false,
+                              selected: {register},
+                              onSelectionChanged: (v) =>
+                                  setState(() => register = v.first),
+                            ),
+                            const SizedBox(height: 12),
                             Card(
                               child: Padding(
                                 padding: const EdgeInsets.all(16),
@@ -245,9 +402,11 @@ class _SyncPageState extends State<SyncPage> {
                                     field(password, '账号密码', secret: true),
                                     field(
                                       phrase,
-                                      '同步口令（与桌面端一致）',
+                                      register ? '独立同步口令（至少 12 位）' : '同步口令',
                                       secret: true,
                                     ),
+                                    if (register)
+                                      field(repeat, '确认同步口令', secret: true),
                                     field(
                                       device,
                                       '设备名称（英文或数字）',
@@ -410,7 +569,7 @@ class _SyncPageState extends State<SyncPage> {
                                         ),
                                       ),
                                     ),
-                                    if (vault.pending)
+                                    if (vault.pending) ...[
                                       _banner(
                                         c,
                                         '本机有改动待上传',
@@ -419,6 +578,88 @@ class _SyncPageState extends State<SyncPage> {
                                         fg: c.warning,
                                         icon: Icons.pending_outlined,
                                       ),
+                                      const SizedBox(height: 10),
+                                      Container(
+                                        padding: const EdgeInsets.all(12),
+                                        decoration: BoxDecoration(
+                                          color: c.elevated,
+                                          borderRadius: const BorderRadius.all(
+                                            Radius.circular(10),
+                                          ),
+                                          border: Border.all(
+                                            color: c.borderSubtle,
+                                          ),
+                                        ),
+                                        child: Text(
+                                          vault.describeChanges(vault.changes),
+                                          style: TextStyle(
+                                            color: c.textSecondary,
+                                            fontSize: 13,
+                                            height: 1.45,
+                                          ),
+                                        ),
+                                      ),
+                                      const SizedBox(height: 10),
+                                      OutlinedButton.icon(
+                                        onPressed: busy
+                                            ? null
+                                            : exportDraftFile,
+                                        icon: const Icon(
+                                          Icons.file_upload_outlined,
+                                          size: 18,
+                                        ),
+                                        label: const Text('加密导出待上传修改'),
+                                      ),
+                                    ] else ...[
+                                      const SizedBox(height: 12),
+                                      FutureBuilder<String?>(
+                                        future: vault.archived(),
+                                        builder: (_, s) {
+                                          if (!s.hasData) {
+                                            return const SizedBox.shrink();
+                                          }
+                                          final drafts = List<String>.from(
+                                            jsonDecode(s.data!),
+                                          );
+                                          return Column(
+                                            crossAxisAlignment:
+                                                CrossAxisAlignment.stretch,
+                                            children: [
+                                              for (final (i, draft)
+                                                  in drafts.indexed)
+                                                Padding(
+                                                  padding:
+                                                      const EdgeInsets.only(
+                                                        bottom: 8,
+                                                      ),
+                                                  child: OutlinedButton.icon(
+                                                    onPressed: busy
+                                                        ? null
+                                                        : () => recover(
+                                                            content: draft,
+                                                          ),
+                                                    icon: const Icon(
+                                                      Icons.history_rounded,
+                                                      size: 18,
+                                                    ),
+                                                    label: Text(
+                                                      '查看本机离线副本 ${i + 1}',
+                                                    ),
+                                                  ),
+                                                ),
+                                            ],
+                                          );
+                                        },
+                                      ),
+                                      OutlinedButton.icon(
+                                        onPressed: busy ? null : () => recover(),
+                                        icon: const Icon(
+                                          Icons.file_download_outlined,
+                                          size: 18,
+                                        ),
+                                        label: const Text('导入加密离线修改'),
+                                      ),
+                                    ],
                                   ],
                                 ),
                               ),
@@ -449,7 +690,11 @@ class _SyncPageState extends State<SyncPage> {
                             child: FilledButton.icon(
                               onPressed: busy ? null : () => run(),
                               icon: const Icon(Icons.sync_rounded, size: 19),
-                              label: Text(account == null ? '登录并同步' : '立即同步'),
+                              label: Text(
+                                account == null
+                                    ? (register ? '注册并初始化加密工作区' : '登录并同步')
+                                    : '立即同步',
+                              ),
                             ),
                           ),
                           if (account != null) ...[
@@ -475,6 +720,7 @@ class _SyncPageState extends State<SyncPage> {
                             ),
                           ],
                         ],
+                        ),
                       ),
                     ),
                   ],

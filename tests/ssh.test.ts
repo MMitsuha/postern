@@ -13,6 +13,7 @@ let dimensions = { cols: 0, rows: 0 }
 let latestConnection: Connection | undefined
 let remoteForwardCancels = 0
 let shellRequests = 0
+const environmentRequests=new Map<string,string>()
 beforeAll(async () => {
   const key = utils.generateKeyPairSync('ed25519')
   echo = createServer(socket => socket.pipe(socket))
@@ -39,6 +40,7 @@ beforeAll(async () => {
       })
       client.on('session', accept => {
         const session = accept()
+        session.on('env',(accept,_reject,info)=>{environmentRequests.set(info.key,info.val);accept?.()})
         session.on('pty', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('window-change', (accept, _reject, info) => { dimensions = { cols: info.cols, rows: info.rows }; accept?.() })
         session.on('exec', (accept, _reject, { command }) => {
@@ -89,6 +91,53 @@ function harness(confirm: () => Promise<boolean> = async () => true) {
   const input = { sessionId: crypto.randomUUID(), hostId: 'local', password: 'test-password', cols: 100, rows: 30 }
   return { service, store, events, input }
 }
+it.each(['http','socks5'] as const)('uses the %s proxy for an actual SSH session and its SFTP channel', async kind=>{
+  const {service,store,input}=harness()
+  let routed=false
+  const proxy=createServer(socket=>{
+    socket.on('error',()=>{})
+    function forward() {
+      routed=true
+      const remote=connect(port,'127.0.0.1',()=>{
+        socket.write(kind==='http'?'HTTP/1.1 200 OK\r\n\r\n':Buffer.from([5,0,0,1,127,0,0,1,0,1]))
+        socket.pipe(remote).pipe(socket)
+      })
+      socket.on('close',()=>remote.destroy())
+      remote.on('error',()=>socket.destroy())
+    }
+    if(kind==='http') socket.once('data',forward)
+    else socket.once('data',()=>{socket.write(Buffer.from([5,0]));socket.once('data',forward)})
+  })
+  await new Promise<void>(resolve=>proxy.listen(0,'127.0.0.1',resolve))
+  store.workspace.hosts[0].proxy={kind,address:'127.0.0.1',port:(proxy.address() as AddressInfo).port,user:''}
+  try {
+    await service.connect(input)
+    expect(routed).toBe(true)
+    expect((await service.listFiles(input.sessionId,'/'))[0].name).toBe('fixture.txt')
+  } finally {service.closeAll();proxy.close()}
+})
+
+it('checks the host key before handing a FIDO2 terminal to system OpenSSH',async()=>{
+  const {store,input}=harness()
+  store.workspace.hosts[0].transport='fido2'
+  const seen:string[]=[]
+  const service=new SSHService(store,()=>{},async()=>{seen.push('trust');return true},{
+    pick:async()=>{seen.push('pick');return '/tmp/fixture-sk'},
+    open:(_,program)=>{seen.push('open');expect(program.args).toContain('StrictHostKeyChecking=yes');program.cleanup?.()}
+  })
+  await service.connect(input)
+  expect(seen).toEqual(['trust','pick','open'])
+  expect(service.activeCount).toBe(0)
+})
+
+it('sends environment variables as SSH requests to the target shell',async()=>{
+  const {service,input,store}=harness()
+  store.workspace.hosts[0].environment='LANG=C\nPOSTERN_FIXTURE=one two'
+  try {
+    await service.connect(input)
+    expect(environmentRequests.get('POSTERN_FIXTURE')).toBe('one two')
+  }finally{service.closeAll()}
+})
 async function until(check: () => boolean) { const start = Date.now(); while (!check()) { if (Date.now() - start > 5000) throw new Error('Condition not met'); await new Promise(resolve => setTimeout(resolve, 20)) } }
 async function freePort(): Promise<number> {
   const reserved = createServer()

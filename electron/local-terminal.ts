@@ -1,6 +1,7 @@
 import { accessSync, constants, statSync } from 'node:fs'
 import { basename, isAbsolute, win32 } from 'node:path'
 import { homedir, userInfo } from 'node:os'
+import type { NativeTerminal } from './native'
 import type { IPty } from 'node-pty'
 import type { SessionEvent } from '../src/shared/api'
 import type { LocalOpen, LocalProfile } from '../src/shared/local-terminal'
@@ -48,7 +49,7 @@ function discoverShells() {
 
 export class LocalTerminals {
   private readonly shells = discoverShells()
-  private readonly terms = new Map<string, { pty: IPty; shell: Shell }>()
+  private readonly terms = new Map<string, { pty: IPty; shell: NativeTerminal }>()
   constructor(private emit: (event: SessionEvent) => void) {}
 
   get profiles(): LocalProfile[] { return Array.from(this.shells.values(), ({ id, label }) => ({ id, label })) }
@@ -58,17 +59,21 @@ export class LocalTerminals {
     if (this.terms.has(sessionId)) throw new Error('此终端已打开。')
     const shell = this.shells.get(profileId)
     if (!shell) throw new Error('本机未找到所选 Shell。')
-    const env = { ...process.env }
+    this.openProcess({sessionId,cols,rows},shell)
+  }
+  openProcess({sessionId,cols,rows}: Pick<LocalOpen,'sessionId'|'cols'|'rows'>,shell:NativeTerminal) {
+    if (this.terms.has(sessionId)) throw new Error('此终端已打开。')
+    const env = { ...process.env, ...shell.env }
     for (const key of Object.keys(env)) {
       if (/^(POSTERN_|ELECTRON_|NODE_OPTIONS$|NODE_EXTRA_CA_CERTS$|VSCODE_INSPECTOR_OPTIONS$)/i.test(key)) delete env[key]
     }
-    if (process.platform !== 'win32') env.SHELL = shell.file
+    if ('id' in shell && process.platform !== 'win32') env.SHELL = shell.file
     env.TERM_PROGRAM = 'Postern'
     env.COLORTERM = 'truecolor'
     // Load the native module only on demand so SSH remains available if it fails.
     const { spawn } = require('node-pty') as typeof import('node-pty')
     const pty = spawn(shell.file, shell.args, { name: 'xterm-256color', cwd: homedir(), cols, rows, env })
-    const entry = { pty, shell }
+    const entry = { pty, shell: { ...shell, env:undefined } }
     this.terms.set(sessionId, entry)
     pty.onData(data => {
       if (this.terms.get(sessionId) === entry) this.emit({ type: 'data', sessionId, data })
@@ -76,6 +81,7 @@ export class LocalTerminals {
     pty.onExit(({ exitCode }) => {
       if (this.terms.get(sessionId) !== entry) return
       this.terms.delete(sessionId)
+      entry.shell.cleanup?.()
       this.emit({ type: 'closed', sessionId, exitCode })
     })
     this.emit({ type: 'ready', sessionId })
@@ -86,6 +92,7 @@ export class LocalTerminals {
     const entry = this.terms.get(id)
     if (!entry) return
     this.terms.delete(id)
+    entry.shell.cleanup?.()
     try { entry.pty.kill() } catch { /* process already exited */ }
   }
   closeAll() { for (const id of this.terms.keys()) this.disconnect(id) }

@@ -9,7 +9,7 @@ import { remoteAction, remoteInfo, replaceRemote } from './sftp-remote'
 import type { Transfers } from './transfers'
 
 type Route =
-  | { direction: 'upload'; from: null; to: SFTPWrapper }
+  | { direction: 'upload'; from: null; to: SFTPWrapper; endpoint?: string }
   | { direction: 'download'; from: SFTPWrapper; to: null; endpoint?: string }
   | { direction: 'copy'; from: SFTPWrapper; to: SFTPWrapper; targetSessionId: string }
 
@@ -87,7 +87,9 @@ async function copyFile(route: Route, source: string, path: string, existing: bo
       await writeRemoteStream(route.to, target, () => route.from.createReadStream(source), options)
     } else {
       await checkLocalDirectory(dirname(source))
-      await uploadFile(route.to, source, target, options)
+      if ((options.total ?? 0) >= 256 * 1024) {
+        await options.transfers.uploads.upload(route.endpoint ?? options.sessionId,route.to,source,path,target,options)
+      } else await uploadFile(route.to, source, target, options)
     }
   }
   if (!existing) return write(path)

@@ -12,6 +12,7 @@ import { ErrorBoundary } from './ErrorBoundary'
 import './styles.css'
 import './pages/tools.css'
 import './motion.css'
+import { LockGate } from './components/DeviceSettings'
 import { App } from './App'
 
 window.addEventListener('error', event => {
@@ -23,5 +24,5 @@ window.addEventListener('unhandledrejection', event => {
 })
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
-  <ErrorBoundary><App /></ErrorBoundary>
+  <ErrorBoundary><LockGate><App /></LockGate></ErrorBoundary>
 )

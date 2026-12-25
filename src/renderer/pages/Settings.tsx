@@ -2,6 +2,8 @@ import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 're
 import { uiFonts } from '../../shared/ui-fonts'
 import { isLightTerminalTheme, resolveTerminalTheme, terminalPresetMeta, terminalPresets } from '../../shared/terminal-theme'
 import './appearance.css'
+import { DesktopTools } from '../components/WorkspaceTools'
+import { DeviceSettings } from '../components/DeviceSettings'
 import { SyncSettings } from './SyncSettings'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import {
@@ -130,11 +132,19 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
     ...terminalPresetMeta,
     { id: 'custom', label: '自定义', tone: isLightTerminalTheme({ terminalTheme: 'custom', terminalColors: customColors }) ? 'light' : 'dark' }
   ]
+  const fixedShortcuts: Array<[string, string]> = [
+    ['快捷命令片段', mac ? '⌘ + Shift + S' : 'Ctrl + Shift + S'],
+    ['终端 AI', mac ? '⌘ + Shift + I' : 'Ctrl + Shift + I'],
+    ['立即锁定应用', mac ? '⌘ + Shift + L' : 'Ctrl + Shift + L'],
+    ['复制终端选区', mac ? '⌘ + C 或 ⌘ + Shift + C' : 'Ctrl + Shift + C'],
+    ['页面后退 / 前进（焦点不在终端）', 'Alt + ← / →']
+  ]
   const shortcuts: Array<[string, string]> = [
     ['命令面板', mac ? '⌘ + Shift + P' : 'Ctrl + Shift + P'],
     ['快速连接', mac ? '⌘ + T' : 'Ctrl + Shift + T'],
     ['本地终端', mac ? '⌘ + ⌥ + T' : 'Ctrl + Alt + T'],
     ['快捷命令片段', mac ? '⌘ + Shift + S' : 'Ctrl + Shift + S'],
+    ['终端 AI', mac ? '⌘ + Shift + I' : 'Ctrl + Shift + I'],
     ['新建主机', mac ? '⌘ + N' : 'Ctrl + Shift + N'],
     ['查找主机', mac ? '⌘ + K' : 'Ctrl + Shift + K'],
     ['查找终端内容', mac ? '⌘ + F' : 'Ctrl + Shift + F'],
@@ -249,6 +259,7 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       </div>
     </section>
 
+    {isDesktop && <DeviceSettings />}
     {isDesktop && <SyncSettings unsaved={changed || busy} onSyncBusy={setSyncBusy} update={next => {
       update(next)
       window.dispatchEvent(new Event('postern:known-hosts-changed'))
@@ -271,13 +282,14 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
       </div>
     </section>
 
+    {isDesktop && <DesktopTools mac={mac} />}
+
     <section className="settings-section">
-      <SectionLabel icon={<Keyboard size={17} />} title="快捷键" description={mac ? 'macOS 快捷键。' : '在终端获得焦点时同样可用。'} />
+      <SectionLabel icon={<Keyboard size={17} />} title={isDesktop ? '更多快捷键' : '快捷键'} description={isDesktop ? '终端内与导航固定快捷键，不参与自定义配置。' : mac ? 'macOS 快捷键。' : '在终端获得焦点时同样可用。'} />
       <div className="settings-content shortcut-list">
-        {shortcuts.map(([label, keys]) => <div key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
+        {(isDesktop ? fixedShortcuts : shortcuts).map(([label, keys]) => <div key={label}><span>{label}</span><kbd>{keys}</kbd></div>)}
       </div>
     </section>
-
     {!secureStorage && isDesktop && <p className="form-error" role="status">系统密钥库不可用，无法保存凭据。</p>}
     <div className="settings-about"><span className="brand">Postern<span className="brand-dot">.</span></span><span>v{version}</span></div>
     <Presence>{forgetting && <Modal title="移除信任的服务器？" subtitle={`${forgetting.host} 的指纹将被删除；下次连接会重新核对。`} onClose={() => setForgetting(null)}><div className="modal-actions"><Button onClick={() => setForgetting(null)}>取消</Button><Button variant="danger" onClick={() => void forget()}>移除指纹</Button></div></Modal>}</Presence>

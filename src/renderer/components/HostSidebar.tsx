@@ -1,3 +1,4 @@
+import { ancestors } from '../../shared/groups'
 import { useMemo, useState, type RefObject, type MouseEvent, type KeyboardEvent } from 'react'
 import { ArrowUpRight, ChevronRight, CornerDownRight, Folder, Plus, Search, Star, X } from 'lucide-react'
 import type { Host } from '../../shared/schema'
@@ -31,11 +32,12 @@ function groupHosts(hosts: Host[]) {
   const groups = new Map<string, Host[]>()
   for (const host of hosts) {
     const name = host.group || '未分组'
+    for (const path of ancestors(name)) if (!groups.has(path)) groups.set(path, [])
     const members = groups.get(name)
     if (members) members.push(host)
     else groups.set(name, [host])
   }
-  return Array.from(groups, ([name, members]) => ({ name, members }))
+  return Array.from(groups, ([name, members]) => ({ name, members })).sort((a,b) => a.name.localeCompare(b.name, 'zh-CN'))
 }
 
 export function HostSidebar({
@@ -49,7 +51,7 @@ export function HostSidebar({
     if (!query) return groups
     return groups.map(({ name, members }) => ({
       name,
-      members: members.filter(host => `${host.name} ${host.address} ${host.username}`.toLowerCase().includes(query))
+      members: members.filter(host => `${host.name} ${host.address} ${host.username} ${host.group} ${host.tags?.join(' ') ?? ''}`.toLowerCase().includes(query))
     })).filter(group => group.members.length > 0)
   }, [groups, query])
   const motionKeys = useMemo(() => visibleGroups.map(({ name, members }) =>
@@ -108,13 +110,15 @@ export function HostSidebar({
       </div>
       <div className="host-tree" ref={hostsRef}>
         {visibleGroups.map(({ name, members }) => {
+          const parents = ancestors(name).slice(0, -1)
+          if (!query && parents.some(path => collapsed.has(path))) return null
           const isCollapsed = collapsed.has(name) && !query
           const online = members.filter(host => connectedHostIds.has(host.id)).length
-          return <section className="host-group" key={name}>
+          return <section className="host-group" key={name} style={parents.length ? { paddingLeft: Math.min(4, parents.length) * 12 } : undefined}>
             <button className="host-group-label" aria-expanded={!isCollapsed} onClick={() => toggleGroup(name)}>
               <ChevronRight size={13} className="group-chevron" aria-hidden="true" />
               <Folder size={14} className="group-folder" aria-hidden="true" />
-              <span className="host-group-name">{name}</span>
+              <span className="host-group-name" title={name}>{query ? name : name.split('/').at(-1) || name}</span>
               {online > 0 && <i className="group-online" aria-hidden="true" />}
               <span className="host-group-count">{members.length}</span>
             </button>

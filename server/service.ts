@@ -1,3 +1,4 @@
+import { liveSockets } from './live'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { syncCredentialsSchema } from '../src/shared/sync-auth'
 import { deviceNameSchema, documentLimit, revisionQuerySchema, syncRequestSchema } from '../src/shared/sync-protocol'
@@ -103,6 +104,19 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
 
     switch (path) {
       // Negotiate at the existing sign-in endpoint, without retrying passwords or registrations.
+      case '/v2/team': {
+        authenticate()
+        if (reading >= 8) throw new RequestError(429, '团队服务繁忙。', 1)
+        reading++
+        try {
+          const body = await readJson(request, documentLimit)
+          const result = store.teams.run(authenticate(), body)
+          if (body && typeof body === 'object' && 'op' in body && ['control', 'stop', 'member', 'delete'].includes(String(body.op))) {
+            live.wake()
+          }
+          return send(response, 200, result)
+        } finally { reading-- }
+      }
       case '/v1/login': case '/v1/register': {
         const ip = clientAddress(request, config.trustProxy)
         const payload = await readJson(request, 8192)
@@ -202,6 +216,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
         const actor = authenticate()
         accounts.revoke(actor.user, actor.sessionId)
         notifications.wake(actor.user, actor.sessionId)
+        live.wake()
         safeAudit({
           user: actor.user,
           actorName: actor.username,
@@ -260,6 +275,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
       else send(response, status, { error: message }, headers)
     })
   })
+  const live = liveSockets(server, store)
   server.maxConnections = config.maxConnections
 
   server.once('close', () => {
@@ -271,6 +287,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
       clearTimeout(forceCloseTimer)
       forceCloseTimer = undefined
     }
+    live.close()
     logger.info('server.closed')
   })
 
@@ -282,6 +299,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
       clearInterval(maintenanceTimer)
       maintenanceTimer = undefined
     }
+    live.close()
     server.close()
     notifications.close()
     // Browsers can keep speculative connections without an HTTP request. Drain

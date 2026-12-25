@@ -5,7 +5,7 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
 npm run ci:install
-npm run build
+if [ "${GITLAB_CI:-}" != true ]; then npm run build; fi
 npx electron-builder --linux AppImage deb --publish never
 
 appimage=$(find release -maxdepth 1 -type f -name '*.AppImage' | head -1)

@@ -1,3 +1,4 @@
+import {validDirectory} from '../shared/shell'
 import { z } from 'zod'
 import { gatewayRoute, matchesRoute } from '../shared/connection-route'
 import { maxChainLength, sameConnectionTarget, type Host } from '../shared/schema'
@@ -12,10 +13,16 @@ export const restorePreference = 'postern.restore-tabs'
 const index = z.number().int().min(0).max(19)
 const direction = z.enum(['rows', 'columns'])
 const branch = z.strictObject({ direction, ratio: z.number().gt(0).lt(1) })
+export const launchSchema=z.strictObject({
+  cwd:z.string().refine(s=>!s||validDirectory(s),'请使用绝对目录路径'),
+  command:z.string().max(2000).regex(/^[^\p{Cc}\p{Cf}]*$/u,'仅支持单行启动命令'),
+  shell:z.enum(['Bash','Zsh','Fish','PowerShell'])
+}).refine(v=>!v.cwd||v.shell==='PowerShell'||v.cwd.startsWith('/'),'请为 Windows 目录选择 PowerShell。')
+export type LaunchConfig=z.infer<typeof launchSchema>
 const layoutFields = {
-  tabs: z.array(z.union([z.strictObject({ local: profileIdSchema }), z.strictObject({
+  tabs: z.array(z.union([z.strictObject({ local: profileIdSchema,launch:launchSchema.optional() }), z.strictObject({
     hostId: z.string().min(1).max(100), target: z.string().regex(/^[0-9a-f]{64}$/),
-    tool: z.enum(['files', 'forwards']).optional()
+    launch:launchSchema.optional(), tool: z.enum(['files', 'forwards']).optional()
   })])).max(20),
   active: index.optional()
 }
@@ -56,7 +63,8 @@ async function signature(host: Host, byId: Map<string, Host>) {
   while (current) {
     if (current.routeReview || chain.length >= maxChainLength) return
     const { address, port, username, identityId, proxyJumpId, agentForward, startupCommand } = current
-    chain.push([address, port, username, identityId, proxyJumpId, agentForward, startupCommand])
+    chain.push([address, port, username, identityId, proxyJumpId, agentForward, startupCommand,
+      ...(current.proxy || current.transport || current.retryNetwork ? [current.proxy, current.transport, current.retryNetwork] : []),...(current.environment?[current.environment]:[])])
     if (!proxyJumpId) break
     current = byId.get(proxyJumpId)
     if (!current) return
@@ -66,14 +74,16 @@ async function signature(host: Host, byId: Map<string, Host>) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export async function captureLayout(sessions: Session[], hosts: Host[], active: string, split: SplitLayout | null) {
+export async function captureLayout(sessions: Session[], hosts: Host[], active: string, split: SplitLayout | null, launches:Record<string,LaunchConfig>={}) {
   const byId = new Map(hosts.map(host => [host.id, host]))
   const entries = await Promise.all(sessions.map(async session => {
-    if (session.host.local) return { id: session.id, tab: { local: session.host.local.id } }
+    const launch=launches[session.id]
+    const options=launch&&(launch.cwd||launch.command.trim())?{launch:launchSchema.parse(launch)}:{}
+    if (session.host.local) return { id: session.id, tab: { local: session.host.local.id,...options } }
     const host = byId.get(session.host.id)
     if (session.host.temporary || !host || !matchesRoute(session.host, session.route, hosts)) return
     const target = await signature(host, byId)
-    if (target) return { id: session.id, tab: { hostId: host.id, target, tool: session.tool } }
+    if (target) return { id: session.id, tab: { hostId: host.id, target, tool: session.tool,...options } }
   }))
   const saved = entries.filter(item => item !== undefined)
   if (!saved.length) return null
@@ -97,13 +107,14 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
   const { tabs, active } = parsed.data
   const byId = new Map(hosts.map(host => [host.id, host]))
   const rows = await Promise.all(tabs.map(async (tab): Promise<Session | undefined> => {
+    const launch=tab.launch?{launch:tab.launch}:{}
     if ('local' in tab) {
       const profile = profiles.find(item => item.id === tab.local)
-      return profile ? { id: crypto.randomUUID(), host: localHost(profile), status: 'restored' } : undefined
+      return profile ? { id: crypto.randomUUID(), host: localHost(profile),...launch, status: 'restored' } : undefined
     }
     const host = byId.get(tab.hostId)
     if (!host || await signature(host, byId) !== tab.target) return
-    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool, status: 'restored' }
+    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool,...launch,status: 'restored' }
   }))
   const sessions = rows.filter(item => item !== undefined)
   const saved = parsed.data
@@ -119,6 +130,6 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
 
 export function canResumeTogether(session: Session, hosts: Host[]) {
   const host = session.host
-  if (session.status !== 'restored' || host.temporary || host.routeReview || !host.identityId || host.proxyJumpId || host.agentForward || host.startupCommand.trim()) return false
+  if (session.status !== 'restored' || host.temporary || host.transport || host.routeReview || !host.identityId || host.proxyJumpId || host.agentForward || host.startupCommand.trim()) return false
   return hosts.some(item => item.id === host.id && sameConnectionTarget(item, host))
 }

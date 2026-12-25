@@ -48,14 +48,14 @@ export function registerSftp(handle: Register, window: () => BrowserWindow, ssh:
     if (result.canceled || !result.filePaths.length) return cancelled
     if (result.filePaths.length > maxFileSelection) throw new Error('单次最多选择 ' + maxFileSelection + ' 项。')
     const paths = await Promise.all(result.filePaths.map(canonicalParent))
-    return transferFiles(transfers, input.sessionId, { direction: 'upload', from: null, to }, paths, input.path, input.conflict)
+    return transferFiles(transfers, input.sessionId, { direction: 'upload', from: null, to, endpoint:ssh.transferScope(input.sessionId) }, paths, input.path, input.conflict)
   })
   handle('sftp:drop', pathInput.extend({
     conflict, sources: z.array(z.string().max(32768).refine(isAbsolute)).min(1).max(maxFileSelection)
   }), async input => {
     const to = await ssh.getSftp(input.sessionId)
     const paths = await Promise.all(input.sources.map(canonicalParent))
-    return transferFiles(transfers, input.sessionId, { direction: 'upload', from: null, to }, paths, input.path, input.conflict)
+    return transferFiles(transfers, input.sessionId, { direction: 'upload', from: null, to, endpoint:ssh.transferScope(input.sessionId) }, paths, input.path, input.conflict)
   })
   handle('sftp:upload-local', pathInput.extend({
     conflict, local, names: z.array(z.string().min(1).max(255)).min(1).max(maxFileSelection)
@@ -63,12 +63,11 @@ export function registerSftp(handle: Register, window: () => BrowserWindow, ssh:
     const to = await ssh.getSftp(input.sessionId)
     const directory = await folders.directory(to, input.local)
     const paths = input.names.map(name => localChild(directory, name))
-    return transferFiles(transfers, input.sessionId, { direction: 'upload', from: null, to }, paths, input.path, input.conflict)
+    return transferFiles(transfers, input.sessionId, { direction: 'upload', from: null, to, endpoint:ssh.transferScope(input.sessionId) }, paths, input.path, input.conflict)
   })
   handle('sftp:download', pathsInput.extend({ conflict, local: local.optional() }), async input => {
     const from = await ssh.getSftp(input.sessionId)
-    const host = ssh.describe(input.sessionId)
-    const endpoint = host && JSON.stringify([host.address, host.port, host.username, host.proxyJumpId])
+    const endpoint = ssh.transferScope(input.sessionId)
     const route = { direction: 'download' as const, from, to: null, endpoint }
     let destination: string
     if (input.local) destination = await folders.directory(from, input.local)

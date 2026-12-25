@@ -1,3 +1,4 @@
+import {lifetime,type TransferIndex} from './transfer-index'
 import { createHash, randomUUID } from 'node:crypto'
 import { constants, lstatSync, unlinkSync, type Stats } from 'node:fs'
 import { lstat, open, type FileHandle } from 'node:fs/promises'
@@ -62,7 +63,7 @@ async function digest(file: FileHandle, bytes: number, options?: TransferOptions
 // when timestamps are uncertain; otherwise check four distributed windows.
 async function matches(sftp: SFTPWrapper, source: string, file: FileHandle, part: Part, info: RemoteStats, options: TransferOptions) {
   if (part.revision !== revision(info) || part.bytes !== (await file.stat()).size) return false
-  if (await digest(file, part.bytes, options) !== part.digest) return false
+  if (part.digest && await digest(file, part.bytes, options) !== part.digest) return false
   const sample = 64 * 1024
   const full = part.bytes <= 1024 * 1024 || part.uncertainTime
   const length = full ? part.bytes : sample
@@ -85,6 +86,26 @@ async function matches(sftp: SFTPWrapper, source: string, file: FileHandle, part
 export class DownloadCache {
   private pending = new Map<string, Part>()
   private generation = 0
+  constructor(private index?:TransferIndex){
+    for(const record of index?.list()??[]){
+      if(!record.local)continue
+      const {key,path,local,expires}=record
+      const part:Part={...local,path,uncertainTime:true,bytes:0,digest:''}
+      try{
+        const stat=lstatSync(path)
+        if(identity(stat)!==part.identity || dirname(path)!==dirname(JSON.parse(key)[2]))throw new Error()
+        if(expires<=Date.now()||!stat.size){remove(part);throw new Error()}
+        part.bytes=stat.size
+        downloadParts.add(path)
+        this.pending.set(key,part)
+        part.timer=setTimeout(()=>this.discard(key),expires-Date.now()).unref()
+      }catch{index?.drop(key,path)}
+    }
+  }
+  private remember(key:string,part:Part){
+    const {identity,destination,revision,path}=part
+    this.index?.put({key,path,expires:Date.now()+lifetime,local:{identity,destination,revision}})
+  }
 
   private take(key: string) {
     const part = this.pending.get(key)
@@ -97,7 +118,7 @@ export class DownloadCache {
 
   private discard(key: string) {
     const part = this.take(key)
-    if (part) remove(part)
+    if (part) {this.index?.drop(key,part.path);remove(part)}
   }
 
   clear() {
@@ -120,9 +141,9 @@ export class DownloadCache {
         if (identity(await lstat(old.path)) !== old.identity) throw new Error('本地断点已变化。')
         file = await open(old.path, constants.O_RDWR | constants.O_NOFOLLOW | constants.O_NONBLOCK)
         if (identity(await file.stat()) !== old.identity) throw new Error('本地断点已变化。')
-        if (await matches(sftp, source, file, old, info, options)) part = old
+        if (old.bytes < info.size && await matches(sftp, source, file, old, info, options)) part = old
       } finally {
-        if (!part) { await file?.close(); remove(old) }
+        if (!part) { await file?.close(); this.index?.drop(key,old.path); remove(old) }
       }
     }
     if (!part || !file) {
@@ -133,6 +154,7 @@ export class DownloadCache {
       downloadParts.add(path)
     }
     const active = part
+    this.remember(key,active)
     try {
       await downloadFile(sftp, source, target, {
         ...options, overwrite,
@@ -145,6 +167,7 @@ export class DownloadCache {
           }
         } }
       })
+      this.index?.drop(key,active.path)
       downloadParts.delete(active.path)
     } catch (error) {
       await file.close()
@@ -164,14 +187,15 @@ export class DownloadCache {
             this.discard(key)
             if (this.pending.size >= 10) this.discard(this.pending.keys().next().value!)
             const discard = () => { if (this.pending.get(key) === active) this.discard(key) }
-            active.timer = setTimeout(discard, 30 * 60 * 1000).unref()
+            this.remember(key,active)
+            active.timer = setTimeout(discard, this.index?lifetime:30 * 60 * 1000).unref()
             this.pending.set(key, active)
             options.onDiscard?.(discard)
             retained = true
           }
         }
       } catch { /* A checkpoint is optional; report the original transfer failure. */ }
-      if (!retained) remove(active)
+      if (!retained) {this.index?.drop(key,active.path);remove(active)}
       throw error
     } finally { await file.close() }
   }

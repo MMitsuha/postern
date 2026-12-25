@@ -1,3 +1,4 @@
+import { inheritHost } from './groups'
 import { z } from 'zod'
 import { hostSchema, workspaceSchema, type Host, type Workspace } from './schema'
 
@@ -19,7 +20,7 @@ export function checkSelection(current: Host[], hosts: Host[]) {
   const selected = new Set<string>()
   for (const original of hosts) {
     const host = byId.get(original.id)
-    if (!host || selected.has(original.id) || Object.keys(hostSchema.shape).some(k => host[k as keyof Host] !== original[k as keyof Host])) {
+    if (!host || selected.has(original.id) || Object.keys(hostSchema.shape).some(k => JSON.stringify(host[k as keyof Host]) !== JSON.stringify(original[k as keyof Host]))) {
       throw new Error(`主机“${original.name}”已更改或移除，请重新选择。`)
     }
     selected.add(original.id)
@@ -39,7 +40,7 @@ export function applyHostBatch(workspace: Workspace, originals: Host[], action: 
     return
   }
   const patch = changes.parse(action.changes)
-  const hosts = workspace.hosts.map(h => selected.has(h.id) ? { ...h, ...patch } : h)
+  const hosts = workspace.hosts.map(h => selected.has(h.id) ? inheritHost({ ...h, ...patch, ...(h.inherit && { inherit: h.inherit.filter(k => !Object.hasOwn(patch, k)) }) }, workspace.groups) : h)
   const valid = workspaceSchema.safeParse({ ...workspace, hosts })
   if (!valid.success) throw new Error(valid.error.issues[0].message)
   workspace.hosts = valid.data.hosts

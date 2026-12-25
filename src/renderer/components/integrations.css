@@ -1,0 +1,137 @@
+/* ==========================================================================
+   Integrations, Team Workspace, Workspace Tools & Collaboration Strip
+   Consumes only Postern Vault semantic tokens (see styles.css).
+   ========================================================================== */
+
+.tools-trigger {
+  width: auto;
+  min-width: max-content;
+  margin-inline: 8px 0;
+  padding: 0 11px;
+  flex: none;
+  gap: 6px;
+  -webkit-app-region: no-drag;
+}
+
+.integrations {
+  padding-bottom: 24px;
+}
+
+.integrations fieldset {
+  padding: 0;
+  margin: 0;
+  border: 0;
+  min-width: 0;
+}
+
+.integrations .segmented button {
+  white-space: nowrap;
+  flex: 1;
+}
+
+.tool-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+
+.tool-row {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.tool-row > select,
+.tool-row > input,
+.tool-title {
+  flex: 1;
+  width: auto;
+  min-width: 115px;
+  max-width: 100%;
+}
+
+.tool-title {
+  display: grid;
+  gap: 4px;
+  overflow-wrap: anywhere;
+}
+
+.tool-title strong {
+  color: var(--text-primary);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+.tool-title small {
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tool-list,
+.team-panel,
+.tool-section {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  min-width: 0;
+}
+
+.tool-list {
+  overflow: auto;
+  max-height: 235px;
+}
+
+.tool-section {
+  padding: 14px;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.tool-section > strong {
+  color: var(--text-primary);
+  font-size: 13.5px;
+  font-weight: 600;
+}
+
+.tool-section > small {
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.tool-section summary {
+  cursor: pointer;
+  color: var(--accent-text);
+  font-size: 13px;
+  font-weight: 550;
+  padding: 4px 0;
+}
+
+.tool-section details .check-label {
+  margin-top: 8px;
+}
+
+.live-strip {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 6px 14px;
+  border-bottom: 1px solid var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+  font-size: 12px;
+  font-weight: 500;
+}
+
+.live-strip .btn {
+  margin-left: auto;
+  min-height: 28px;
+  height: 28px;
+  padding: 3px 10px;
+  font-size: 12px;
+}

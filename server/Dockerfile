@@ -18,6 +18,7 @@ ENV NODE_ENV=production \
     MYSSH_SYNC_DIR=/var/lib/postern-sync
 WORKDIR /app
 COPY --from=build /build/.cache/sync-server/sync.mjs ./
+COPY --from=build /build/node_modules/ws/LICENSE ./licenses/ws.txt
 COPY --from=build /build/node_modules/zod/LICENSE ./licenses/zod.txt
 COPY LICENSE ./LICENSE
 RUN install -d -m 0700 -o node -g node "$MYSSH_SYNC_DIR"

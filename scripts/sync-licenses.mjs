@@ -1,30 +1,32 @@
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises'
+import { mkdir, readFile, readdir, rm, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { discoverProductionPackages, discoverRendererPackages } from './license-lib.mjs'
 
 const root = fileURLToPath(new URL('../', import.meta.url))
 const output = join(root, '.cache', 'postern-licenses')
-const bundledPackages = [...new Set([...await discoverRendererPackages(root), ...await discoverProductionPackages(root)])].sort()
+const rendererPaths = (await discoverRendererPackages(root)).map(name => 'node_modules/' + name)
+const bundledPackages = [...new Set([...rendererPaths, ...await discoverProductionPackages(root)])].sort()
 
-async function installedNotice(name) {
-  const directory = join(root, 'node_modules', ...name.split('/'))
-  const metadata = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
-  let license
-  for (const filename of ['LICENSE', 'LICENSE.txt', 'LICENSE.md', 'LICENCE']) {
-    try {
-      license = await readFile(join(directory, filename), 'utf8')
-      break
-    } catch (error) {
-      if (error.code !== 'ENOENT') throw error
-    }
-  }
-  if (!license?.trim()) throw new Error(`${name}@${metadata.version} 缺少再分发所需的许可文本。`)
-  return { name, version: metadata.version, license: metadata.license, text: license.trim() }
+async function installedNotice(path) {
+  const directory = join(root, path)
+  const { name, version, license: licenseId } = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8'))
+  // Use the spelling present on disk, including packages shipping license.md on Linux.
+  const files = await readdir(directory)
+  const filename = ['license', 'license.txt', 'license.md', 'licence', 'licence.txt', 'licence.md']
+    .map(candidate => files.find(file => file.toLowerCase() === candidate))
+    .find(Boolean)
+  const license = filename && await readFile(join(directory, filename), 'utf8')
+  if (!license?.trim()) throw new Error(`${name}@${version} 缺少再分发所需的许可文本。`)
+  return { name, version, license: licenseId, text: license.trim() }
 }
 
-const entries = []
-for (const name of bundledPackages) entries.push(await installedNotice(name))
+const versions = new Map()
+for (const path of bundledPackages) {
+  const entry = await installedNotice(path)
+  versions.set(entry.name + '@' + entry.version, entry)
+}
+const entries = [...versions.values()]
 const project = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'))
 entries.push({ name: 'Postern', version: project.version, license: project.license, text: (await readFile(join(root, 'LICENSE'), 'utf8')).trim() })
 
@@ -33,7 +35,8 @@ await mkdir(output, { recursive: true })
 const combined = entries.map(entry => `${entry.name}@${entry.version}\nLicense: ${typeof entry.license === 'string' ? entry.license : JSON.stringify(entry.license)}\n\n${entry.text}`).join('\n\n' + '='.repeat(78) + '\n\n') + '\n'
 await writeFile(join(output, 'THIRD_PARTY_NOTICES.txt'), combined)
 for (const entry of entries) {
-  const filename = entry.name.replace(/^@/, '').replaceAll('/', '-') + '.txt'
+  const multi = entries.some(other => other !== entry && other.name === entry.name)
+  const filename = entry.name.replace(/^@/, '').replaceAll('/', '-') + (multi ? '-' + entry.version : '') + '.txt'
   await writeFile(join(output, filename), `${entry.name}@${entry.version}\n\n${entry.text}\n`)
 }
-console.log(`Generated license notices for ${bundledPackages.length} bundled third-party packages.`)
+console.log(`Generated license notices for ${versions.size} bundled third-party packages.`)

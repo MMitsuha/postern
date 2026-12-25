@@ -2,6 +2,51 @@
    SFTP Dual-Pane Workbench, Remote Code Editor & Transfer Queue
    ========================================================================== */
 
+.sftp-diff {
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-surface);
+  overflow: hidden;
+}
+
+.sftp-diff header {
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border-subtle);
+  background: var(--bg-rail);
+  color: var(--text-muted);
+  font-size: 12px;
+  font-weight: 550;
+}
+
+.sftp-diff pre {
+  max-height: 260px;
+  overflow: auto;
+  margin: 0;
+  padding: 6px 0;
+  background: var(--bg-elevated);
+  color: var(--text-secondary);
+  font-family: var(--font-mono);
+  font-size: 12px;
+  line-height: 1.6;
+  tab-size: 4;
+}
+
+.sftp-diff pre span {
+  display: block;
+  min-width: max-content;
+  padding: 0 12px;
+}
+
+.sftp-diff .addition {
+  background: var(--success-soft);
+  color: var(--success);
+}
+
+.sftp-diff .removal {
+  background: var(--danger-soft);
+  color: var(--danger);
+}
+
 .files-page {
   container-type: inline-size;
 }

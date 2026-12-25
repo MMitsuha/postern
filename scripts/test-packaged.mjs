@@ -38,6 +38,12 @@ try {
   await run('smoke.mjs')
   await run('motion.mjs')
   await run('features.mjs')
+  if (process.argv.includes('--extended')) {
+    await run('workspace-smoke.mjs')
+    if (process.platform !== 'win32') await run('terminal-smoke.mjs')
+    await run('sync-smoke.mjs')
+    await run('integrations-smoke.mjs')
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error)
   process.exitCode = 1

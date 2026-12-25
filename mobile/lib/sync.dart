@@ -4,6 +4,7 @@ import 'dart:isolate';
 import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
+import 'package:crypto/crypto.dart' as hash;
 
 import 'hosts.dart';
 import 'workspace.dart';
@@ -69,7 +70,7 @@ String syncEndpoint(String text) {
 
 class _Conflict implements Exception {}
 
-Future<Json?> _request(
+Future<dynamic> _request(
   String endpoint,
   String path,
   Json body, {
@@ -77,7 +78,7 @@ Future<Json?> _request(
   String? device,
 }) async {
   final client = HttpClient();
-  Future<Json?> run() async {
+  Future<dynamic> run() async {
     final bytes = utf8.encode(jsonEncode(body));
     if (bytes.length > _limit) throw const SyncError('同步配置超过 20 MB。');
     final request = await client.postUrl(
@@ -90,6 +91,7 @@ Future<Json?> _request(
     request.add(bytes);
     final response = await request.close();
     switch (response.statusCode) {
+      case 201:
       case 200:
         break;
       case 204:
@@ -98,7 +100,13 @@ Future<Json?> _request(
       case 401:
         if (token == null) throw const SyncError('账号或密码不正确，或账号已停用。');
         throw const Revoked();
+      case 403:
+        throw SyncError(path == '/v1/register' ? '服务器未开放注册。' : '无权执行此操作。');
+      case 404:
+        if (path == '/v2/team') throw const SyncError('团队条目或版本已失效，请刷新。');
+        throw const SyncError('找不到同步服务接口。');
       case 409:
+        if (path == '/v1/register') throw const SyncError('账号已存在，请直接登录。');
         if (path == '/v2/push') throw _Conflict();
         throw const SyncError('同步版本冲突，请刷新后重试。');
       case 429:
@@ -114,7 +122,7 @@ Future<Json?> _request(
       }
       data.add(chunk);
     }
-    return jsonDecode(utf8.decode(data.takeBytes())) as Json;
+    return jsonDecode(utf8.decode(data.takeBytes()));
   }
 
   try {
@@ -137,6 +145,7 @@ class SyncAccount {
   final Uint8List _key;
   final int revision;
   final Workspace base;
+  final String workspaceId;
 
   SyncAccount._(
     this.endpoint,
@@ -146,6 +155,7 @@ class SyncAccount {
     this._key,
     this.revision,
     this.base,
+    this.workspaceId,
   );
 
   factory SyncAccount.restore(Json data) => SyncAccount._(
@@ -156,6 +166,7 @@ class SyncAccount {
     base64Decode(data['key']),
     data['revision'],
     Workspace(data['base']),
+    data['workspaceId'] ?? '',
   );
 
   Json toMap() => {
@@ -166,6 +177,7 @@ class SyncAccount {
     'key': base64Encode(_key),
     'revision': revision,
     'base': base.document,
+    'workspaceId': workspaceId,
   };
 
   static Future<SyncAccount> login({
@@ -174,6 +186,7 @@ class SyncAccount {
     required String password,
     required String phrase,
     required String device,
+    bool register = false,
   }) async {
     final endpoint = syncEndpoint(server);
     if (username.trim().isEmpty ||
@@ -188,10 +201,15 @@ class SyncAccount {
     if (!RegExp(r'^[ -~]{1,100}$').hasMatch(device.trim())) {
       throw const SyncError('设备名称需为 1 至 100 个英文字符、数字或符号。');
     }
-    final session = await _request(endpoint, '/v1/login', {
-      'username': username.trim(),
-      'password': password,
-    }, device: device.trim());
+    if (register && password.length < 12) {
+      throw const SyncError('新账号密码至少 12 个字符。');
+    }
+    final session = await _request(
+      endpoint,
+      register ? '/v1/register' : '/v1/login',
+      {'username': username.trim(), 'password': password},
+      device: device.trim(),
+    );
     final token = session?['token'];
     final workspaceId = session?['workspaceId'];
     if (session?['protocol'] != 2 ||
@@ -211,7 +229,30 @@ class SyncAccount {
       key,
       0,
       Workspace(emptyWorkspace),
+      workspaceId,
     );
+  }
+
+  Uint8List get _draftKey => SHA256Digest().process(
+    Uint8List.fromList([..._key, ...utf8.encode('postern-host-drafts-v1')]),
+  );
+  String get recoveryId =>
+      'postern.pending.${base64Url.encode(SHA256Digest().process(_draftKey))}';
+  String encryptDraft(List<Json> changes) =>
+      _seal({'version': 1, 'changes': changes}, _draftKey);
+  List<Json> decryptDraft(String content) {
+    try {
+      final bytes = base64Decode(content);
+      final data = jsonDecode(
+        utf8.decode(
+          _crypt(false, _draftKey, bytes.sublist(0, 12), bytes.sublist(12)),
+        ),
+      );
+      if (data['version'] != 1) throw const FormatException();
+      return List<Json>.from(data['changes']);
+    } catch (_) {
+      throw const SyncError('离线文件损坏或属于其他账号。');
+    }
   }
 
   Future<void> logout() async {
@@ -222,7 +263,31 @@ class SyncAccount {
     }
   }
 
-  Future<SyncResult> sync(List<Host> local) async {
+  Uint8List get teamSeed {
+    if (workspaceId.isEmpty) throw const SyncError('请重新登录以登记团队公钥。');
+    return Uint8List.fromList(
+      hash.Hmac(
+        hash.sha256,
+        _key,
+      ).convert(utf8.encode('postern/team/x25519/v1/$workspaceId')).bytes,
+    );
+  }
+
+  Future<dynamic> team(Json body) =>
+      _request(endpoint, '/v2/team', body, token: _token);
+  Future<WebSocket> live() async {
+    final url = Uri.parse('$endpoint/v2/live');
+    return WebSocket.connect(
+      url.replace(scheme: url.scheme == 'https' ? 'wss' : 'ws').toString(),
+      headers: {'Authorization': 'Bearer $_token'},
+      compression: CompressionOptions.compressionOff,
+    ).timeout(const Duration(seconds: 10));
+  }
+
+  Future<SyncResult> sync(
+    List<Host> local, {
+    List<Json> edits = const [],
+  }) async {
     for (var attempt = 0; attempt < 3; attempt++) {
       final result = await _request(endpoint, '/v2/pull', {
         'revision': revision,
@@ -242,7 +307,13 @@ class SyncAccount {
         final vault = doc['vault'] as String;
         remote = await Isolate.run(() => _open(vault, _key));
       }
-      final merged = mergeHosts(base, local, remote);
+      final hosts = mergeHosts(base, local, remote);
+      final extra = applyEdits(hosts.workspace, edits);
+      final merged = (
+        workspace: extra.workspace,
+        conflicts: hosts.conflicts + extra.conflicts,
+        changed: hosts.changed || extra.changed,
+      );
       if (merged.changed || head == 0) {
         final payload = await Isolate.run(
           () => _seal(merged.workspace.document, _key),
@@ -273,6 +344,7 @@ class SyncAccount {
           _key,
           head,
           merged.workspace,
+          workspaceId,
         ),
         conflicts: merged.conflicts,
       );

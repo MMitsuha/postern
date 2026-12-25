@@ -7,8 +7,10 @@ root=$(cd "$(dirname "$0")/../.." && pwd)
 cd "$root"
 
 npm run ci:install
-npm test
-npm run build
+if [ "${GITLAB_CI:-}" != true ]; then
+  npm test
+  npm run build
+fi
 
 if [ -n "${MAC_CSC_LINK:-}" ]; then
   export CSC_LINK="$MAC_CSC_LINK"

@@ -3,6 +3,8 @@ import {
   ArrowDown, ArrowDownUp, ArrowUpRight, Cable, ChartNoAxesColumn, ChevronDown, Copy, CornerDownRight, FileInput, Folder, FolderInput,
   History, KeyRound, LayoutGrid, LayoutList, Pencil, Plus, Search, Server, Star, Terminal, TerminalSquare, Trash2, X
 } from 'lucide-react'
+import { groupPaths } from '../../shared/groups'
+import { GroupEditor } from './GroupEditor'
 import type { Host, Workspace } from '../../shared/schema'
 import type { HostBatchAction } from '../../shared/host-batch'
 import type { LocalProfile } from '../../shared/local-terminal'
@@ -26,6 +28,7 @@ const lastConnection = new Intl.DateTimeFormat('zh-CN', {
 
 interface CollectionProps {
   workspace: Workspace
+  update?: (workspace: Workspace) => void
   shell: CommandShell
   selected: string
   select: (id: string) => void
@@ -57,10 +60,10 @@ function visibleHosts(hosts: Host[], filter: HostFilter, group: string, query: s
   if (filter === 'all' && !group && !search && !sortByName) return hosts
 
   const matches = hosts.filter(host => {
-    if (group && groupName(host) !== group) return false
+    if (group && groupName(host) !== group && !host.group.startsWith(group + '/')) return false
     if (filter === 'favorites' && !host.favorite) return false
     if ((filter === 'recent' || filter === 'frequent') && !usage[host.id]?.count) return false
-    return !search || `${host.name} ${host.address} ${host.username} ${host.group}`.toLowerCase().includes(search)
+    return !search || `${host.name} ${host.address} ${host.username} ${host.group} ${host.tags?.join(' ') ?? ''}`.toLowerCase().includes(search)
   })
   if (sortByName) return matches.sort((a, b) => a.name.localeCompare(b.name))
   if (filter === 'recent' || filter === 'frequent') {
@@ -72,14 +75,15 @@ function visibleHosts(hosts: Host[], filter: HostFilter, group: string, query: s
   return matches
 }
 
-export function Collection({ workspace, shell, selected, select, connect, quickConnect, local, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu, usage = noUsage, onBatch }: CollectionProps) {
+export function Collection({ workspace, update, shell, selected, select, connect, quickConnect, local, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu, usage = noUsage, onBatch }: CollectionProps) {
   const [profileMenu, setProfileMenu] = useState<ContextMenuAnchor | null>(null)
   const [filter, setFilter] = useState<HostFilter>('all')
   const [group, setGroup] = useState('')
   const [query, setQuery] = useState('')
   const [sortByName, setSortByName] = useState(false)
   const [view, setView] = useState<HostView>(readView)
-  const groups = useMemo(() => new Set(workspace.hosts.map(groupName)), [workspace.hosts])
+  const [editingGroup, setEditingGroup] = useState(false)
+  const groups = useMemo(() => new Set([...groupPaths(workspace), ...workspace.hosts.map(groupName)]), [workspace])
   const activeGroup = groups.has(group) ? group : ''
   const hosts = useMemo(() => visibleHosts(workspace.hosts, filter, activeGroup, query, sortByName, usage), [workspace.hosts, filter, activeGroup, query, sortByName, usage])
   const [checked, setChecked] = useState(new Set<string>())
@@ -96,7 +100,7 @@ export function Collection({ workspace, shell, selected, select, connect, quickC
   const filtering = Boolean(query.trim()) || filter !== 'all' || Boolean(activeGroup)
   const historyEmpty = (filter === 'recent' || filter === 'frequent') && !query.trim() && !activeGroup
   const connectedCount = workspace.hosts.filter(host => connectedHostIds.has(host.id)).length
-  const groupCount = new Set(workspace.hosts.map(host => host.group).filter(Boolean)).size
+  const groupCount = groupPaths(workspace).length
   const cardGroups = useMemo(() => {
     const map = new Map<string, Host[]>()
     for (const host of hosts) {
@@ -328,6 +332,7 @@ export function Collection({ workspace, shell, selected, select, connect, quickC
           </div>
         </div>
         <div className="header-actions">
+          {update && <IconButton label="分组设置" onClick={() => setEditingGroup(true)}><Folder size={16} /></IconButton>}
           {local && local.profiles.length > 0 && <div className="local-launcher">
             <Button title={local.profiles[0].label} onClick={() => local.open(local.profiles[0])}><Terminal size={15} />本地终端</Button>
             <IconButton label="选择本地 Shell" aria-haspopup="menu" aria-expanded={!!profileMenu} onClick={event => {
@@ -344,6 +349,7 @@ export function Collection({ workspace, shell, selected, select, connect, quickC
           {(workspace.hosts.length > 0 || filtering) && <Button variant="primary" onClick={add}><Plus size={15} />添加主机</Button>}
         </div>
       </header>
+      {editingGroup && update && <GroupEditor workspace={workspace} initial={activeGroup === '未分组' ? '' : activeGroup} update={update} close={() => setEditingGroup(false)} />}
       <div className={`host-inventory view-${view}`}>
         <div className="collection-tools">
           <div className="host-filters">
@@ -363,7 +369,7 @@ export function Collection({ workspace, shell, selected, select, connect, quickC
             </div>
             <div className="collection-search">
               <Search size={14} aria-hidden="true" />
-              <input type="search" id="collection-search" aria-label="搜索工作区主机" placeholder="搜索名称或地址" value={query} onChange={e => setQuery(e.target.value)} />
+              <input type="search" id="collection-search" aria-label="搜索工作区主机" placeholder="搜索名称、地址或标签" value={query} onChange={e => setQuery(e.target.value)} />
               <kbd aria-hidden="true">/</kbd>
             </div>
             <div className="view-toggle" role="group" aria-label="视图模式">
@@ -410,6 +416,7 @@ function HostDetails({ host, id, online, workspace, shell, connect, edit, remove
       <div><dt>主机地址</dt><dd className="mono">{host.address}</dd></div>
       <div><dt>端口</dt><dd className="mono">{host.port}</dd></div>
       <div><dt>用户名</dt><dd>{host.username}</dd></div>
+      {!!host.tags?.length && <div><dt>标签</dt><dd>{host.tags.join(' · ')}</dd></div>}
       <div><dt>分组</dt><dd>{groupName(host)}</dd></div>
       <div><dt>身份凭据</dt><dd>{workspace.identities.find(identity => identity.id === host.identityId)?.name || '连接时输入'}</dd></div>
       <div><dt>跳板机</dt><dd>{host.routeReview ? '待核对' : workspace.hosts.find(item => item.id === host.proxyJumpId)?.name || '直连'}</dd></div>
