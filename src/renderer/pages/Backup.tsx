@@ -1,9 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, Check, Cloud, Settings2 } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, Check, CircleCheck, Cloud, KeyRound, ScrollText, Server, Settings2 } from 'lucide-react'
 import type { Workspace } from '../../shared/schema'
 import type { Notify } from '../types'
 import { api, errorMessage, isDesktop } from '../api'
-import { Button, Presence, Field, IconButton, Modal, PageHeader } from '../components/ui'
+import { Badge, Button, Presence, Field, IconButton, Modal, PageHeader } from '../components/ui'
 
 type Mode = 'export' | 'restore' | 'cloud-export' | 'cloud-restore'
 
@@ -23,24 +23,44 @@ export function BackupPage({ workspace, update, notify, onRestored }: { workspac
     else { setLastExport(new Date().toLocaleString('zh-CN')); notify(completed === 'cloud-export' ? '云端备份已完成' : '加密备份已导出') }
     setMode(null)
   }
+  const lastBackup = cloud.lastBackup ? new Date(cloud.lastBackup).toLocaleString('zh-CN') : ''
   return <div className="page backup-page">
-    <PageHeader title="加密备份" />
+    <PageHeader title="加密备份" subtitle="主机、身份凭据、命令片段与设置，使用你的口令加密后导出或上传。" />
     <dl className="backup-inventory" aria-label="工作区备份内容">{[
-      { label: '主机', value: workspace.hosts.length },
-      { label: '身份', value: workspace.identities.length },
-      { label: '命令片段', value: workspace.snippets.length }
-    ].map(item => <div key={item.label}><dt>{item.label}</dt><dd>{item.value}</dd></div>)}</dl>
+      { label: '主机', value: workspace.hosts.length, icon: <Server size={17} /> },
+      { label: '身份', value: workspace.identities.length, icon: <KeyRound size={17} /> },
+      { label: '命令片段', value: workspace.snippets.length, icon: <ScrollText size={17} /> }
+    ].map(item => <div key={item.label} className="backup-metric">
+      <span className="backup-metric-icon" aria-hidden="true">{item.icon}</span>
+      <div><dt>{item.label}</dt><dd>{item.value}</dd></div>
+    </div>)}</dl>
     <section className="backup-local" aria-label="本地备份">
-      <div className="backup-operation"><div><h2>导出备份</h2><p>将主机、身份凭据、命令和设置保存为加密文件。</p></div><Button variant="primary" onClick={() => setMode('export')}><ArrowUpFromLine size={16} />导出加密备份</Button></div>
-      <div className="backup-operation"><div><h2>恢复备份</h2><p>从 .postern 文件恢复工作区。</p></div><Button onClick={() => setMode('restore')}><ArrowDownToLine size={16} />从备份恢复</Button></div>
-    </section>
-    <div className="backup-operation cloud-operation">
-      <div>
-        <h2><Cloud size={16} />云端备份 · WebDAV</h2>
-        <p>{configured
-          ? <>{cloud.endpoint}<span className="cloud-meta"> · {cloud.username || '未设置账号'}{cloud.lastBackup ? ` · 上次备份 ${new Date(cloud.lastBackup).toLocaleString('zh-CN')}` : ' · 尚未备份'}</span></>
-          : '使用你自己的 WebDAV 目录保存加密备份。只有手动备份或恢复时才访问网络，不会自动同步。'}</p>
+      <div className="backup-operation">
+        <span className="backup-operation-icon" aria-hidden="true"><ArrowUpFromLine size={18} /></span>
+        <div className="backup-operation-copy"><h2>导出备份</h2><p>将主机、身份凭据、命令和设置保存为加密文件。</p></div>
+        <Button variant="primary" onClick={() => setMode('export')}><ArrowUpFromLine size={16} />导出加密备份</Button>
       </div>
+      <div className="backup-operation">
+        <span className="backup-operation-icon restore" aria-hidden="true"><ArrowDownToLine size={18} /></span>
+        <div className="backup-operation-copy"><h2>恢复备份</h2><p>从 .postern 文件恢复工作区。</p></div>
+        <Button onClick={() => setMode('restore')}><ArrowDownToLine size={16} />从备份恢复</Button>
+      </div>
+    </section>
+    <section className="cloud-operation" aria-label="云端备份">
+      <div className="cloud-head">
+        <span className="backup-operation-icon cloud" aria-hidden="true"><Cloud size={18} /></span>
+        <div className="backup-operation-copy">
+          <h2>云端备份 · WebDAV</h2>
+          <p>{configured ? '备份在本机加密后上传到你的 WebDAV 目录；只在手动操作时访问网络。'
+            : '使用你自己的 WebDAV 目录保存加密备份。只有手动备份或恢复时才访问网络，不会自动同步。'}</p>
+        </div>
+        <Badge variant={configured ? 'success' : 'neutral'}>{configured ? <><CircleCheck size={12} />已配置</> : '未配置'}</Badge>
+      </div>
+      {configured && <dl className="cloud-details">
+        <div><dt>目录地址</dt><dd className="mono">{cloud.endpoint}</dd></div>
+        <div><dt>账号</dt><dd>{cloud.username || '未设置账号'}</dd></div>
+        <div><dt>上次备份</dt><dd className="cloud-meta">{lastBackup || '尚未备份'}</dd></div>
+      </dl>}
       <div className="cloud-actions">
         {configured ? <>
           <Button variant="primary" disabled={!isDesktop} onClick={() => setMode('cloud-export')}><ArrowUpFromLine size={15} />立即备份</Button>
@@ -49,7 +69,7 @@ export function BackupPage({ workspace, update, notify, onRestored }: { workspac
           <IconButton label="WebDAV 设置" onClick={() => setConfigOpen(true)}><Settings2 size={15} /></IconButton>
         </> : <Button variant="primary" disabled={!isDesktop} onClick={() => setConfigOpen(true)}><Settings2 size={15} />配置 WebDAV</Button>}
       </div>
-    </div>
+    </section>
     {!isDesktop && <p className="field-hint">云端备份需要在桌面应用中使用。</p>}
     {lastExport && <p className="export-success"><Check size={14} />上次备份：{lastExport}</p>}
     <Presence>{mode && <BackupDialog mode={mode} onClose={() => setMode(null)} onComplete={workspace => complete(workspace, mode)} />}</Presence>

@@ -60,34 +60,64 @@ export function ContextMenu({ anchor, label, description, items, onClose }: {
   }
 
   return createPortal(
-    <div ref={ref} data-state={present ? 'open' : 'closed'} inert={!present} aria-hidden={!present || undefined} className="context-menu" role="menu" aria-label={label} aria-orientation="vertical"
-      style={{ left: position.x, top: position.y, transformOrigin: `${Math.max(0, anchor.x - position.x)}px ${Math.max(0, anchor.y - position.y)}px` }}
+    <div
+      ref={ref}
+      data-state={present ? 'open' : 'closed'}
+      inert={!present}
+      aria-hidden={!present || undefined}
+      className="context-menu"
+      role="menu"
+      aria-label={label}
+      aria-orientation="vertical"
+      style={{
+        left: position.x,
+        top: position.y,
+        transformOrigin: `${Math.max(0, anchor.x - position.x)}px ${Math.max(0, anchor.y - position.y)}px`
+      }}
       onContextMenu={event => event.preventDefault()}
       onKeyDown={event => {
         const buttons = [...ref.current!.querySelectorAll<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')]
         const current = buttons.indexOf(document.activeElement as HTMLButtonElement)
         let next: number | undefined
-        if (event.key === 'ArrowDown') next = (current + 1) % buttons.length
-        if (event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length
-        if (event.key === 'Home') next = 0
-        if (event.key === 'End') next = buttons.length - 1
+        if (buttons.length) {
+          if (event.key === 'ArrowDown') next = (current + 1) % buttons.length
+          if (event.key === 'ArrowUp') next = (current - 1 + buttons.length) % buttons.length
+          if (event.key === 'Home') next = 0
+          if (event.key === 'End') next = buttons.length - 1
+        }
         if (next !== undefined) {
-          event.preventDefault(); event.stopPropagation(); buttons[next]?.focus()
+          event.preventDefault()
+          event.stopPropagation()
+          buttons[next]?.focus()
         } else if (event.key === 'Escape') {
-          event.preventDefault(); event.stopPropagation(); dismiss()
+          event.preventDefault()
+          event.stopPropagation()
+          dismiss()
         } else if (event.key === 'Tab') {
           // Return to the invoking control, then let the browser continue tabbing.
           dismiss()
         }
-      }}>
-      <div className="context-menu-heading" role="presentation"><strong>{label}</strong>{description && <span>{description}</span>}</div>
+      }}
+    >
+      <div className="context-menu-heading" role="presentation">
+        <strong>{label}</strong>
+        {description && <span>{description}</span>}
+      </div>
       {items.map(item => <div key={item.id} role="none">
         {item.separatorBefore && <div className="context-menu-separator" role="separator" />}
-        <button role="menuitem" type="button" tabIndex={-1} disabled={item.disabled} className={`context-menu-item${item.danger ? ' danger' : ''}`}
-          onClick={() => { if (item.disabled) return; dismiss(); item.onSelect() }}>
-          {item.icon}<span>{item.label}</span>
+        <button
+          role="menuitem"
+          type="button"
+          tabIndex={-1}
+          disabled={item.disabled}
+          className={item.danger ? 'context-menu-item danger' : 'context-menu-item'}
+          onClick={() => { if (item.disabled) return; dismiss(); item.onSelect() }}
+        >
+          {item.icon}
+          <span>{item.label}</span>
         </button>
       </div>)}
-    </div>, document.body
+    </div>,
+    document.body
   )
 }

@@ -1,6 +1,7 @@
 import { useState, type DragEvent } from 'react'
 import { Columns2, Rows2 } from 'lucide-react'
 import { SESSION_DRAG_TYPE, nearestSplitEdge, type SplitEdge } from '../split-drop'
+import './operations.css'
 
 const positions: Record<SplitEdge, string> = { left: '左侧', right: '右侧', top: '上方', bottom: '下方' }
 
@@ -23,7 +24,7 @@ export function SplitDropTarget({ draggedSessionId, sameSession, onDrop }: {
     setEdge(accept(event))
   }
 
-  return <div className="split-drop-target" aria-hidden="true"
+  return <div className="split-drop-target" data-active={edge ? 'true' : undefined} aria-hidden="true"
     onDragEnter={preview} onDragOver={preview} onDragLeave={() => setEdge(null)}
     onDrop={event => {
       const placement = accept(event)

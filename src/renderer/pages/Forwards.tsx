@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { ArrowLeftRight, ArrowRight, Globe2, Pencil, Play, Plus, Radio, RotateCw, Search, Square, Star, Trash2, Waypoints } from 'lucide-react'
+import { ArrowLeftRight, ArrowRight, Globe2, Pencil, Play, Plus, Radio, RotateCw, Search, Server, Square, Star, Trash2, Waypoints } from 'lucide-react'
 import type { Forward } from '../../shared/api'
 import { sameConnectionTarget, tunnelRouteSchema, type Host, type Tunnel, type Workspace } from '../../shared/schema'
 import { sameRoute, sameTunnelTarget } from '../../shared/tunnels'
 import { useListMotion } from '../motion'
 import type { Notify, Session } from '../types'
 import { api, errorMessage } from '../api'
-import { Button, Presence, Empty, Field, IconButton, Modal, PageHeader } from '../components/ui'
+import { Badge, Button, Presence, Empty, Field, IconButton, Modal, PageHeader } from '../components/ui'
 import { PasswordDialog } from '../components/PasswordDialog'
 
 const kinds = [
@@ -142,12 +142,15 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
   }, [sessions])
 
   const temporary = session?.host.temporary && session.status === 'connected' ? session : undefined
+  const runningCount = rows.filter(row => row.live).length
   return <div className="page forwards-page">
-    <PageHeader title="端口转发" action={<Button variant="primary" onClick={() => setEditor('new')} disabled={!hosts.size && !temporary}><Plus size={15} />新建隧道</Button>} />
+    <PageHeader title="端口转发" subtitle="本地、远程与 SOCKS5 动态隧道；规则随工作区保存，可随时启动。"
+      badge={runningCount > 0 ? <Badge variant="success"><span className="status-dot online" />{runningCount} 条运行中</Badge> : undefined}
+      action={<Button variant="primary" onClick={() => setEditor('new')} disabled={!hosts.size && !temporary}><Plus size={15} />新建隧道</Button>} />
     {!!rows.length && <div className="tunnel-tools">
       <div className="segmented">{filters.map(value => <button key={value} type="button" aria-pressed={filter === value}
         className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value}</button>)}</div>
-      <div className="tunnel-search"><Search size={15} /><input type="search" aria-label="搜索隧道" placeholder="搜索名称、主机或端口" value={query} onChange={event => setQuery(event.target.value)} /></div>
+      <label className="vault-search tunnel-search"><Search size={14} /><input type="search" aria-label="搜索隧道" placeholder="搜索名称、主机或端口" value={query} onChange={event => setQuery(event.target.value)} /></label>
     </div>}
     <div className="forward-list" ref={listRef}>{visible.map(({ id, rule, live, host, path }) => {
       const owner = live && sessions.find(item => item.id === live.sessionId)
@@ -156,14 +159,19 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
       const disabled = !!busy[id]
       const stopError = live && stopErrors[live.id]
       const online = live && !stopError
-      return <div className="forward-row" key={id} data-motion-key={id}>
-        <div className="forward-symbol"><Icon size={21} /></div>
+      const state = disabled ? 'busy' : stopError ? 'warning' : live ? 'online' : 'stopped'
+      return <div className={`forward-row kind-${path.kind} ${online ? 'is-live' : ''}`} key={id} data-motion-key={id}>
+        <div className="forward-symbol" aria-hidden="true"><Icon size={20} /></div>
         <div className="tunnel-info">
           <div className="tunnel-title"><strong>{rule?.name ?? defaultName(path)}</strong>
-            <span className={online ? 'live-indicator' : 'muted small'}><span className={`status-dot ${online ? 'online' : ''}`} />{disabled ? '处理中' : stopError ? '停止未确认' : live ? '运行中' : '已停止'}</span>
+            <span className={`tunnel-state ${state}`}><span className={`status-dot ${online ? 'online' : ''}`} />{disabled ? '处理中' : stopError ? '停止未确认' : live ? '运行中' : '已停止'}</span>
           </div>
           <div className="forward-route"><code>{route(live ?? path)}</code></div>
-          <span className="muted small">{owner?.host.name ?? host?.name} · {kinds.find(item => item.id === path.kind)?.label}{!rule && ' · 临时'}</span>
+          <div className="tunnel-meta">
+            <span className="tunnel-kind">{kinds.find(item => item.id === path.kind)?.label}</span>
+            <span><Server size={12} />{owner?.host.name ?? host?.name}</span>
+            {!rule && <span className="tag">临时</span>}
+          </div>
           {changed && <p className="form-error">规则已更改，停止后可按新配置启动。</p>}
           {stopError && <p role="alert" className="form-error">{stopError}</p>}
           {errors[id] && <p role="alert" className="form-error">{errors[id]}</p>}
@@ -175,16 +183,16 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
           </IconButton>}
           {rule && !live && <>
             <IconButton label="编辑隧道" disabled={disabled} onClick={() => setEditor(rule)}><Pencil size={15} /></IconButton>
-            <IconButton label="删除隧道" disabled={disabled} onClick={() => setDeleting(rule)}><Trash2 size={15} /></IconButton>
+            <IconButton label="删除隧道" className="danger-hover" disabled={disabled} onClick={() => setDeleting(rule)}><Trash2 size={15} /></IconButton>
           </>}
           {rule && live && !changed && <IconButton label="重新启动" disabled={disabled || !!stopError} onClick={() => start(rule, live)}><RotateCw size={16} /></IconButton>}
-          {live ? <Button disabled={disabled} onClick={() => void perform(id, () => stop(live))}><Square size={12} />{stopError ? '重试停止' : '停止'}</Button>
-            : rule && <Button disabled={disabled} onClick={() => start(rule)}><Play size={13} />启动</Button>}
+          {live ? <Button variant={stopError ? 'danger' : 'secondary'} disabled={disabled} onClick={() => void perform(id, () => stop(live))}><Square size={12} />{stopError ? '重试停止' : '停止'}</Button>
+            : rule && <Button variant="primary" disabled={disabled} onClick={() => start(rule)}><Play size={13} />启动</Button>}
         </div>
       </div>
     })}</div>
-    {!visible.length && <Empty icon={<Waypoints size={35} strokeWidth={1.2} />} title={rows.length ? '没有匹配的隧道' : '暂无端口转发'}
-      description={!hosts.size && !temporary ? '暂无可用主机。' : undefined} />}
+    {!visible.length && <Empty icon={<Waypoints size={30} strokeWidth={1.5} />} title={rows.length ? '没有匹配的隧道' : '暂无端口转发'}
+      description={!hosts.size && !temporary ? '暂无可用主机。请先添加主机或建立临时连接。' : rows.length ? '试试其他筛选条件或关键词。' : '将远端服务映射到本机、把本机服务暴露给服务器，或建立 SOCKS5 代理。'} />}
     <Presence>{editor && <ForwardForm hosts={workspace.hosts} session={session} original={editor === 'new' ? undefined : editor}
       onClose={() => setEditor(null)} onSave={async (rule, run, temp) => {
         if (temp) {
@@ -264,7 +272,7 @@ function ForwardForm({ session, hosts, original, onClose, onSave }: FormProps) {
         </select>
       </Field>
       {!temporary && <Field label="隧道名称"><input maxLength={100} placeholder="可选，默认使用转发类型和端口" value={name} onChange={event => setName(event.target.value)} /></Field>}
-      <div className="segmented forward-kinds">{kinds.map(item => <button type="button" key={item.id} aria-pressed={kind === item.id} className={kind === item.id ? 'active' : ''} onClick={() => setKind(item.id)}>{item.label}</button>)}</div>
+      <div className="segmented forward-kinds" role="group" aria-label="转发类型">{kinds.map(item => <button type="button" key={item.id} aria-pressed={kind === item.id} className={kind === item.id ? 'active' : ''} onClick={() => setKind(item.id)}>{item.label}</button>)}</div>
       {kind === 'local' && <>
         <Field label="本机监听端口" hint="1024–65535，仅监听 127.0.0.1。"><input autoFocus type="number" required min={1024} max={65535} value={localPort} onChange={e => setLocalPort(e.target.value)} /></Field>
         <div className="form-grid">

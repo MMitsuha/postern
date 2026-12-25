@@ -22,4 +22,6 @@ window.addEventListener('unhandledrejection', event => {
   window.postern?.logError(`unhandled rejection: ${reason}`)
 })
 
-ReactDOM.createRoot(document.getElementById('root')!).render(<ErrorBoundary><App /></ErrorBoundary>)
+ReactDOM.createRoot(document.getElementById('root')!).render(
+  <ErrorBoundary><App /></ErrorBoundary>
+)

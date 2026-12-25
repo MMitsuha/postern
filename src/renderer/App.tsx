@@ -1,9 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
-  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Pencil, Plus,
-  Radio, Search, Server, Settings2, SquareTerminal, Star, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey
+  ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Monitor, Moon, Pencil, Plus,
+  Radio, Search, Server, Settings2, SquareTerminal, Star, Sun, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey, Zap
 } from 'lucide-react'
-import { sameConnectionTarget, type Workspace, type Host } from '../shared/schema'
+import type { Workspace, Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
 import { uiFonts } from '../shared/ui-fonts'
 import posternIcon from './postern.svg'
@@ -48,10 +48,23 @@ type Notice = { title: string; lines: string[] }
 type SplitAnchor = { sessionId: string; edge: SplitEdge }
 
 const compactSidebar = window.matchMedia('(max-width: 760px)')
+const appearanceOrder = ['system', 'dark', 'light'] as const
+const appearanceLabels: Record<Workspace['settings']['appearance'], string> = {
+  system: '跟随系统',
+  dark: '深色外观',
+  light: '浅色外观'
+}
 
 export function App() {
   const [workspaceRevision, setWorkspaceRevision] = useState(0)
   const [workspace, setWorkspace] = useState<Workspace | null>(null)
+  const appearance = workspace?.settings.appearance ?? 'system'
+  useLayoutEffect(() => {
+    const root = document.documentElement
+    if (appearance === 'dark' || appearance === 'light') root.dataset.theme = appearance
+    else delete root.dataset.theme
+    return () => { delete root.dataset.theme }
+  }, [appearance])
   const uiFont = workspace?.settings.uiFontFamily ?? 'system'
   useLayoutEffect(() => {
     const style = document.documentElement.style
@@ -103,6 +116,7 @@ export function App() {
   const [prompts, setPrompts] = useState<PromptRequest[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false), [notice, setNotice] = useState<Notice | null>(null)
   const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, Paste>())
+  const activeTerminalRef = useRef(false), savingAppearance = useRef(false)
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { setToast({ message, type }); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), type === 'error' ? 9000 : 4000) }, [])
   useEffect(() => {
     let active = true
@@ -200,6 +214,10 @@ export function App() {
         event.preventDefault()
         if (!event.repeat) commandRef.current('toggle-split')
       }
+      if (!event.defaultPrevented && activeTerminalRef.current && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
+        event.preventDefault()
+        if (!event.repeat) window.dispatchEvent(new Event('postern:terminal-snippets'))
+      }
       const target = event.target
       if (event.key === '/' && target instanceof HTMLElement && !target.matches('input,textarea,select,[contenteditable]')) { const field = document.getElementById('collection-search'); if (field && !field.closest('[hidden]')) { event.preventDefault(); field.focus() } }
     }
@@ -231,7 +249,16 @@ export function App() {
   const prompt = prompts[0] ?? null
   const currentSession = sessions.find(session => session.id === (route.sessionId ?? toolSessionId))
   const focusedSession = view === 'workspace' ? sessions.find(session => session.id === active) : undefined
+  activeTerminalRef.current = view === 'workspace' && !!focusedSession && !focusedSession.tool
   const splitActive = view === 'workspace' && !!splitIds && splitIds.includes(active) && splitIds.every(id => sessions.some(session => session.id === id))
+  async function cycleAppearance() {
+    if (!workspace || view === 'settings' || savingAppearance.current) return
+    const next = appearanceOrder[(appearanceOrder.indexOf(appearance) + 1) % appearanceOrder.length]
+    savingAppearance.current = true
+    try { setWorkspace(await api.saveSettings({ ...workspace.settings, appearance: next })) }
+    catch (e) { notify(errorMessage(e), 'error') }
+    finally { savingAppearance.current = false }
+  }
   const show = (next: View) => {
     navigate(next)
     if (drawerOpen) closeDrawer()
@@ -463,6 +490,7 @@ export function App() {
       case 'close-session': if (current) requestClose(current); break
       case 'reconnect-session': if (current && (current.status === 'error' || current.status === 'closed' || current.status === 'restored')) reconnect(current); break
       case 'search-terminal': if (view === 'workspace' && current) window.dispatchEvent(new Event('postern:terminal-search')); break
+      case 'terminal-snippets': if (view === 'workspace' && focusedSession && !focusedSession.tool) window.dispatchEvent(new Event('postern:terminal-snippets')); break
       case 'toggle-session-log': if (view === 'workspace' && current) window.dispatchEvent(new Event('postern:toggle-session-log')); break
       case 'next-session': cycleSession(1); break
       case 'previous-session': cycleSession(-1); break
@@ -535,6 +563,7 @@ export function App() {
     ...(focusedSession ? [{ id: 'action-split', label: splitActive ? '继续分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: () => openSplit() }] : []),
     ...(splitActive ? [{ id: 'action-exit-split', label: '退出分屏', group: '当前会话', icon: <SquareTerminal size={15} />, run: () => setSplitLayout(null) }] : []),
     ...(currentSession && !currentSession.tool ? [
+      { id: 'action-snippets', label: '快捷命令片段', group: '当前会话', icon: <Zap size={15} />, run: () => { if (drawerOpen) closeDrawer(); focusSession(currentSession.id); setTimeout(() => window.dispatchEvent(new Event('postern:terminal-snippets')), 80) } },
       { id: 'action-search', label: '搜索当前终端', group: '当前会话', icon: <Search size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:terminal-search')), 80) } },
       { id: 'action-log', label: '记录会话日志', group: '当前会话', icon: <ScrollText size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:toggle-session-log')), 80) } }
     ] : [])
@@ -614,6 +643,7 @@ export function App() {
         selected={selected}
         connectedHostIds={connectedHostIds}
         menuHostId={hostMenu?.hostId}
+        counts={{ hosts: workspace.hosts.length, identities: workspace.identities.length, snippets: workspace.snippets.length, forwards: forwards.length }}
         onSelect={id => { setSelected(id); show('workspace') }}
         onConnect={host => { if (drawerOpen) closeDrawer(); connect(host) }}
         onAdd={() => setHostForm('new')}
@@ -630,7 +660,7 @@ export function App() {
             active={view === 'workspace' && active === session.id}
             visible={visible} splitOrder={order}
             draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
-            settings={workspace.settings} notify={notify} onStatus={onStatus} registerPaste={registerPaste}
+            settings={workspace.settings} snippets={workspace.snippets} notify={notify} onStatus={onStatus} registerPaste={registerPaste}
             broadcast={broadcast?.targets.some(s => s.id === session.id) ? broadcast : null}
             onBroadcast={() => toggleBroadcast(session.id)}
             onFocus={() => focusSession(session.id)} onToggleSplit={() => openSplit(session)}
@@ -665,7 +695,18 @@ export function App() {
         }
         setBroadcastSource(null)
       }} />}
-    <footer className="statusbar"><span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>{resumable.length > 1 && <span className="statusbar-split"><button onClick={() => setResumeGroup(resumable)}>批量重连 ({resumable.length})</button></span>}{splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitLayout(null)}>退出</button></span>}{!isDesktop && <span className="statusbar-preview">浏览器预览</span>}</footer>
+    <footer className="statusbar">
+      <span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>
+      {forwards.length > 0 && <button type="button" className="statusbar-pill live" onClick={() => show('forwards')} title="查看活动端口转发"><ArrowLeftRight size={11} aria-hidden="true" />{forwards.length} 条活动隧道</button>}
+      {resumable.length > 1 && <span className="statusbar-split"><button onClick={() => setResumeGroup(resumable)}>批量重连 ({resumable.length})</button></span>}
+      {splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitLayout(null)}>退出</button></span>}
+      <div className="statusbar-end">
+        {view === 'settings'
+          ? <span className="statusbar-appearance" title="请在偏好设置中保存外观更改">{appearance === 'dark' ? <Moon size={12} aria-hidden="true" /> : appearance === 'light' ? <Sun size={12} aria-hidden="true" /> : <Monitor size={12} aria-hidden="true" />}{appearanceLabels[appearance]}</span>
+          : <button type="button" className="statusbar-pill statusbar-appearance" aria-label={`切换界面外观（当前：${appearanceLabels[appearance]}）`} title={`切换界面外观（当前：${appearanceLabels[appearance]}）`} onClick={() => void cycleAppearance()}>{appearance === 'dark' ? <Moon size={12} aria-hidden="true" /> : appearance === 'light' ? <Sun size={12} aria-hidden="true" /> : <Monitor size={12} aria-hidden="true" />}{appearanceLabels[appearance]}</button>}
+        {!isDesktop && <span className="statusbar-preview">浏览器预览</span>}
+      </div>
+    </footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
     <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={sessionEndpoint(tabMenu.session)} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>

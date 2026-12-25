@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
-import { ListChecks, Pause, Play, RotateCcw, X } from 'lucide-react'
+import { ArrowDownToLine, ArrowUpFromLine, Copy, ListChecks, Pause, Play, RotateCcw, X } from 'lucide-react'
 import type { TransferEvent } from '../../shared/api'
 import type { Notify } from '../types'
 import { api, errorMessage } from '../api'
 import { IconButton, formatBytes } from '../components/ui'
 
 const verbs = { upload: '上传', download: '下载', copy: '复制' }
+const icons = { upload: ArrowUpFromLine, download: ArrowDownToLine, copy: Copy }
 
 function active({ state }: TransferEvent) {
   return state === 'start' || state === 'progress' || state === 'paused'
@@ -53,16 +54,24 @@ export function TransferQueue({ sessionId, notify, onRetry }: { sessionId: strin
   function report(e: unknown) { notify(errorMessage(e), 'error') }
 
   if (!transfers.length) return null
+  const running = transfers.filter(active).length
   return <section className="transfer-list" aria-label="传输队列">
-    <div className="file-queue-title"><ListChecks size={15} />传输队列 <span>{transfers.filter(active).length} 项进行中</span>
-      {transfers.some(item => !active(item)) && <button onClick={() => transfers.filter(item => !active(item)).forEach(discard)}>清除已结束</button>}
+    <div className="file-queue-title">
+      <ListChecks size={15} /><strong>传输队列</strong>
+      <span className={`queue-counter ${running ? 'running' : ''}`}>{running} 项进行中</span>
+      {transfers.some(item => !active(item)) && <button type="button" className="queue-clear" onClick={() => transfers.filter(item => !active(item)).forEach(discard)}>清除已结束</button>}
     </div>
-    {transfers.map(event => {
+    <div className="transfer-rows">{transfers.map(event => {
       const paused = event.state === 'paused'
       const percent = event.state === 'done' ? 100 : event.total ? Math.min(100, Math.round(event.transferred / event.total * 100)) : 0
-      return <div className="transfer-row" key={event.id}>
+      const Icon = icons[event.direction]
+      return <div className={`transfer-row state-${event.state}`} key={event.id}>
+        <span className="transfer-icon" aria-hidden="true"><Icon size={14} /></span>
         <div className="transfer-name"><strong title={event.name}>{verbs[event.direction]} {event.name}</strong><span>{status(event)}</span></div>
-        <div className="transfer-progress"><span style={{ width: percent + '%' }} className={event.state} /></div>
+        <div className="transfer-meter">
+          <div className="transfer-progress"><span style={{ width: percent + '%' }} className={event.state} /></div>
+          <span className="transfer-percent">{percent}%</span>
+        </div>
         <div className="file-queue-actions">
           {active(event) ? <>
             <IconButton label={(paused ? '继续 ' : '暂停 ') + event.name} onClick={() => void api.pauseTransfer(event.id, !paused).catch(report)}>
@@ -75,6 +84,6 @@ export function TransferQueue({ sessionId, notify, onRetry }: { sessionId: strin
           </>}
         </div>
       </div>
-    })}
+    })}</div>
   </section>
 }

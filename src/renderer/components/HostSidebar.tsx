@@ -1,11 +1,11 @@
 import { useMemo, useState, type RefObject, type MouseEvent, type KeyboardEvent } from 'react'
-import { ArrowUpRight, ChevronRight, Folder, Plus, Search, Star } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, CornerDownRight, Folder, Plus, Search, Star, X } from 'lucide-react'
 import type { Host } from '../../shared/schema'
 import { useListMotion } from '../motion'
 import type { ContextMenuAnchor } from './ContextMenu'
 import { IconButton } from './ui'
 import type { View } from '../types'
-import { Navigation } from './Navigation'
+import { Navigation, type NavigationCounts } from './Navigation'
 import './shell.css'
 
 export type HostMenuAnchor = ContextMenuAnchor & { hostId: string | null }
@@ -20,6 +20,7 @@ type HostSidebarProps = {
   selected: string
   connectedHostIds: ReadonlySet<string>
   menuHostId?: string | null
+  counts?: NavigationCounts
   onSelect: (id: string) => void
   onConnect: (host: Host) => void
   onAdd: () => void
@@ -38,12 +39,12 @@ function groupHosts(hosts: Host[]) {
 }
 
 export function HostSidebar({
-  open, view, navigate, hosts, platform, searchRef, selected, connectedHostIds, menuHostId, onSelect, onConnect, onAdd, onMenu
+  open, view, navigate, hosts, platform, searchRef, selected, connectedHostIds, menuHostId, counts, onSelect, onConnect, onAdd, onMenu
 }: HostSidebarProps) {
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const groups = useMemo(() => groupHosts(hosts), [hosts])
-  const query = search.toLowerCase()
+  const query = search.trim().toLowerCase()
   const visibleGroups = useMemo(() => {
     if (!query) return groups
     return groups.map(({ name, members }) => ({
@@ -55,6 +56,7 @@ export function HostSidebar({
     `${name}/${members.map(host => host.id).join('|')}`
   ).join('|'), [visibleGroups])
   const hostsRef = useListMotion<HTMLDivElement>(motionKeys)
+  const onlineCount = useMemo(() => hosts.filter(host => connectedHostIds.has(host.id)).length, [hosts, connectedHostIds])
 
   function toggleGroup(name: string) {
     setCollapsed(previous => {
@@ -87,44 +89,74 @@ export function HostSidebar({
   const mac = platform === 'darwin'
   return <div id="host-sidebar" className={`sidebar-slot ${open ? 'expanded' : 'collapsed'}`} inert={!open} aria-hidden={!open || undefined}>
     <aside className="sidebar" aria-label="主机侧栏" onContextMenu={openSidebarMenu}>
-      <Navigation view={view} navigate={navigate} />
-      <div className="sidebar-heading"><h2>主机目录</h2><span className="sidebar-count">{hosts.length}</span></div>
+      <Navigation view={view} navigate={navigate} counts={counts ?? { hosts: hosts.length }} />
+      <div className="sidebar-heading">
+        <h2>主机目录</h2>
+        <span className="sidebar-meta">
+          {onlineCount > 0 && <span className="sidebar-online" title={`${onlineCount} 台已连接`}><i className="status-dot online" aria-hidden="true" />{onlineCount}</span>}
+          <span className="sidebar-count" title={`${hosts.length} 台主机`}>{hosts.length}</span>
+        </span>
+      </div>
       <div className="sidebar-search">
-        <Search size={14} />
-        <input ref={searchRef} aria-label="查找主机" placeholder="查找主机…" value={search} onChange={event => setSearch(event.target.value)} />
-        <kbd aria-hidden="true">{mac ? '⌘ K' : 'Ctrl ⇧ K'}</kbd>
+        <Search size={14} aria-hidden="true" />
+        <input ref={searchRef} aria-label="查找主机" placeholder="查找主机…" value={search}
+          onChange={event => setSearch(event.target.value)}
+          onKeyDown={event => { if (event.key === 'Escape' && search) { event.preventDefault(); event.stopPropagation(); setSearch('') } }} />
+        {search
+          ? <IconButton label="清除查找" className="sidebar-search-clear" onClick={() => { setSearch(''); searchRef.current?.focus() }}><X size={13} /></IconButton>
+          : <kbd aria-hidden="true">{mac ? '⌘K' : 'Ctrl⇧K'}</kbd>}
       </div>
       <div className="host-tree" ref={hostsRef}>
         {visibleGroups.map(({ name, members }) => {
-          const isCollapsed = collapsed.has(name)
+          const isCollapsed = collapsed.has(name) && !query
+          const online = members.filter(host => connectedHostIds.has(host.id)).length
           return <section className="host-group" key={name}>
             <button className="host-group-label" aria-expanded={!isCollapsed} onClick={() => toggleGroup(name)}>
-              <ChevronRight size={13} className="group-chevron" /><Folder size={14} /><span className="host-group-name">{name}</span><span>{members.length}</span>
+              <ChevronRight size={13} className="group-chevron" aria-hidden="true" />
+              <Folder size={14} className="group-folder" aria-hidden="true" />
+              <span className="host-group-name">{name}</span>
+              {online > 0 && <i className="group-online" aria-hidden="true" />}
+              <span className="host-group-count">{members.length}</span>
             </button>
             <div className={`host-group-content ${isCollapsed ? 'collapsed' : 'expanded'}`} inert={isCollapsed} aria-hidden={isCollapsed || undefined}>
-              <div className="host-group-items">{members.map(host =>
-                <div key={host.id} data-motion-key={host.id} className={`tree-host ${selected === host.id ? 'selected' : ''}`}
+              <div className="host-group-items">{members.map(host => {
+                const connected = connectedHostIds.has(host.id)
+                return <div key={host.id} data-motion-key={host.id}
+                  className={`tree-host ${selected === host.id ? 'selected' : ''} ${connected ? 'online' : ''} ${menuHostId === host.id ? 'menu-open' : ''}`}
                   onContextMenu={event => openHostMenu(event, host)}
                   onKeyDown={event => {
                     if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) openHostMenu(event, host)
                   }}>
                   <button className="tree-host-main" aria-haspopup="menu" aria-expanded={menuHostId === host.id}
+                    aria-current={selected === host.id || undefined}
                     title="双击连接 · 右键查看操作" onClick={() => onSelect(host.id)} onDoubleClick={() => onConnect(host)}>
-                    <span className={`status-dot ${connectedHostIds.has(host.id) ? 'online' : ''}`} role="img" aria-label={connectedHostIds.has(host.id) ? '已连接' : '未连接'} />
-                    <span><strong>{host.name}</strong><small>{host.username}@{host.address}</small></span>
-                    {host.favorite && <Star className="star-filled" size={10} />}
-                    {host.proxyJumpId && <span className="jump-mark" title="通过跳板机连接">↳</span>}
+                    <span className={`status-dot ${connected ? 'online' : ''}`} role="img" aria-label={connected ? '已连接' : '未连接'} />
+                    <span className="tree-host-copy">
+                      <strong>{host.name}</strong>
+                      <small>{host.username}@{host.address}</small>
+                    </span>
+                    <span className="tree-host-marks">
+                      {host.proxyJumpId && <CornerDownRight size={12} className="jump-mark" aria-label="通过跳板机连接" />}
+                      {host.favorite && <Star className="star-filled" size={11} aria-label="已收藏" />}
+                    </span>
                   </button>
-                  <IconButton label={`连接 ${host.name}`} onClick={() => onConnect(host)}><ArrowUpRight size={13} /></IconButton>
+                  <IconButton label={`连接 ${host.name}`} className="tree-host-connect" onClick={() => onConnect(host)}><ArrowUpRight size={14} /></IconButton>
                 </div>
-              )}</div>
+              })}</div>
             </div>
           </section>
         })}
-        {!visibleGroups.length && <div className="sidebar-empty">{hosts.length ? '没有匹配的主机' : '还没有保存的主机'}</div>}
+        {!visibleGroups.length && <div className="sidebar-empty">
+          <Search size={15} aria-hidden="true" />
+          <span>{hosts.length ? '没有匹配的主机' : '还没有保存的主机'}</span>
+        </div>}
       </div>
       <div className="sidebar-bottom">
-        <button className="sidebar-add" onClick={onAdd}><Plus size={16} /><span>添加主机</span><kbd aria-hidden="true">{mac ? '⌘ N' : 'Ctrl ⇧ N'}</kbd></button>
+        <button className="sidebar-add" onClick={onAdd}>
+          <span className="sidebar-add-icon" aria-hidden="true"><Plus size={14} /></span>
+          <span>添加主机</span>
+          <kbd aria-hidden="true">{mac ? '⌘N' : 'Ctrl⇧N'}</kbd>
+        </button>
       </div>
     </aside>
   </div>

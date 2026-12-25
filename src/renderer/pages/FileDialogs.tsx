@@ -1,5 +1,5 @@
-import { useEffect, useState } from 'react'
-import { Save } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState } from 'react'
+import { FileCode2, Save } from 'lucide-react'
 import type { RemoteText } from '../../shared/api'
 import { api, errorMessage } from '../api'
 import { Button, Field, Modal } from '../components/ui'
@@ -12,6 +12,11 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
   const [draft, setDraft] = useState(''), [error, setError] = useState('')
   const [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false)
   const dirty = loaded && loaded.text !== draft
+  const gutter = useRef<HTMLPreElement>(null)
+  const lines = useMemo(() => draft.split(/\r\n|\r|\n/).length, [draft])
+  const numbers = useMemo(() => Array.from({ length: lines }, (_, index) => index + 1).join('\n'), [lines])
+  const characters = useMemo(() => Array.from(draft).length, [draft])
+  const name = path.slice(path.lastIndexOf('/') + 1) || path
   useEffect(() => {
     let active = true
     void api.readRemoteText(sessionId, path).then(result => {
@@ -35,13 +40,26 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
 
   return <Modal title="编辑文本" subtitle={path} wide onClose={requestClose}>
     <div className="form-body">
-      {loaded ? <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} readOnly={busy || discard}
-        value={draft} onChange={event => setDraft(event.target.value)} /> : !error && <p role="status">正在读取文件…</p>}
+      {loaded ? <div className={`code-editor ${dirty ? 'is-dirty' : ''}`}>
+        <div className="code-editor-head">
+          <span className="code-editor-file"><FileCode2 size={14} /><span title={path}>{name}</span></span>
+          <span className={`code-editor-state ${dirty ? 'dirty' : ''}`}>{dirty ? '有未保存的更改' : '无更改'}</span>
+        </div>
+        <div className="code-editor-body">
+          <pre className="code-editor-gutter" ref={gutter} aria-hidden="true">{numbers}</pre>
+          <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} wrap="off" readOnly={busy || discard}
+            value={draft} onChange={event => setDraft(event.target.value)}
+            onScroll={event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop }} />
+        </div>
+        <div className="code-editor-foot">
+          <span>UTF-8</span><span>{lines} 行</span><span>{characters} 个字符</span>
+          {(busy || discard) && <span>只读</span>}
+        </div>
+      </div> : !error && <p className="file-loading" role="status">正在读取文件…</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       {discard ? <div className="modal-actions">
         <Button onClick={() => setDiscard(false)}>继续编辑</Button><Button variant="danger" onClick={close}>放弃更改</Button>
       </div> : <div className="modal-actions">
-        <span className="small">UTF-8</span>
         <Button disabled={busy} onClick={requestClose}>取消</Button>
         <Button variant="primary" disabled={!dirty} busy={busy} onClick={() => void save()}><Save size={15} />保存</Button>
       </div>}

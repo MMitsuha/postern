@@ -27,8 +27,9 @@ export const identitySchema = z.object({
 export const snippetSchema = z.object({ id, name: z.string().trim().min(1).max(100), command: z.string().min(1).max(100000), group: z.string().max(60) })
 const hexColor = z.string().regex(/^#[a-f0-9]{6}$/i)
 export const settingsSchema = z.object({
+  appearance: z.enum(['system', 'light', 'dark']).default('system'),
   uiFontFamily: z.enum(['system', 'serif', 'mono', 'inter', 'noto-sans-sc']).default('system'),
-  terminalTheme: z.enum(['paper', 'ink', 'custom']).default('paper'),
+  terminalTheme: z.enum(['obsidian', 'termius', 'ink', 'dracula', 'nord', 'tokyo-night', 'paper', 'solarized-light', 'custom']).default('obsidian'),
   terminalColors: z.object({ foreground: hexColor, background: hexColor, cursor: hexColor }).nullable().default(null),
   fontSize: z.number().int().min(11).max(22).default(14),
   cursorStyle: z.enum(['block', 'bar', 'underline']).default('bar'),

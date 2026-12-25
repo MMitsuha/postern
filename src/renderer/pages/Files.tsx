@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { ArrowUpFromLine, Download, FilePenLine, FolderOpen, FolderPlus, FolderUp, HardDriveDownload, KeyRound, Pencil, Server, ServerCog, Trash2, Upload } from 'lucide-react'
 import { maxFileSelection } from '../../shared/schema'
 import type { ConflictPolicy, LocalFolder, LocalLocation, RemoteFile, UploadResult } from '../../shared/api'
-import type { Notify, Session } from '../types'
+import { sessionEndpoint, type Notify, type Session } from '../types'
 import { api, errorMessage } from '../api'
 import { Button, Empty, IconButton, Modal, PageHeader, Presence } from '../components/ui'
 import { FilePane } from './FilePane'
@@ -15,8 +15,8 @@ type DragSource = { local: boolean; path: string; files: RemoteFile[] }
 
 export function FilesPage({ session, sessions = [], notify, onConnect }: FilesPageProps) {
   if (!session || session.status !== 'connected' || session.host.local) return <div className="page files-page">
-    <PageHeader title="SFTP 文件" />
-    <Empty icon={<FolderOpen size={33} strokeWidth={1} />} title="尚未连接主机" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} />
+    <PageHeader title="SFTP 文件" subtitle="本地与远程双栏文件管理，支持拖放传输。" />
+    <Empty icon={<FolderOpen size={30} strokeWidth={1.5} />} title="尚未连接主机" description="连接一台 SSH 主机后，即可浏览远程文件并在本机与服务器之间传输。" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} />
   </div>
   const targets = sessions.filter(item => item.status === 'connected' && !item.host.local && item.id !== session.id)
   return <SessionFiles key={session.id} session={session} targets={targets} notify={notify} />
@@ -214,7 +214,7 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
     refreshAfterChange(path)
   }
   return <div className="page files-page">
-    <PageHeader title="SFTP 文件" action={<div className="header-actions">
+    <PageHeader title="SFTP 文件" subtitle={sessionEndpoint(session)} action={<div className="header-actions file-actions">
       <label className="file-conflict">同名项目
         <select value={conflict} aria-label="同名处理" onChange={event => setConflict(event.target.value as ConflictPolicy)}>
           <option value="skip">跳过</option><option value="rename">自动重命名</option><option value="overwrite">覆盖</option>
@@ -245,7 +245,9 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
           {localSelected.length > 0 && <Button variant="ghost" disabled={localSelected.length > maxFileSelection} onClick={() => uploadLocal(local.files.filter(file => localSelected.includes(file.name)))}><Upload size={14} />上传所选</Button>}
           <IconButton label="更换本地文件夹" onClick={() => void loadLocal()} disabled={localBusy}><FolderOpen size={16} /></IconButton>
         </>}>
-        {!local ? <div className="file-authorize"><HardDriveDownload size={30} strokeWidth={1.4} />
+        {!local ? <div className="file-authorize">
+          <span className="file-authorize-icon" aria-hidden="true"><HardDriveDownload size={22} /></span>
+          <p>授权一个本地文件夹，即可在两栏之间拖放上传或下载。</p>
           <Button busy={localBusy} onClick={() => void loadLocal()}><FolderOpen size={15} />选择本地文件夹</Button>
         </div> : undefined}
       </FilePane>

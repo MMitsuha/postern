@@ -22,6 +22,12 @@ function resultLabel({ result, error }: Run) {
   return result.code === null ? '未返回退出码' : result.code === 0 ? '成功' : '退出码 ' + result.code
 }
 
+function resultTone({ result, error }: Run) {
+  if (error) return 'ops-fail'
+  if (!result) return 'ops-pending'
+  return result.code === 0 && !result.cancelled && !result.timedOut ? 'ops-ok' : 'ops-fail'
+}
+
 function Target({ session, index }: { session: Session; index: number }) {
   const gateways = session.route?.map(host => sessionEndpoint({ host })).join(' → ') ?? session.host.proxyJumpId
   return <><span className="ops-number">{String(index + 1).padStart(2, '0')}</span>
@@ -59,7 +65,7 @@ export function PasteDialog({ text, source, targets, onConfirm, onClose }: {
       <ol className="ops-targets" aria-label="接收终端">
         {recipients.map((s, index) => <li key={s.id} className="ops-row">
           <Target session={s} index={index} />
-          {targets && s.id === source.id && <span className="tag">当前终端</span>}
+          {targets && s.id === source.id && <span className="badge badge-accent">当前终端</span>}
         </li>)}
       </ol>
       <div className="modal-actions">
@@ -107,17 +113,21 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
   }
   const title = runs.length ? '执行结果' : snippet ? (reviewing ? '确认批量执行' : '批量执行') : '广播输入'
   const subtitle = snippet ? snippet.name : '按键将发送到所有勾选的终端。请勿在广播时输入密码或其他敏感内容。'
+  const finished = runs.filter(r => r.result || r.error).length
   return <Modal title={title} subtitle={subtitle} onClose={() => { if (!busy) onClose() }} wide>
-    <div className="form-body ops-dialog">
+    <div className={`form-body ops-dialog${snippet ? '' : ' broadcast-dialog'}`}>
       {runs.length > 0 ? <>
-        <div role="status">已完成 {runs.filter(r => r.result || r.error).length} / {runs.length}</div>
-        <div className="ops-results">{runs.map(run => <div key={run.requestId}>
+        <div className="ops-progress-head">
+          <div role="status">已完成 {finished} / {runs.length}</div>
+          <div className="ops-progress" aria-hidden="true"><span style={{ width: `${Math.round(100 * finished / runs.length)}%` }} /></div>
+        </div>
+        <div className="ops-results">{runs.map(run => <div key={run.requestId} className="ops-result">
           <div className="ops-row">
             <Target session={run.session} index={sessions.findIndex(s => s.id === run.session.id)} />
-            <strong className={run.result?.code === 0 ? 'ops-ok' : ''}>{resultLabel(run)}</strong>
+            <strong className={`ops-status ${resultTone(run)}`}>{resultLabel(run)}</strong>
           </div>
-          {(run.error || run.result?.output) && <pre className="code-block">{run.error || run.result?.output}</pre>}
-          {run.result?.truncated && <small>仅显示前 64 KiB 输出。</small>}
+          {(run.error || run.result?.output) && <pre className={`code-block${run.error ? ' ops-error-output' : ''}`}>{run.error || run.result?.output}</pre>}
+          {run.result?.truncated && <small className="ops-note">仅显示前 64 KiB 输出。</small>}
         </div>)}</div>
         {runs.some(r => r.result?.cancelled || r.result?.timedOut) && <p className="field-hint">已关闭命令通道，远端进程可能仍在运行。</p>}
         <div className="modal-actions">{busy ? <Button onClick={cancel}><Square size={14} />取消执行</Button>
@@ -135,11 +145,11 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
           {(reviewing ? execution : terminals).map(s => {
             const index = sessions.findIndex(item => item.id === s.id)
             return reviewing ? <div className="ops-row" key={s.id}><Target session={s} index={index} /></div>
-              : <label className="ops-row" key={s.id}>
+              : <label className={`ops-row selectable${sourceId === s.id ? ' is-source' : ''}`} key={s.id}>
                 <input type="checkbox" checked={selected.has(s.id)} disabled={sourceId === s.id}
                   onChange={e => setSelection(e.target.checked ? [...selection, s] : selection.filter(item => item.id !== s.id))} />
                 <Target session={s} index={index} />
-                {s.id === sourceId && <span className="tag">当前终端</span>}
+                {s.id === sourceId && <span className="badge badge-accent">当前终端</span>}
               </label>
           })}
         </div>

@@ -6,6 +6,7 @@ import { cloudSchema, hostSchema, identitySchema, invalidProxyJumps, secretSchem
 // field must not turn into an edit that resets a setting on every other device.
 const setting = settingsSchema.shape
 const syncSettingsSchema = z.strictObject({
+  appearance: setting.appearance,
   uiFontFamily: setting.uiFontFamily.removeDefault(),
   terminalTheme: setting.terminalTheme.removeDefault(),
   terminalColors: setting.terminalColors.removeDefault(),

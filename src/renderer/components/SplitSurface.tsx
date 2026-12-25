@@ -2,6 +2,8 @@ import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { arrangeSplit, resizeSplit, type Divider, type SplitLayout } from '../split-layout'
 import type { Session } from '../types'
 
+import './operations.css'
+
 type Props = {
   layout: SplitLayout | null
   sessions: Session[]
@@ -31,7 +33,7 @@ export function SplitSurface({ layout, sessions, active, theme, onChange, childr
     cell?.scrollIntoView({ block: 'nearest', inline: 'nearest' })
   }, [active, layout])
 
-  return <div ref={viewport} className={`terminals ${layout ? 'split' : ''} theme-${theme}`}
+  return <div ref={viewport} className={`terminals ${layout ? 'split' : ''}${preview ? ' is-resizing' : ''} theme-${theme}`}
     data-direction={layout?.direction} hidden={!active}>
     <div className="terminal-surface" style={bounds ? { width: bounds.width, height: bounds.height } : undefined}>
       {sessions.map(session => {

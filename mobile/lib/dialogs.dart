@@ -2,14 +2,17 @@ import 'package:file_selector/file_selector.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'hosts.dart';
+import 'theme.dart';
 import 'vault.dart';
 
 Future<bool> confirm(
   BuildContext context,
   String title,
   String body,
-  String action,
-) async {
+  String action, {
+  bool destructive = false,
+}) async {
+  final c = PosternColors.of(context);
   return await showDialog<bool>(
         context: context,
         builder: (ctx) => AlertDialog(
@@ -21,6 +24,12 @@ Future<bool> confirm(
               child: const Text('取消'),
             ),
             FilledButton(
+              style: destructive
+                  ? FilledButton.styleFrom(
+                      backgroundColor: c.danger,
+                      foregroundColor: const Color(0xFFFFFFFF),
+                    )
+                  : null,
               onPressed: () => Navigator.pop(ctx, true),
               child: Text(action),
             ),
@@ -89,28 +98,82 @@ class _LoginState extends State<LoginDialog> {
 
   @override
   Widget build(BuildContext context) {
+    final c = PosternColors.of(context);
     final host = widget.host;
     return AlertDialog(
       scrollable: true,
-      title: Text(
-        host == null
-            ? '导入加密备份'
-            : widget.target == null
-            ? '连接主机'
-            : '连接跳板机',
+      title: Row(
+        children: [
+          Container(
+            width: 30,
+            height: 30,
+            decoration: BoxDecoration(
+              color: c.accentSoft,
+              borderRadius: const BorderRadius.all(Radius.circular(8)),
+              border: Border.all(color: c.accentBorder),
+            ),
+            child: Icon(
+              host == null
+                  ? Icons.enhanced_encryption_outlined
+                  : widget.target == null
+                  ? Icons.terminal_rounded
+                  : Icons.route_outlined,
+              size: 16,
+              color: c.accentText,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              host == null
+                  ? '导入加密备份'
+                  : widget.target == null
+                  ? '连接主机'
+                  : '连接跳板机',
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+          ),
+        ],
       ),
       content: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
           if (host != null) ...[
-            Text(host.endpoint),
-            if (widget.target != null) Text('目标：${widget.target}'),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              decoration: BoxDecoration(
+                color: c.elevated,
+                borderRadius: const BorderRadius.all(Radius.circular(10)),
+                border: Border.all(color: c.border),
+              ),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    host.endpoint,
+                    style: PosternTheme.monoStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w600,
+                      color: c.textPrimary,
+                    ),
+                  ),
+                  if (widget.target != null) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      '目标：${widget.target}',
+                      style: TextStyle(color: c.textMuted, fontSize: 12),
+                    ),
+                  ],
+                ],
+              ),
+            ),
             if (widget.credential case final credential?)
               Padding(
                 padding: const EdgeInsets.only(top: 12),
                 child: FilledButton.icon(
-                  icon: const Icon(Icons.key),
+                  icon: const Icon(Icons.key_rounded, size: 18),
                   onPressed: () => Navigator.pop(context, credential.login),
                   label: Text(
                     '使用同步${credential.login.keyText == null ? "密码" : "私钥"}：${credential.name}',
@@ -131,18 +194,32 @@ class _LoginState extends State<LoginDialog> {
                 error = null;
               }),
             ),
-            if (useKey)
+            if (useKey) ...[
+              const SizedBox(height: 12),
               OutlinedButton.icon(
                 onPressed: chooseKey,
-                icon: const Icon(Icons.key),
+                icon: Icon(
+                  fileName == null
+                      ? Icons.key_rounded
+                      : Icons.check_circle_outline_rounded,
+                  size: 18,
+                  color: fileName == null ? c.textSecondary : c.success,
+                ),
                 label: Text(
                   fileName ?? '选择私钥',
                   maxLines: 1,
                   overflow: TextOverflow.ellipsis,
+                  style: fileName == null
+                      ? null
+                      : PosternTheme.monoStyle(
+                          fontSize: 13,
+                          color: c.textPrimary,
+                        ),
                 ),
               ),
+            ],
           ],
-          const SizedBox(height: 16),
+          const SizedBox(height: 14),
           TextField(
             controller: input,
             autofocus: widget.credential == null,
@@ -194,8 +271,15 @@ class _HostEditorState extends State<HostEditor> {
   late final Map<String, dynamic> fields =
       widget.original?.toMap() ?? {'port': 22};
   String? error;
-  Widget field(String key, String label, {bool number = false}) => Padding(
-    padding: const EdgeInsets.only(bottom: 16),
+
+  Widget field(
+    String key,
+    String label, {
+    bool number = false,
+    bool mono = false,
+    double bottomPadding = 14,
+  }) => Padding(
+    padding: EdgeInsets.only(bottom: bottomPadding),
     child: TextFormField(
       readOnly:
           widget.lockTarget && ['address', 'port', 'username'].contains(key),
@@ -205,9 +289,11 @@ class _HostEditorState extends State<HostEditor> {
       autocorrect: false,
       enableSuggestions: false,
       textInputAction: TextInputAction.next,
+      style: mono ? PosternTheme.monoStyle(fontSize: 14) : null,
       decoration: InputDecoration(labelText: label),
     ),
   );
+
   void submit() {
     try {
       final host = Host.fromMap({
@@ -220,57 +306,163 @@ class _HostEditorState extends State<HostEditor> {
     }
   }
 
-  @override
-  Widget build(BuildContext context) => Scaffold(
-    appBar: AppBar(
-      title: Text(
-        widget.quick
-            ? '快速连接'
-            : widget.original == null
-            ? '新建主机'
-            : '编辑主机',
-      ),
-    ),
-    body: SafeArea(
-      child: ListView(
-        padding: const EdgeInsets.all(20),
-        children: [
-          if (!widget.quick) field('name', '主机名称（可选）'),
-          if (widget.lockTarget)
-            const Padding(
-              padding: EdgeInsets.only(bottom: 16),
-              child: Text('此主机关联了身份、跳板或其他桌面配置。请在桌面端修改连接目标。'),
-            ),
-          field('address', '主机名或 IP 地址'),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(child: field('username', '用户名')),
-              const SizedBox(width: 12),
-              SizedBox(width: 100, child: field('port', '端口', number: true)),
-            ],
-          ),
-          if (!widget.quick) ...[
-            field('group', '分组（可选）'),
-            SwitchListTile(
-              contentPadding: EdgeInsets.zero,
-              title: const Text('加入收藏'),
-              value: fields['favorite'] == true,
-              onChanged: (v) => setState(() => fields['favorite'] = v),
-            ),
-          ],
-          if (error != null)
-            Text(
-              error!,
-              style: TextStyle(color: Theme.of(context).colorScheme.error),
-            ),
-          const SizedBox(height: 16),
-          FilledButton(
-            onPressed: submit,
-            child: Text(widget.quick ? '选择登录方式' : '保存主机'),
-          ),
-        ],
+  Widget _sectionLabel(PosternColors c, String title) => Padding(
+    padding: const EdgeInsets.only(bottom: 12),
+    child: Text(
+      title,
+      style: TextStyle(
+        color: c.textMuted,
+        fontSize: 12.5,
+        fontWeight: FontWeight.w600,
+        letterSpacing: 0.3,
       ),
     ),
   );
+
+  @override
+  Widget build(BuildContext context) {
+    final c = PosternColors.of(context);
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(
+          widget.quick
+              ? '快速连接'
+              : widget.original == null
+              ? '新建主机'
+              : '编辑主机',
+        ),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: ListView(
+              padding: const EdgeInsets.all(16),
+              children: [
+                Card(
+                  child: Padding(
+                    padding: const EdgeInsets.all(16),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        _sectionLabel(c, widget.quick ? '临时连接目标' : '连接配置'),
+                        if (!widget.quick) field('name', '主机名称（可选）'),
+                        if (widget.lockTarget)
+                          Container(
+                            margin: const EdgeInsets.only(bottom: 14),
+                            padding: const EdgeInsets.all(12),
+                            decoration: BoxDecoration(
+                              color: c.warningSoft,
+                              borderRadius: const BorderRadius.all(
+                                Radius.circular(10),
+                              ),
+                              border: Border.all(color: c.warning),
+                            ),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Icon(
+                                  Icons.lock_outline_rounded,
+                                  size: 18,
+                                  color: c.warning,
+                                ),
+                                const SizedBox(width: 8),
+                                Expanded(
+                                  child: Text(
+                                    '此主机关联了身份、跳板或其他桌面配置。请在桌面端修改连接目标。',
+                                    style: TextStyle(
+                                      color: c.textPrimary,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
+                        field('address', '主机名或 IP 地址', mono: true),
+                        Row(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Expanded(
+                              child: field(
+                                'username',
+                                '用户名',
+                                mono: true,
+                                bottomPadding: 0,
+                              ),
+                            ),
+                            const SizedBox(width: 12),
+                            SizedBox(
+                              width: 100,
+                              child: field(
+                                'port',
+                                '端口',
+                                number: true,
+                                mono: true,
+                                bottomPadding: 0,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+                if (!widget.quick) ...[
+                  const SizedBox(height: 12),
+                  Card(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          _sectionLabel(c, '分组与标记'),
+                          field('group', '分组（可选）', bottomPadding: 6),
+                          SwitchListTile(
+                            contentPadding: EdgeInsets.zero,
+                            title: const Text('加入收藏'),
+                            value: fields['favorite'] == true,
+                            onChanged: (v) =>
+                                setState(() => fields['favorite'] = v),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+                if (error != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.all(12),
+                    decoration: BoxDecoration(
+                      color: c.dangerSoft,
+                      borderRadius: const BorderRadius.all(Radius.circular(10)),
+                      border: Border.all(color: c.dangerBorder),
+                    ),
+                    child: Text(
+                      error!,
+                      style: TextStyle(
+                        color: c.danger,
+                        fontSize: 13.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  height: 46,
+                  child: FilledButton(
+                    onPressed: submit,
+                    child: Text(widget.quick ? '选择登录方式' : '保存主机'),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 }

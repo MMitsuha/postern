@@ -5,12 +5,13 @@ import { gatewayRoute } from '../../shared/connection-route'
 import type { Host, Workspace } from '../../shared/schema'
 import { errorMessage } from '../api'
 import { Button, Field, Modal } from './ui'
+import './collection.css'
 
 const modes = {
-  connect: { title: '批量连接', icon: TerminalSquare },
-  edit: { title: '批量编辑', icon: Check },
-  move: { title: '移动分组', icon: FolderInput },
-  delete: { title: '批量删除', icon: Trash2 }
+  connect: { title: '批量连接', icon: TerminalSquare, summary: '核对每台主机的身份凭据与连接路径后再连接。' },
+  edit: { title: '批量编辑', icon: Check, summary: '仅修改勾选的字段，其余设置保持不变。' },
+  move: { title: '移动分组', icon: FolderInput, summary: '所选主机将移动到目标分组，连接配置不变。' },
+  delete: { title: '批量删除', icon: Trash2, summary: '删除前请逐一核对下列主机。' }
 }
 export type HostBatchMode = keyof typeof modes
 type HostBatchProps = {
@@ -67,7 +68,7 @@ export function HostBatchDialog({ mode, hosts, workspace, onBatch, onClose, onDo
   const blocked = routes?.some(route => route.error)
   const disabled = blocked || (mode === 'edit' && !Object.values(enabled).some(Boolean))
     || (mode === 'move' && (!destination || (destination === 'new' && !group)))
-  const { title, icon: Icon } = modes[mode]
+  const { title, icon: Icon, summary } = modes[mode]
   const count = `${hosts.length} 台主机`
   const confirm = { connect: `连接 ${count}`, delete: `删除 ${count}`, move: '确认移动', edit: '保存更改' }[mode]
 
@@ -89,6 +90,10 @@ export function HostBatchDialog({ mode, hosts, workspace, onBatch, onClose, onDo
 
   return <Modal title={title} subtitle={`已选 ${count}`} wide onClose={() => { if (!busy) onClose() }}>
     <form className="form-body host-batch-form" onSubmit={submit}>
+      <div className={`batch-summary ${mode === 'delete' ? 'danger' : ''}`}>
+        <span className="batch-summary-icon" aria-hidden="true"><Icon size={15} /></span>
+        <span>{summary}</span>
+      </div>
       <ul className="batch-review" aria-label="所选主机">
         {hosts.map((host, index) => <li key={host.id}>
           <div><strong>{host.name}</strong><span className="mono">{endpoint(host)}</span></div>

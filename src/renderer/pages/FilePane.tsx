@@ -1,5 +1,5 @@
-import { useEffect, useState, type DragEvent, type ReactNode } from 'react'
-import { ArrowUp, Download, File, Folder, HardDrive, RefreshCw, Search, Server, Star, Upload } from 'lucide-react'
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, CornerLeftUp, Download, Eye, EyeOff, File, Folder, HardDrive, Link2, RefreshCw, Search, Server, Star, Upload } from 'lucide-react'
 import { maxFileSelection } from '../../shared/schema'
 import type { RemoteFile } from '../../shared/api'
 import { useListMotion } from '../motion'
@@ -23,6 +23,24 @@ type PaneProps = {
   hostId?: string
 }
 
+type SortKey = 'name' | 'size' | 'modified'
+type Sort = { key: SortKey; direction: 'asc' | 'desc' } | null
+
+const collator = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' })
+
+function sortFiles(files: RemoteFile[], sort: Sort) {
+  if (!sort) return files
+  const factor = sort.direction === 'asc' ? 1 : -1
+  return [...files].sort((a, b) => {
+    // Directories stay grouped ahead of files regardless of the chosen column.
+    if (a.isDirectory !== b.isDirectory) return a.isDirectory ? -1 : 1
+    const order = sort.key === 'name' ? collator.compare(a.name, b.name)
+      : sort.key === 'size' ? (a.isDirectory ? 0 : a.size - b.size)
+        : a.modified - b.modified
+    return (order || collator.compare(a.name, b.name)) * factor
+  })
+}
+
 function readFavorites(key: string): string[] {
   try {
     const paths: unknown = JSON.parse(localStorage.getItem(key) || '[]')
@@ -41,8 +59,8 @@ function Favorites({ hostId, path, load }: Pick<PaneProps, 'path' | 'load'> & { 
     try { localStorage.setItem(key, JSON.stringify(next)) } catch { /* Retain session-only favorites. */ }
   }
   return <>
-    <IconButton label={saved ? '取消收藏目录' : '收藏当前目录'} aria-pressed={saved} onClick={toggle}>
-      <Star size={16} fill={saved ? 'currentColor' : 'none'} />
+    <IconButton label={saved ? '取消收藏目录' : '收藏当前目录'} aria-pressed={saved} className={saved ? 'is-active' : ''} onClick={toggle}>
+      <Star size={15} className={saved ? 'star-filled' : ''} />
     </IconButton>
     {paths.length > 0 && <select className="file-favorites" value="" aria-label="收藏目录" onChange={event => load(event.target.value)}>
       <option value="" disabled>收藏</option>
@@ -51,15 +69,34 @@ function Favorites({ hostId, path, load }: Pick<PaneProps, 'path' | 'load'> & { 
   </>
 }
 
+function SortHeader({ label, column, sort, onSort, className }: { label: string; column: SortKey; sort: Sort; onSort: (key: SortKey) => void; className?: string }) {
+  const active = sort?.key === column
+  return <th className={className} aria-sort={active ? (sort.direction === 'asc' ? 'ascending' : 'descending') : undefined}>
+    <button type="button" className={`file-sort ${active ? 'active' : ''}`} title={`按${label}排序`} onClick={() => onSort(column)}>
+      <span>{label}</span>
+      {active ? (sort.direction === 'asc' ? <ArrowUp size={12} /> : <ArrowDown size={12} />) : <ArrowUpDown size={12} className="file-sort-idle" />}
+    </button>
+  </th>
+}
+
 export function FilePane({ local, label, path, files, selected, setSelected, busy, error, load, transfer, onDrag, onDrop, actions, children, hostId }: PaneProps) {
   const [query, setQuery] = useState(''), [draft, setDraft] = useState(path), [dragging, setDragging] = useState(false)
-  const filtered = query ? files.filter(file => file.name.toLowerCase().includes(query.toLowerCase())) : files
+  const [showHidden, setShowHidden] = useState(true), [sort, setSort] = useState<Sort>(null)
+  const hiddenCount = useMemo(() => files.filter(file => file.name.startsWith('.')).length, [files])
+  const filtered = useMemo(() => {
+    const needle = query.toLowerCase()
+    const shown = files.filter(file => (showHidden || !file.name.startsWith('.')) && (!needle || file.name.toLowerCase().includes(needle)))
+    return sortFiles(shown, sort)
+  }, [files, query, showHidden, sort])
   const listRef = useListMotion<HTMLTableSectionElement>(filtered.map(file => path + '/' + file.name).join('|'))
   const checked = new Set(selected)
   const side = local ? '本地' : '远程'
   const all = filtered.length > 0 && filtered.every(item => checked.has(item.name))
   useEffect(() => { setDraft(path); setQuery('') }, [path])
   function toggle(name: string) { setSelected(checked.has(name) ? selected.filter(item => item !== name) : [...selected, name]) }
+  function changeSort(key: SortKey) {
+    setSort(current => current?.key !== key ? { key, direction: 'asc' } : current.direction === 'asc' ? { key, direction: 'desc' } : null)
+  }
   function startDrag(event: DragEvent, file: RemoteFile) {
     event.dataTransfer.effectAllowed = 'copy'
     event.dataTransfer.setData('application/x-postern-files', side)
@@ -72,7 +109,7 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
     setDragging(true)
   }
 
-  return <section className={'file-pane' + (dragging ? ' file-drop' : '')} aria-label={side + '文件'}
+  return <section className={`file-pane ${local ? 'local' : 'remote'}${dragging ? ' file-drop' : ''}`} aria-label={side + '文件'}
     onDragOver={accept} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
     onDragEnd={() => { onDrag(null); setDragging(false) }}
     onDrop={event => {
@@ -81,22 +118,26 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
       if (!busy) onDrop(Array.from(event.dataTransfer.files))
     }}>
     <div className="file-pane-heading">
-      {local ? <HardDrive size={16} /> : <Server size={16} />}
+      <span className="file-pane-icon" aria-hidden="true">{local ? <HardDrive size={15} /> : <Server size={15} />}</span>
       <strong>{side}</strong>
       {label && <span className="tag" title={label}>{label}</span>}
-      {actions}
+      <span className="file-pane-actions">{actions}</span>
     </div>
     {children ?? <>
       <div className="file-toolbar">
-        <IconButton label={local ? '本地上级目录' : '上级目录'} disabled={path === '/'} onClick={() => load(path.slice(0, path.lastIndexOf('/')) || '/')}><ArrowUp size={16} /></IconButton>
-        <form onSubmit={event => { event.preventDefault(); load(draft.startsWith('/') ? draft : '/' + draft) }}>
-          <input aria-label={side + '目录路径'} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setDraft(path) }} />
+        <IconButton label={local ? '本地上级目录' : '上级目录'} disabled={path === '/'} onClick={() => load(path.slice(0, path.lastIndexOf('/')) || '/')}><CornerLeftUp size={15} /></IconButton>
+        <form className="file-path" onSubmit={event => { event.preventDefault(); load(draft.startsWith('/') ? draft : '/' + draft) }}>
+          <input aria-label={side + '目录路径'} spellCheck={false} value={draft} onChange={event => setDraft(event.target.value)} onKeyDown={event => { if (event.key === 'Escape') setDraft(path) }} />
         </form>
-        <IconButton label={local ? '刷新本地目录' : '刷新目录'} disabled={busy} onClick={() => load(path)}><RefreshCw size={15} className={busy ? 'spin' : ''} /></IconButton>
+        <IconButton label={local ? '刷新本地目录' : '刷新目录'} disabled={busy} onClick={() => load(path)}><RefreshCw size={14} className={busy ? 'spin' : ''} /></IconButton>
       </div>
       <div className="file-filter">
-        <label><Search size={14} /><input type="search" value={query} aria-label={'搜索' + side + '文件'} placeholder="搜索当前目录"
+        <label className="file-search"><Search size={13} /><input type="search" value={query} aria-label={'搜索' + side + '文件'} placeholder="搜索当前目录"
           onChange={event => { setQuery(event.target.value); setSelected([]) }} /></label>
+        <IconButton label={showHidden ? `隐藏${side}点文件` : `显示${side}点文件`} aria-pressed={!showHidden} className={showHidden ? '' : 'is-active'}
+          onClick={() => { setShowHidden(value => !value); setSelected([]) }}>
+          {showHidden ? <Eye size={15} /> : <EyeOff size={15} />}
+        </IconButton>
         {hostId && <Favorites hostId={hostId} path={path} load={load} />}
       </div>
       {error && <p className="form-error" role="alert">{error}</p>}
@@ -105,36 +146,43 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
           <thead><tr>
             <th className="file-check"><input type="checkbox" aria-label={local ? '全选本地文件' : '全选文件'} checked={all}
               disabled={!filtered.length} onChange={() => setSelected(all ? [] : filtered.map(file => file.name))} /></th>
-            <th>文件名</th><th>权限</th><th>大小</th><th>修改时间</th><th aria-label="操作" />
+            <SortHeader label="文件名" column="name" sort={sort} onSort={changeSort} />
+            <th className="file-col-mode">权限</th>
+            <SortHeader label="大小" column="size" sort={sort} onSort={changeSort} className="file-col-size" />
+            <SortHeader label="修改时间" column="modified" sort={sort} onSort={changeSort} className="file-col-modified" />
+            <th className="file-col-action" aria-label="操作" />
           </tr></thead>
           <tbody ref={listRef}>{filtered.map(file => {
             const mode = (file.isSymlink ? 'l' : file.isDirectory ? 'd' : '-') + (file.mode & 0o7777).toString(8).padStart(4, '0')
             const modified = new Date(file.modified * 1000).toLocaleString('zh-CN')
             const itemPath = path.replace(/\/$/, '') + '/' + file.name
-            return <tr key={itemPath} data-motion-key={itemPath} className={checked.has(file.name) ? 'selected' : ''}
+            return <tr key={itemPath} data-motion-key={itemPath} className={`${checked.has(file.name) ? 'selected' : ''}${file.name.startsWith('.') ? ' dotfile' : ''}`}
               draggable onDragStart={event => startDrag(event, file)}>
               <td className="file-check"><input type="checkbox" aria-label={(local ? '选择本地 ' : '选择 ') + file.name} checked={checked.has(file.name)} onChange={() => toggle(file.name)} /></td>
               <td>
-                <button className="file-name" title={file.name} onClick={() => file.isDirectory ? load(itemPath) : toggle(file.name)}>
-                  {file.isDirectory ? <Folder size={16} className="accent" /> : <File size={16} />}
-                  <span>{file.name}{file.isSymlink && <small className="symlink-mark">链接</small>}</span>
+                <button className={`file-name ${file.isDirectory ? 'is-directory' : ''}`} title={file.name} onClick={() => file.isDirectory ? load(itemPath) : toggle(file.name)}>
+                  {file.isDirectory ? <Folder size={15} className="file-icon folder" /> : <File size={15} className="file-icon" />}
+                  <span>{file.name}{file.isSymlink && <small className="symlink-mark"><Link2 size={10} />链接</small>}</span>
                 </button>
-                <small className="file-compact-meta"><span className="mono">{mode}</span><span>{modified}</span></small>
+                <small className="file-compact-meta"><span className="mono">{mode}</span><span>{file.isDirectory ? '文件夹' : formatBytes(file.size)}</span><span>{modified}</span></small>
               </td>
-              <td className="mono">{mode}</td><td>{file.isDirectory ? '—' : formatBytes(file.size)}</td><td>{modified}</td>
-              <td><IconButton label={(local ? '上传 ' : '下载 ') + file.name} onClick={() => transfer([file])}>
-                {local ? <Upload size={15} /> : <Download size={15} />}
+              <td className="mono file-col-mode">{mode}</td>
+              <td className="file-col-size">{file.isDirectory ? '—' : formatBytes(file.size)}</td>
+              <td className="file-col-modified">{modified}</td>
+              <td className="file-col-action"><IconButton label={(local ? '上传 ' : '下载 ') + file.name} onClick={() => transfer([file])}>
+                {local ? <Upload size={14} /> : <Download size={14} />}
               </IconButton></td>
             </tr>
           })}</tbody>
         </table>
-        {!filtered.length && !busy && !error && <p className="file-placeholder">{query ? '没有匹配的文件' : '此目录为空'}</p>}
+        {!filtered.length && !busy && !error && <p className="file-placeholder">{query ? '没有匹配的文件' : !showHidden && hiddenCount ? '只有点文件，已隐藏' : '此目录为空'}</p>}
       </div>
       <div className="file-status">
         <span>{filtered.length} 个项目</span>
-        {selected.length > 0 && selected.length <= maxFileSelection && <span>已选择 {selected.length} 项</span>}
+        {!showHidden && hiddenCount > 0 && <span className="file-status-muted">已隐藏 {hiddenCount} 个点文件</span>}
+        {selected.length > 0 && selected.length <= maxFileSelection && <span className="file-status-accent">已选择 {selected.length} 项</span>}
         {selected.length > maxFileSelection && <span className="form-error">单次最多 {maxFileSelection} 项</span>}
-        {busy && <span role="status">正在读取目录…</span>}
+        {busy && <span role="status" className="file-status-busy">正在读取目录…</span>}
       </div>
     </>}
   </section>

@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { ExternalLink, RefreshCw } from 'lucide-react'
+import { CircleCheck, ExternalLink, LogOut, RefreshCw, Server } from 'lucide-react'
 import type { SyncStatus } from '../../shared/api'
 import { syncPasswordLimit, syncRegistrationPasswordMin, syncUsernameLimit } from '../../shared/sync-auth'
 import type { SyncServerInfo } from '../../shared/sync-protocol'
@@ -10,7 +10,7 @@ import { Button, Field } from '../components/ui'
 const conflictLabels: Record<string, string> = {
   hosts: '主机', snippets: '命令片段', tunnels: '隧道规则', identities: '身份与凭据', cloud: 'WebDAV 配置',
   knownHosts: '主机信任记录（下次连接需核对指纹）', settings: '偏好设置',
-  'settings.fontSize': '终端字号', 'settings.terminalTheme': '终端主题',
+  'settings.appearance': '界面主题', 'settings.fontSize': '终端字号', 'settings.terminalTheme': '终端主题',
   'settings.cursorStyle': '光标样式', 'settings.keepaliveInterval': '心跳间隔', 'settings.confirmClose': '关闭连接确认'
 }
 
@@ -130,23 +130,34 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
   }
 
   return <section className="settings-section" aria-labelledby="sync-heading">
-    <div className="settings-label"><RefreshCw size={19} /><h3 id="sync-heading">配置同步</h3></div>
+    <div className="settings-label">
+      <span className="settings-icon" aria-hidden="true"><RefreshCw size={17} /></span>
+      <div><h3 id="sync-heading">配置同步</h3><p>端到端加密的多设备工作区同步。</p></div>
+    </div>
     <div className="settings-content sync-settings">
-      <p>工作区在本机加密后同步，包含私钥、密码和信任指纹。升级前的历史版本仍由原服务器密钥保护。</p>
+      <p className="sync-intro">工作区在本机加密后同步，包含私钥、密码和信任指纹。升级前的历史版本仍由原服务器密钥保护。</p>
       {insecure && <p className="form-error" role="alert">非本机同步服务器必须使用 HTTPS。</p>}
       {status?.loggedIn ? <>
-        <div className="sync-account"><strong>{status.username}</strong><span>{status.endpoint}</span>{status.deviceName && <span>本机设备 · {status.deviceName}</span>}</div>
-        <p>{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '正在进行首次同步…'}</p>
-        <div className="sync-actions">
-          <Button variant="primary" disabled={busy || unsaved} onClick={() => void perform('run')}>立即同步</Button>
-          {consoleButton}
-          <Button disabled={busy} onClick={() => void perform('logout')}>退出同步账号</Button>
+        <div className="sync-account">
+          <span className="sync-avatar" aria-hidden="true">{status.username.slice(0, 1).toUpperCase()}</span>
+          <div className="sync-account-copy">
+            <strong>{status.username}</strong>
+            <span className="mono"><Server size={12} />{status.endpoint}</span>
+            {status.deviceName && <span>本机设备 · {status.deviceName}</span>}
+          </div>
+          <span className="badge badge-success"><CircleCheck size={12} />已登录</span>
         </div>
-        {unsaved && <p>请先保存上方已修改的偏好设置。</p>}
-      </> : status && <form onSubmit={submitAccount}>
+        <p className="sync-meta">{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '正在进行首次同步…'}</p>
+        <div className="sync-actions">
+          <Button variant="primary" disabled={busy || unsaved} onClick={() => void perform('run')}><RefreshCw size={14} />立即同步</Button>
+          {consoleButton}
+          <Button variant="ghost" disabled={busy} onClick={() => void perform('logout')}><LogOut size={14} />退出同步账号</Button>
+        </div>
+        {unsaved && <p className="inline-note">请先保存上方已修改的偏好设置。</p>}
+      </> : status && <form className="sync-form" onSubmit={submitAccount}>
         <Field label="同步服务器地址"><input type="url" placeholder="https://sync.example.com" required maxLength={2000} value={endpoint} disabled={busy} onChange={e => { setEndpoint(e.target.value); setChecked(null); setMessage(''); setError('') }} /></Field>
         <div className="sync-actions"><Button type="button" disabled={busy || insecure || !endpoint.trim()} onClick={() => void inspect()}>检查服务器</Button>{consoleButton}</div>
-        {info && <p role="status">{info.protocol === 1 ? '此服务需要升级后才能使用加密同步。' : registrationClosed ? '已连接，公开注册已关闭。请使用已有账号登录。' : '已连接，服务器允许注册新账号。'}</p>}
+        {info && <p className="sync-status" role="status">{info.protocol === 1 ? '此服务需要升级后才能使用加密同步。' : registrationClosed ? '已连接，公开注册已关闭。请使用已有账号登录。' : '已连接，服务器允许注册新账号。'}</p>}
         <div className="form-grid">
           <Field label="用户名"><input required maxLength={syncUsernameLimit} autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
           <Field label="账号密码" hint={registering ? `注册密码至少需要 ${syncRegistrationPasswordMin} 个字符。` : undefined}>
@@ -162,7 +173,7 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
         </div>
       </form>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      {message && <p role="status">{message}</p>}
+      {message && <p className="export-success" role="status"><CircleCheck size={14} />{message}</p>}
     </div>
   </section>
 }

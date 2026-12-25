@@ -1,8 +1,9 @@
 import { useState, type FormEvent } from 'react'
-import { ArrowUpRight } from 'lucide-react'
+import { ArrowUpRight, ShieldCheck, TerminalSquare } from 'lucide-react'
 import { parseQuickAddress } from '../../shared/quick-connect'
 import { quickTargetSchema, type Identity, type QuickTarget } from '../../shared/schema'
 import { Button, Field, Modal } from './ui'
+import './collection.css'
 
 type Props = {
   identities: Identity[]
@@ -23,6 +24,7 @@ export function QuickConnect({ identities, onConnect, onClose }: Props) {
   try { parsed = parseQuickAddress(address) }
   catch (e) { addressError = e instanceof Error ? e.message : '连接地址无效。' }
   const user = parsed?.username ?? username ?? (identity?.username || 'root')
+  const preview = parsed ? `${user}@${parsed.address.includes(':') ? `[${parsed.address}]` : parsed.address}:${parsed.port ?? port}` : ''
 
   function unpack() {
     if (!parsed) { setError(addressError); return }
@@ -63,6 +65,11 @@ export function QuickConnect({ identities, onConnect, onClose }: Props) {
       {!identityId && <Field label="本次连接密码">
         <input type="password" required maxLength={10000} autoComplete="off" value={password} onChange={event => setPassword(event.target.value)} />
       </Field>}
+      <div className="dialog-endpoint" aria-live="polite">
+        <span className="dialog-endpoint-icon" aria-hidden="true"><TerminalSquare size={16} /></span>
+        <div><strong>{preview ? '即将连接' : '等待输入连接地址'}</strong><span>{preview || 'user@host:22'}</span></div>
+      </div>
+      <p className="dialog-note"><ShieldCheck size={13} aria-hidden="true" />首次连接需核对主机指纹，确认后才会建立会话。</p>
       {error && <p role="alert" className="form-error">{error}</p>}
       <div className="modal-actions">
         <Button type="button" onClick={onClose}>取消</Button>
