@@ -9,7 +9,7 @@ RUN npm ci --ignore-scripts --no-audit --no-fund
 COPY vite.sync.config.mts vitest.config.mts tsconfig.json ./
 COPY server/*.ts server/console.css server/console-live.js ./server/
 COPY src/shared/*.ts ./src/shared/
-COPY tests/setup.ts tests/sync-web.test.ts tests/sync-server.test.ts tests/sync-merge.test.ts ./tests/
+COPY tests/setup.ts tests/sync-web.test.ts tests/sync-server.test.ts tests/sync-merge.test.ts tests/sync-vault-server.test.ts ./tests/
 RUN ./node_modules/.bin/vitest run && ./node_modules/.bin/vite build --config vite.sync.config.mts
 
 FROM ${BASE_IMAGE}
@@ -25,6 +25,6 @@ USER node
 VOLUME ["/var/lib/postern-sync"]
 EXPOSE 8787
 HEALTHCHECK --interval=10s --timeout=4s --start-period=5s --retries=3 \
-    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.MYSSH_SYNC_PORT || 8787) + '/healthz').then(response => process.exit(response.status === 204 ? 0 : 1)).catch(() => process.exit(1))"]
+    CMD ["node", "-e", "fetch('http://127.0.0.1:' + (process.env.POSTERN_SYNC_PORT || process.env.MYSSH_SYNC_PORT || 8787) + '/healthz').then(response => process.exit(response.status === 204 ? 0 : 1)).catch(() => process.exit(1))"]
 ENTRYPOINT ["node", "/app/sync.mjs"]
 CMD ["serve"]

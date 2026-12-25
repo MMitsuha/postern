@@ -8,6 +8,9 @@ services:
     restart: unless-stopped
     environment:
       MYSSH_SYNC_SECURE_COOKIES: "${MYSSH_SYNC_SECURE_COOKIES:-0}"
+      POSTERN_SYNC_TRUST_PROXY: "${POSTERN_SYNC_TRUST_PROXY:-0}"
+      POSTERN_SYNC_LOG_LEVEL: "${POSTERN_SYNC_LOG_LEVEL:-info}"
+      POSTERN_SYNC_MAX_REVISIONS: "${POSTERN_SYNC_MAX_REVISIONS:-0}"
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]

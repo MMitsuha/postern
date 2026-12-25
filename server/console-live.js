@@ -7,8 +7,15 @@ let refreshing = false
 let retryTimer
 let retryDelay = 1000
 
+function setStatus(text, state) {
+  if (!status) return
+  status.textContent = text
+  if (state) status.dataset.liveState = state
+  else delete status.dataset.liveState
+}
+
 async function refresh(force = false) {
-  if (refreshing || (!force && Number(region.dataset.liveRevision) === head)) return
+  if (!region || refreshing || (!force && Number(region.dataset.liveRevision) === head)) return
   refreshing = true
   const requested = head
   try {
@@ -19,9 +26,9 @@ async function refresh(force = false) {
     if (!next) { location.reload(); return }
     region.replaceWith(next)
     region = next
-    if (source?.readyState === EventSource.OPEN) status.textContent = '已开启实时更新'
+    if (source?.readyState === EventSource.OPEN) setStatus('已开启实时更新', 'connected')
   } catch {
-    status.textContent = '实时更新暂时失败，正在重试'
+    setStatus('实时更新暂时失败，正在重试', 'error')
   } finally {
     refreshing = false
     // A notification may arrive while the page is being fetched. The next
@@ -32,10 +39,17 @@ async function refresh(force = false) {
 
 function connect() {
   if (source || !region || !window.EventSource) return
+  clearTimeout(retryTimer)
+  retryTimer = undefined
   source = new EventSource('?events=1')
-  source.onopen = () => { retryDelay = 1000; status.textContent = '已开启实时更新' }
+  source.onopen = () => {
+    retryDelay = 1000
+    setStatus('已开启实时更新', 'connected')
+  }
   source.onmessage = event => {
-    const data = JSON.parse(event.data)
+    let data
+    try { data = JSON.parse(event.data) } catch { return }
+    if (!data || typeof data !== 'object') return
     if (data.revoked) { disconnect(); location.reload(); return }
     if (Number.isSafeInteger(data.revision) && data.revision >= 0) {
       head = data.revision
@@ -43,8 +57,8 @@ function connect() {
     }
   }
   source.onerror = () => {
-    status.textContent = '实时连接中断，正在重连'
-    if (source.readyState === EventSource.CLOSED) {
+    setStatus('实时连接中断，正在重连', 'reconnecting')
+    if (source?.readyState === EventSource.CLOSED) {
       // Some proxy errors stop native EventSource retries. Re-check the page
       // session too, in case it expired while this browser was offline.
       disconnect()
@@ -54,11 +68,14 @@ function connect() {
     }
   }
 }
+
 function disconnect() {
   clearTimeout(retryTimer)
+  retryTimer = undefined
   source?.close()
   source = undefined
 }
+
 window.addEventListener('pagehide', disconnect)
 window.addEventListener('pageshow', connect)
 connect()
