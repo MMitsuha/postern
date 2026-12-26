@@ -2,9 +2,22 @@ import type { Peripheral } from '../shared/integrations'
 import type { TeamTarget } from '../shared/team'
 import type { Host } from '../shared/schema'
 import type { LocalProfile } from '../shared/local-terminal'
+import type { LaunchConfig, ProjectPort } from './session-layout'
 export type View = 'workspace' | 'identities' | 'snippets' | 'files' | 'forwards' | 'backup' | 'settings'
 export type Tool = 'files' | 'forwards'
-export type Session = { shell?:import('../shared/shell').ShellStatus; launch?:import('./session-layout').LaunchConfig; id: string; route?: Host[]; tool?: Tool; attempt?: number; host: Host & { temporary?: true; local?: LocalProfile; peripheral?:Peripheral; team?:TeamTarget; sharedCredential?:boolean }; password?: string; status: 'restored' | 'connecting' | 'connected' | 'closed' | 'error'; error?: string }
+export type Session = {
+  shell?: import('../shared/shell').ShellStatus
+  launch?: LaunchConfig
+  projectPorts?: ProjectPort[]
+  id: string
+  route?: Host[]
+  tool?: Tool
+  attempt?: number
+  host: Host & { temporary?: true; local?: LocalProfile; peripheral?: Peripheral; team?: TeamTarget; sharedCredential?: boolean }
+  password?: string
+  status: 'restored' | 'connecting' | 'connected' | 'closed' | 'error'
+  error?: string
+}
 export function localHost(profile: LocalProfile): Session['host'] {
   return {
     id: 'local:' + profile.id, local: profile, temporary: true, name: profile.label, address: '', username: '', port: 0,

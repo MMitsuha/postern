@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { Keyboard } from 'lucide-react'
 import { z } from 'zod'
 import {
@@ -10,15 +10,20 @@ import {
   type LogMatch
 } from '../../shared/desktop'
 import type { Workspace } from '../../shared/schema'
+import type { Forward } from '../../shared/api'
 import type { LocalProfile } from '../../shared/local-terminal'
 import type { Session } from '../types'
 import type { SplitLayout } from '../split-layout'
 import { api, errorMessage } from '../api'
-import { captureLayout, restoreLayout, type LaunchConfig } from '../session-layout'
+import {
+  captureLayout, maxLayoutLength, projectPortCount, restoreLayout, supportsProjectPorts,
+  type LaunchConfig, type ProjectPort
+} from '../session-layout'
+import { ProjectPortEditor } from './ProjectPortEditor'
 import { Button, Field, Modal } from './ui'
 
 const storageKey = 'postern.templates.v1'
-const templateSchema = z.array(z.object({ name: z.string().min(1).max(64), layout: z.string().max(32000) })).max(40)
+const templateSchema = z.array(z.object({ name: z.string().min(1).max(64), layout: z.string().max(maxLayoutLength) })).max(40)
 function readTemplates() {
   try {
     return templateSchema.parse(JSON.parse(localStorage.getItem(storageKey) ?? '[]'))
@@ -30,6 +35,7 @@ function readTemplates() {
 export function Templates({
   workspace,
   sessions,
+  forwards = [],
   profiles,
   active,
   split,
@@ -38,6 +44,7 @@ export function Templates({
 }: {
   workspace: Workspace
   sessions: Session[]
+  forwards?: Forward[]
   profiles: LocalProfile[]
   active: string
   split: SplitLayout | null
@@ -51,6 +58,12 @@ export function Templates({
   const [list, setList] = useState(readTemplates),
     [name, setName] = useState(''),
     [error, setError] = useState('')
+  const portTabs = sessions.filter(supportsProjectPorts)
+  const [ports, setPorts] = useState<Record<string, ProjectPort[]>>(() =>
+    Object.fromEntries(portTabs.map(s => [s.id, s.projectPorts ?? []]))
+  )
+  const portCount = portTabs.reduce((sum, s) => sum + (ports[s.id]?.length ?? 0), 0)
+  const savedCounts = useMemo(() => list.map(item => projectPortCount(item.layout)), [list])
   function persist(next: typeof list) {
     try {
       localStorage.setItem(storageKey, JSON.stringify(templateSchema.parse(next)))
@@ -62,7 +75,7 @@ export function Templates({
     }
   }
   async function save() {
-    const layout = await captureLayout(sessions, workspace.hosts, active, split,launch)
+    const layout = await captureLayout(sessions, workspace.hosts, active, split, launch, ports)
     if (!layout) {
       setError('请先打开已保存的主机或本地终端。')
       return
@@ -90,10 +103,12 @@ export function Templates({
     <Modal
       title="工作区模板"
       subtitle="在本机保存标签、分屏和焦点，跳过快速连接。打开时追加待连接标签，保留当前会话并切换分屏布局。"
+      wide={portTabs.length > 0}
       onClose={close}
     >
       <form
-        className="form-body"
+        className="form-body template-form"
+        noValidate
         onSubmit={(e) => {
           e.preventDefault()
           void save().catch((e) => setError(errorMessage(e)))
@@ -117,6 +132,21 @@ export function Templates({
             </section>
           })}
         </details>}
+        {portTabs.length > 0 && (
+          <details>
+            <summary>项目端口<span> · {portCount ? `已添加 ${portCount} 个` : `${portTabs.length} 个 SSH 终端`}</span></summary>
+            <p className="field-hint">端口按标签保存。连接后，在对应终端的「预览端口」中确认转发。</p>
+            {portTabs.map(session => (
+              <ProjectPortEditor key={session.id} session={session} tab={sessions.indexOf(session) + 1}
+                ports={ports[session.id] ?? []} forwards={forwards} tunnels={workspace.tunnels ?? []}
+                onChange={next => {
+                  setPorts(all => ({ ...all, [session.id]: next }))
+                  setError('')
+                }}
+              />
+            ))}
+          </details>
+        )}
         <Button type="submit" variant="primary" disabled={!name.trim()}>
           保存当前布局
         </Button>
@@ -125,17 +155,20 @@ export function Templates({
             {error}
           </p>
         )}
-        {list.map((item) => (
+        {list.map((item, index) => (
           <div key={item.name} className="settings-inline">
-            <strong>{item.name}</strong>
-            <div className="settings-actions">
+            <div>
+              <strong>{item.name}</strong>
+              {savedCounts[index] > 0 && <small>{savedCounts[index]} 个项目端口，连接后在「预览端口」中确认转发。</small>}
+            </div>
+            <span className="settings-actions">
               <Button type="button" onClick={() => void open(item).catch((e) => setError(errorMessage(e)))}>
                 打开
               </Button>
               <Button type="button" onClick={() => persist(list.filter((t) => t !== item))}>
                 删除
               </Button>
-            </div>
+            </span>
           </div>
         ))}
       </form>

@@ -417,6 +417,13 @@
   font-weight: 550;
 }
 
+.file-status-drag {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-left: auto;
+}
+
 .file-status-busy {
   margin-left: auto;
   color: var(--accent-text);
@@ -584,6 +591,16 @@
   line-height: 1.6;
   color: var(--text-primary);
   overflow: auto;
+}
+
+.code-editor-target {
+  padding: 0;
+  font: inherit;
+  color: var(--accent-text);
+}
+
+.code-editor-target:hover {
+  text-decoration: underline;
 }
 
 .code-editor-foot {
@@ -884,6 +901,19 @@
 
   .transfer-meter {
     grid-column: 2 / -1;
+  }
+}
+
+@container (max-width: 410px) {
+  .file-pane.remote .file-pane-heading {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding-inline: 8px;
+  }
+
+  .file-pane.remote .file-pane-actions .btn {
+    gap: 4px;
+    padding-inline: 5px;
   }
 }
 

@@ -896,7 +896,6 @@
   background: var(--bg-surface);
   cursor: pointer;
   transition: border-color var(--motion-enter, 180ms) ease, box-shadow var(--motion-enter, 180ms) ease, background-color var(--motion-fast, 100ms) ease;
-  animation: row-enter var(--motion-enter, 180ms) var(--ease-out, ease);
 }
 
 .host-card:hover {
@@ -1122,12 +1121,18 @@
   position: absolute;
   top: -5px;
   left: 0;
+  right: 8px;
+  animation: illustration-packet 2.4s var(--ease-move, ease-in-out) infinite;
+}
+
+.illustration-link i::before {
+  content: "";
+  display: block;
   width: 8px;
   height: 8px;
   border-radius: 50%;
   background: var(--accent);
   box-shadow: 0 0 0 4px var(--accent-soft);
-  animation: illustration-packet 2.4s var(--ease-move, ease-in-out) infinite;
 }
 
 .illustration-server {
@@ -1180,7 +1185,7 @@
 
 @keyframes illustration-packet {
   0% {
-    left: 0;
+    transform: translateX(0);
     opacity: 0;
   }
   15%,
@@ -1188,7 +1193,7 @@
     opacity: 1;
   }
   100% {
-    left: calc(100% - 8px);
+    transform: translateX(100%);
     opacity: 0;
   }
 }
@@ -1744,7 +1749,6 @@
 @media (prefers-reduced-motion: reduce) {
   .illustration-cursor,
   .illustration-link i,
-  .host-card,
   .host-detail {
     animation: none;
   }

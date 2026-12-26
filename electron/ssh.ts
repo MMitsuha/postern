@@ -3,7 +3,8 @@ import { openProxy } from './proxy'
 import { nativeSSH, startMosh, type NativeTerminal } from './native'
 import { Client, type ClientChannel, type SFTPWrapper, type Stats } from 'ssh2'
 import { createHash, randomUUID } from 'node:crypto'
-import { connect as connectSocket, createServer, type Server, type Socket } from 'node:net'
+import { once } from 'node:events'
+import { connect as connectSocket, createServer, type Socket } from 'node:net'
 import { posix } from 'node:path'
 import { StringDecoder } from 'node:string_decoder'
 import { gatewayRoute, sameGateways, matchesRoute } from '../src/shared/connection-route'
@@ -13,9 +14,10 @@ import type { Store } from './store'
 import { startSocksProxy } from './socks'
 import { quickHost } from '../src/shared/quick-connect'
 import type { Tunnel } from '../src/shared/schema'
-import { sameTunnelTarget } from '../src/shared/tunnels'
+import { sameRoute, sameTunnelTarget } from '../src/shared/tunnels'
 
 type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJS.Timeout }
+type LocalForward = Extract<Forward, { kind: 'local' }>
 type Session = {
   client: Client
   host: Host
@@ -25,6 +27,7 @@ type Session = {
   stream?: ClientChannel
   sftp?: SFTPWrapper
   run?: { id: string; cancel: () => void }
+  pendingLocal?: Set<{ info: LocalForward; preview: boolean; start: Promise<Forward> }>
   ready: boolean
   prompt?: Prompt
   cancelReason?: string
@@ -43,6 +46,11 @@ const PROMPT_TIMEOUT = 180000
 const TRUST_CHANGED = '主机信任配置已更新，请重新连接。'
 const knownHostAddress = (host: Host): string => `[${host.address}]:${host.port}`
 const fingerprintsFor = (value: string | undefined): string[] => value ? value.split('\n').filter(Boolean) : []
+
+function matchesPreview(target: LocalForward, candidate: Forward) {
+  return candidate.kind === 'local' && candidate.sessionId === target.sessionId && candidate.remotePort === target.remotePort &&
+    (candidate.remoteHost === target.remoteHost || (target.remoteHost === '127.0.0.1' && candidate.remoteHost.toLowerCase() === 'localhost'))
+}
 
 export class SSHService {
   private sessions = new Map<string, Session>()
@@ -476,17 +484,25 @@ export class SSHService {
     return 1
   }
 
+  private ownsTunnel(sessionId: string, rule: Tunnel) {
+    const session = this.sessions.get(sessionId)
+    return !!session && !('temporary' in session.host) && session.host.id === rule.hostId &&
+      matchesRoute(session.host, session.route, this.store.workspace.hosts)
+  }
   hasTunnel(id: string) {
-    return this.starting.has(id) || [...this.forwards.values()].some(entry => entry.info.ruleId === id)
+    if (this.starting.has(id)) return true
+    const saved = this.store.workspace.tunnels?.find(rule => rule.id === id)
+    for (const { info } of this.forwards.values()) {
+      if (info.ruleId === id) return true
+      // Saving a running preview creates a workspace rule without restarting its listener.
+      if (!info.ruleId && info.kind === 'local' && saved && sameRoute(info, saved.route) && this.ownsTunnel(info.sessionId, saved)) return true
+    }
+    return false
   }
   async startTunnel(sessionId: string, rule: Tunnel): Promise<Forward> {
     const saved = this.store.workspace.tunnels?.find(item => item.id === rule.id)
     if (!saved || !sameTunnelTarget(saved, rule)) throw new Error('隧道规则已更改或删除，请重新核对。')
-    const session = this.sessions.get(sessionId)
-    const host = this.store.workspace.hosts.find(item => item.id === saved.hostId)
-    if (!host || !session || session.host.id !== host.id || !matchesRoute(session.host, session.route, this.store.workspace.hosts)) {
-      throw new Error('当前会话与规则主机不匹配，请重新连接。')
-    }
+    if (!this.ownsTunnel(sessionId, saved)) throw new Error('当前会话与规则主机不匹配，请重新连接。')
     if (this.hasTunnel(rule.id)) throw new Error('此隧道已启动。')
     this.starting.add(rule.id)
     try { return await this.startForward({ ...saved.route, sessionId }, rule.id) }
@@ -496,14 +512,35 @@ export class SSHService {
     const session = this.sessions.get(input.sessionId)
     if (!session?.ready) throw new Error('请先连接主机，再建立隧道。')
     const info: Forward = { id: randomUUID(), ...input, ...(ruleId && { ruleId }) }
-    if (input.kind === 'local') await this.startLocalForward(info, session)
-    else if (input.kind === 'remote') await this.startRemoteForward(info, session)
+    if (info.kind === 'local') return this.startLocalForward(info, session)
+    if (info.kind === 'remote') await this.startRemoteForward(info, session)
     else await this.startDynamicForward(info, session)
     if (!this.isCurrent(input.sessionId, session)) { this.disposeForward(info.id); throw new Error('SSH 连接已关闭。') }
     return info
   }
-  private async startLocalForward(info: Forward, session: Session): Promise<void> {
-    if (info.kind !== 'local') return
+  async startPreview(sessionId: string, remoteHost: '127.0.0.1' | '::1', remotePort: number): Promise<Forward> {
+    const session = this.sessions.get(sessionId)
+    if (!session?.ready) throw new Error('请先连接 SSH 主机，再打开预览。')
+    if (remoteHost !== '127.0.0.1' && remoteHost !== '::1') throw new Error('预览仅支持回环地址。')
+    if (!Number.isInteger(remotePort) || remotePort < 1 || remotePort > 65535) throw new Error('预览端口应为 1 到 65535 之间的整数。')
+    const target: LocalForward = {
+      id: randomUUID(), kind: 'local', sessionId, remoteHost, remotePort, localPort: remotePort >= 1024 ? remotePort : 0
+    }
+    for (const { info } of this.forwards.values()) if (matchesPreview(target, info)) return info
+    // The same tab ID can reconnect while the previous listener is still binding.
+    for (const pending of session.pendingLocal ?? []) {
+      if (pending.preview && matchesPreview(target, pending.info)) return pending.start
+    }
+    return this.startLocalForward(target, session, true)
+  }
+  private async startLocalForward(info: LocalForward, session: Session, preview = false): Promise<Forward> {
+    const pending = session.pendingLocal ??= new Set()
+    const entry = { info, preview, start: this.bindLocalForward(info, session, preview) }
+    pending.add(entry)
+    try { return await entry.start }
+    finally { pending.delete(entry) }
+  }
+  private async bindLocalForward(info: LocalForward, session: Session, preview: boolean): Promise<Forward> {
     const sockets = new Set<Socket>()
     const server = createServer(socket => {
       sockets.add(socket)
@@ -513,22 +550,54 @@ export class SSHService {
         session.client.forwardOut('127.0.0.1', socket.remotePort ?? 0, info.remoteHost, info.remotePort, (error, stream) => {
           if (error) { socket.destroy(); return }
           stream.on('error', () => socket.destroy())
+          if (socket.destroyed) { stream.close(); return }
           socket.on('close', () => stream.close())
           stream.on('close', () => socket.destroy())
           socket.pipe(stream).pipe(socket)
         })
       } catch { socket.destroy() }
     })
-    await new Promise<void>((resolve, reject) => {
-      const onError = (error: Error) => { server.close(); reject(error) }
-      server.once('error', onError)
-      server.listen(info.localPort, '127.0.0.1', () => { server.off('error', onError); resolve() })
-    })
-    this.forwards.set(info.id, {
-      info, kind: 'local',
-      close: () => { server.close(); for (const socket of sockets) socket.destroy() }
-    })
+    const close = () => {
+      server.close()
+      for (const socket of sockets) socket.destroy()
+    }
+    // Fixed ports take precedence. Recheck after each bind, including a failed preferred port.
+    let port = info.localPort, bound = false
+    for (;;) {
+      if (preview) {
+        for (const pending of session.pendingLocal ?? []) {
+          if (pending.preview || !matchesPreview(info, pending.info)) continue
+          try { await pending.start } catch { /* The manual caller receives the error. The preview can still bind. */ }
+        }
+      }
+      if (!this.isCurrent(info.sessionId, session)) {
+        if (bound) close()
+        throw new Error('SSH 连接已关闭。')
+      }
+      if (preview) {
+        for (const { info: live } of this.forwards.values()) {
+          if (!matchesPreview(info, live)) continue
+          if (bound) close()
+          return live
+        }
+      }
+      if (bound) break
+      try {
+        server.listen(port, '127.0.0.1')
+        await once(server, 'listening')
+        bound = true
+      } catch (error) {
+        const code = (error as NodeJS.ErrnoException).code
+        if (!preview || !port || (code !== 'EADDRINUSE' && code !== 'EACCES')) throw error
+        port = 0
+      }
+    }
+    const address = server.address()
+    if (!address || typeof address === 'string') { close(); throw new Error('无法获取本地监听端口。') }
+    info.localPort = address.port
+    this.forwards.set(info.id, { info, kind: 'local', close })
     server.on('error', () => this.stopForward(info.id))
+    return info
   }
   private async startRemoteForward(info: Forward, session: Session): Promise<void> {
     if (info.kind !== 'remote') return

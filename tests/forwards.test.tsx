@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import { ForwardsPage } from '../src/renderer/pages/Forwards'
+import { addForward } from '../src/renderer/forwards'
 import { api } from '../src/renderer/api'
 import type { Forward } from '../src/shared/api'
 import type { Session } from '../src/renderer/types'
@@ -26,6 +27,12 @@ function Harness({ rules = [], live = initial }: { rules?: Tunnel[]; live?: Forw
 }
 
 describe('forwarding UI state', () => {
+  it('coalesces smart preview and manual callbacks without losing the saved rule', () => {
+    const manual = { ...initial[0], ruleId: 'saved' }
+    expect(addForward(initial, manual)).toEqual([manual, initial[1]])
+    const savedFirst = addForward([], manual)
+    expect(addForward(savedFirst, initial[0])).toBe(savedFirst)
+  })
   const rule: Tunnel = { id: 'r', hostId: session.host.id, favorite: false, name: 'Docs', route: { kind: 'dynamic', localPort: 1080 } }
   it('keeps saved rules visible after stop and allows restart on the matching session', async () => {
     const active = { id: 'live', sessionId: session.id, ruleId: rule.id, ...rule.route }

@@ -1,0 +1,110 @@
+.block-navigation,
+.block-actions {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.block-navigation {
+  justify-content: space-between;
+  padding: 6px 14px 6px 22px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  background: var(--bg-elevated);
+}
+
+.block-navigation .btn,
+.block-actions .btn {
+  min-height: 30px;
+  padding: 5px 8px;
+  color: var(--text-secondary);
+  font-size: 12px;
+}
+
+.command-blocks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  max-height: min(62dvh, 560px);
+  overflow: auto;
+  overscroll-behavior: contain;
+}
+
+.command-blocks li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.block-heading {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto auto;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  padding: 12px 22px;
+  text-align: left;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+  outline-offset: -3px;
+}
+
+.block-heading:hover {
+  background: var(--bg-hover);
+}
+
+.block-heading code {
+  font: 13px/1.55 var(--font-mono);
+  color: var(--text-primary);
+  overflow: hidden;
+  white-space: pre;
+  text-overflow: ellipsis;
+}
+
+.block-heading[aria-expanded="true"] {
+  background: var(--accent-soft);
+}
+
+.block-heading[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+  color: var(--accent-text);
+}
+
+.block-heading[aria-expanded="true"] code {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.block-detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  padding: 14px 22px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.block-truncated {
+  color: var(--warning);
+}
+
+.block-detail pre {
+  margin: 0;
+  max-height: 29dvh;
+  padding: 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md);
+  background: var(--bg-canvas);
+  color: var(--text-primary);
+  font: 12.5px/1.6 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  overflow: auto;
+  user-select: text;
+}
+
+.block-actions .btn:last-child {
+  margin-inline-start: auto;
+}

@@ -1,4 +1,4 @@
-import { useId, useState, type FormEvent, type ReactNode } from 'react'
+import { memo, useId, useState, type FormEvent, type ReactNode } from 'react'
 import { KeyRound, Plus, ArrowUpRight, Copy, Trash2, Upload, Fingerprint, Pencil, Lock, Terminal, Search, Server, User, CalendarDays, Link2, ShieldCheck } from 'lucide-react'
 import { sameIdentity } from '../../shared/edit'
 import type { Identity, IdentityInput, Workspace } from '../../shared/schema'
@@ -47,7 +47,7 @@ function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: R
   </div>
 }
 
-export function Identities({ workspace, update, notify }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify }) {
+export const Identities = memo(function Identities({ workspace, update, notify }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify }) {
   const [editing, setEditing] = useState<Identity | null>(null)
   const [adding, setAdding] = useState(false), [selected, setSelected] = useState('')
   const [deleting, setDeleting] = useState<Identity | null>(null)
@@ -154,7 +154,7 @@ export function Identities({ workspace, update, notify }: { workspace: Workspace
       </div>
     </Modal>}</Presence>
   </div>
-}
+})
 function RenameIdentityForm({ identity, onClose, onSave }: {
   identity: Workspace['identities'][number]
   onClose: () => void

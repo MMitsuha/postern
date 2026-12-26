@@ -114,10 +114,6 @@
     box-shadow var(--motion-enter) ease;
 }
 
-.star-filled {
-  animation: favorite-enter var(--motion-layout) var(--ease-out);
-}
-
 input,
 select,
 textarea,
@@ -129,20 +125,12 @@ textarea,
     background-color var(--motion-enter) ease;
 }
 
-.field {
-  animation: field-enter var(--motion-enter) var(--ease-out);
-}
-
 .theme-option:hover {
   border-color: var(--accent);
 }
 
 .theme-option:active {
   transform: scale(0.99);
-}
-
-.theme-option-label svg {
-  animation: favorite-enter var(--motion-enter) var(--ease-out);
 }
 
 .setting-toggle input[type="checkbox"] {
@@ -239,25 +227,14 @@ textarea,
   transform: rotate(90deg);
 }
 
-.page-panel:not([hidden]) > * {
-  animation: page-enter var(--motion-layout) var(--ease-out);
-}
-
-.terminals:not([hidden]) {
-  animation: none;
+/* Revealing a hidden panel restarts every descendant's CSS animation.
+   Fade the viewport once, leaving scroll geometry and row positions alone. */
+.page-panel:not([hidden]) {
+  animation: page-enter var(--motion-enter) ease-out;
 }
 
 .terminal-pane:not([hidden]) {
-  animation: terminal-enter var(--motion-fast) ease-out;
-}
-
-.tree-host,
-.host-table tbody tr,
-.snippet-row,
-.forward-row,
-.identity-index-item,
-.file-table tbody tr {
-  animation: row-enter var(--motion-enter) var(--ease-out);
+  animation: page-enter var(--motion-fast) ease-out;
 }
 
 .session-tab {
@@ -268,10 +245,8 @@ textarea,
   opacity: 0.45;
 }
 
-.empty,
 .form-error,
-.export-success,
-.identity-folio {
+.export-success {
   animation: field-enter var(--motion-enter) var(--ease-out);
 }
 
@@ -286,13 +261,12 @@ textarea,
   animation: connection-pulse 1.2s ease-in-out infinite;
 }
 
-.status-dot.online {
+.session-tab .status-dot.online {
   animation: connection-ready var(--motion-layout) ease-out;
 }
 
 .modal[open] {
-  transform-origin: 50% 40%;
-  animation: dialog-enter var(--motion-layout) var(--ease-out);
+  animation: dialog-enter var(--motion-enter) ease-out;
 }
 
 .modal[open]::backdrop {
@@ -371,9 +345,9 @@ textarea,
   }
 }
 
-@keyframes row-enter {
+@keyframes page-enter {
   from {
-    opacity: 0.25;
+    opacity: 0.6;
   }
   to {
     opacity: 1;
@@ -410,18 +384,15 @@ textarea,
 @keyframes dialog-enter {
   from {
     opacity: 0;
-    transform: translateY(10px) scale(0.985);
   }
   to {
     opacity: 1;
-    transform: translateY(0) scale(1);
   }
 }
 
 @keyframes dialog-exit {
   to {
     opacity: 0;
-    transform: translateY(6px) scale(0.99);
   }
 }
 

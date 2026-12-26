@@ -1,5 +1,5 @@
 import { ancestors } from '../../shared/groups'
-import { useMemo, useState, type RefObject, type MouseEvent, type KeyboardEvent } from 'react'
+import { memo, useMemo, useState, type RefObject, type MouseEvent, type KeyboardEvent } from 'react'
 import { ArrowUpRight, ChevronRight, CornerDownRight, Folder, Plus, Search, Star, X } from 'lucide-react'
 import type { Host } from '../../shared/schema'
 import { useListMotion } from '../motion'
@@ -40,9 +40,25 @@ function groupHosts(hosts: Host[]) {
   return Array.from(groups, ([name, members]) => ({ name, members })).sort((a,b) => a.name.localeCompare(b.name, 'zh-CN'))
 }
 
-export function HostSidebar({
-  open, view, navigate, hosts, platform, searchRef, selected, connectedHostIds, menuHostId, counts, onSelect, onConnect, onAdd, onMenu
-}: HostSidebarProps) {
+export function HostSidebar({ open, view, navigate, counts, ...directory }: HostSidebarProps) {
+  function openSidebarMenu(event: MouseEvent<HTMLElement>) {
+    if ((event.target as HTMLElement).closest('a, nav, button, input, textarea, select, [contenteditable]')) return
+    event.preventDefault()
+    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.sidebar-add')!
+    directory.onMenu({ hostId: null, x: event.clientX, y: event.clientY, trigger })
+  }
+
+  return <div id="host-sidebar" className={`sidebar-slot ${open ? 'expanded' : 'collapsed'}`} inert={!open} aria-hidden={!open || undefined}>
+    <aside className="sidebar" aria-label="主机侧栏" onContextMenu={openSidebarMenu}>
+      <Navigation view={view} navigate={navigate} counts={counts ?? { hosts: directory.hosts.length }} />
+      <HostDirectory {...directory} />
+    </aside>
+  </div>
+}
+
+const HostDirectory = memo(function HostDirectory({
+  hosts, platform, searchRef, selected, connectedHostIds, menuHostId, onSelect, onConnect, onAdd, onMenu
+}: Omit<HostSidebarProps, 'open' | 'view' | 'navigate' | 'counts'>) {
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
   const groups = useMemo(() => groupHosts(hosts), [hosts])
@@ -81,17 +97,8 @@ export function HostSidebar({
     })
   }
 
-  function openSidebarMenu(event: MouseEvent<HTMLElement>) {
-    if ((event.target as HTMLElement).closest('a, nav, button, input, textarea, select, [contenteditable]')) return
-    event.preventDefault()
-    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.sidebar-add')!
-    onMenu({ hostId: null, x: event.clientX, y: event.clientY, trigger })
-  }
-
   const mac = platform === 'darwin'
-  return <div id="host-sidebar" className={`sidebar-slot ${open ? 'expanded' : 'collapsed'}`} inert={!open} aria-hidden={!open || undefined}>
-    <aside className="sidebar" aria-label="主机侧栏" onContextMenu={openSidebarMenu}>
-      <Navigation view={view} navigate={navigate} counts={counts ?? { hosts: hosts.length }} />
+  return <>
       <div className="sidebar-heading">
         <h2>主机目录</h2>
         <span className="sidebar-meta">
@@ -162,6 +169,5 @@ export function HostSidebar({
           <kbd aria-hidden="true">{mac ? '⌘N' : 'Ctrl⇧N'}</kbd>
         </button>
       </div>
-    </aside>
-  </div>
-}
+  </>
+})

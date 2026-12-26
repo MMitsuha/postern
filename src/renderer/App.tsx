@@ -20,9 +20,10 @@ import { checkSelection, type HostBatchAction } from '../shared/host-batch'
 import { gatewayRoute, matchesRoute } from '../shared/connection-route'
 import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
-import { TerminalPane } from './components/TerminalPane'
+import { TerminalPane, type TerminalActions } from './components/TerminalPane'
+import { quoteRemotePaths, remoteDragType, takeRemoteDrag, type FileTarget } from './terminal-files'
 import { duplicatePane, SplitSessionDialog, type SplitPair } from './components/SplitSessionDialog'
-import { canBroadcast, type Broadcast, type Paste } from './broadcast'
+import { canBroadcast, type Broadcast } from './broadcast'
 import { OperationsDialog } from './components/OperationsDialog'
 import { SplitSurface } from './components/SplitSurface'
 import { insertPane, paneIds, siblingPane, withoutPane, type SplitLayout } from './split-layout'
@@ -48,7 +49,8 @@ import { ForwardsPage } from './pages/Forwards'
 
 type PromptRequest = Extract<SessionEvent, { type: 'prompt' }>
 type Notice = { title: string; lines: string[] }
-type SplitAnchor = { sessionId: string; edge: SplitEdge }
+type SplitAnchor = { sessionId: string; edge: SplitEdge; launch?: Session['launch'] }
+type FileRequest = { id: string; attempt?: number; target: FileTarget }
 
 const compactSidebar = window.matchMedia('(max-width: 760px)')
 const appearanceOrder = ['system', 'dark', 'light'] as const
@@ -56,6 +58,14 @@ const appearanceLabels: Record<Workspace['settings']['appearance'], string> = {
   system: '跟随系统',
   dark: '深色外观',
   light: '浅色外观'
+}
+
+// Keep page actions stable across navigation, but use the latest committed
+// sessions and workspace when the user actually invokes an action.
+function useEventCallback<Args extends unknown[], Result>(handler: (...args: Args) => Result) {
+  const latest = useRef(handler)
+  useLayoutEffect(() => { latest.current = handler }, [handler])
+  return useCallback((...args: Args) => latest.current(...args), [])
 }
 
 export function App() {
@@ -90,6 +100,7 @@ export function App() {
   const { route, navigate, back, forward, canBack, canForward } = useNavigation()
   const view = route.view, active = route.sessionId ?? 'home'
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
+  const [fileRequest, setFileRequest] = useState<FileRequest>()
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
   const usage = useHostUsage(sessions, workspace?.hosts, workspaceRevision)
   const [splitLayout, setSplitLayout] = useState<SplitLayout | null>(null)
@@ -130,7 +141,8 @@ export function App() {
   const [bulkClose, setBulkClose] = useState<Session[] | null>(null)
   const [prompts, setPrompts] = useState<PromptRequest[]>([])
   const [paletteOpen, setPaletteOpen] = useState(false), [notice, setNotice] = useState<Notice | null>(null)
-  const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null), pastes = useRef(new Map<string, Paste>())
+  const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const terminals = useRef(new Map<string, TerminalActions>())
   const activeTerminalRef = useRef(false), savingAppearance = useRef(false)
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { setToast({ message, type }); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), type === 'error' ? 9000 : 4000) }, [])
   useEffect(() => {
@@ -201,12 +213,12 @@ export function App() {
     void save().catch(() => { if (!cancelled) notify('无法保存本机会话布局。', 'error') })
     return () => { cancelled = true }
   }, [layoutReady, rememberTabs, sessions, workspace, layoutFocus, splitLayout, notify])
-  function toggleRestore(enabled: boolean) {
+  const toggleRestore = useCallback((enabled: boolean) => {
     try {
       localStorage.setItem(restorePreference, enabled ? 'on' : 'off')
       setRememberTabs(enabled)
     } catch { notify('无法保存本机恢复偏好。', 'error') }
-  }
+  }, [notify])
   useEffect(() => {
     if (!passwordHost || passwordHost.temporary) return
     if (matchesRoute(passwordHost, passwordRequest?.route, workspace?.hosts ?? [])) return
@@ -249,7 +261,10 @@ export function App() {
     setSessions(list => list.map(session => session.id === id ? { ...session, status: session.status === 'error' && status === 'closed' ? 'error' : status, error: error ?? session.error, password: undefined } : session))
     if (status === 'closed' || status === 'error') setForwards(list => list.filter(tunnel => tunnel.sessionId !== id))
   }, [])
-  const registerPaste = useCallback((id: string, fn: Paste | null) => { if (fn) pastes.current.set(id, fn); else pastes.current.delete(id) }, [])
+  const registerActions = useCallback((id: string, actions: TerminalActions | null) => {
+    if (actions) terminals.current.set(id, actions)
+    else terminals.current.delete(id)
+  }, [])
   const broadcasting = view === 'workspace' && canBroadcast(group, sessions, active)
   useLayoutEffect(() => {
     if (group.length && !broadcasting) {
@@ -260,8 +275,8 @@ export function App() {
   const broadcast: Broadcast | null = broadcasting ? {
     targets: group,
     paste: (text, sourceId) => {
-      if (sourceId !== active || group.some(s => !pastes.current.has(s.id))) return
-      for (const s of group) pastes.current.get(s.id)!(text, s.id === sourceId)
+      if (sourceId !== active || group.some(s => !terminals.current.has(s.id))) return
+      for (const s of group) terminals.current.get(s.id)!.paste(text, s.id === sourceId)
     }
   } : null
   function toggleBroadcast(id: string) {
@@ -281,10 +296,10 @@ export function App() {
     catch (e) { notify(errorMessage(e), 'error') }
     finally { savingAppearance.current = false }
   }
-  const show = (next: View) => {
+  const show = useCallback((next: View) => {
     navigate(next)
     if (drawerOpen) closeDrawer()
-  }
+  }, [navigate, drawerOpen, closeDrawer])
   useEffect(() => {
     if (route.sessionId && sessions.some(session => session.id === route.sessionId)) setToolSessionId(route.sessionId)
     else if (route.sessionId && workspace) navigate('workspace', undefined, true)
@@ -310,7 +325,7 @@ export function App() {
     if (!currentSession) return
     const payload = normalizeSnippet(command)
     navigate('workspace', currentSession.id)
-    requestAnimationFrame(() => pastes.current.get(currentSession.id)?.(payload))
+    requestAnimationFrame(() => terminals.current.get(currentSession.id)?.paste(payload))
     notify('命令已插入终端')
     setMultilineSnippet(null)
   }
@@ -347,7 +362,7 @@ export function App() {
     if (sessions.length >= 20) { notify('最多打开 20 个会话，请先关闭一个会话。', 'error'); return }
     if (split && !sessions.some(session => session.id === split.sessionId)) { notify('分屏的原会话已关闭。', 'error'); return }
     const id = crypto.randomUUID()
-    setSessions(list => [...list, { id, host, route, password, tool, status: 'connecting' }])
+    setSessions(list => [...list, { id, host, route, password, tool, launch: split?.launch, status: 'connecting' }])
     setToolSessionId(id)
     if (!host.temporary) setSelected(host.id)
     if (tool) show(tool)
@@ -394,6 +409,39 @@ export function App() {
     if (tool) { setToolSessionId(id); show(tool); return }
     if (view !== 'workspace' || active !== id) navigate('workspace', id)
   }
+  function browseFiles(source: Session, target?: FileTarget) {
+    setToolSessionId(source.id)
+    setFileRequest(target ? { id: source.id, attempt: source.attempt, target } : undefined)
+    show('files')
+  }
+  const fileHandled = useCallback((target: FileTarget) => {
+    setFileRequest(request => request?.target === target ? undefined : request)
+  }, [])
+  const insertPaths = useEventCallback((paths: string[]) => {
+    const source = currentSession
+    const terminal = source && terminals.current.get(source.id)
+    if (view !== 'files' || !source || !terminal?.writable || source.tool || broadcasting) {
+      notify('请先选择可输入的 SSH 终端。', 'error')
+      return
+    }
+    try {
+      const text = quoteRemotePaths(paths, terminal.shell)
+      focusSession(source.id)
+      // Insert only into this pane, even if focus changes in the next frame.
+      terminal.paste(text, false)
+    } catch (error) { notify(errorMessage(error), 'error') }
+  })
+  const splitDirectory = useEventCallback((path: string) => {
+    const source = currentSession
+    const terminal = source && terminals.current.get(source.id)
+    if (view !== 'files' || !source || !terminal || source.status !== 'connected' || source.tool) return
+    try {
+      quoteRemotePaths([path], terminal.shell)
+      duplicateBeside(source, {
+        sessionId: source.id, edge: 'right', launch: { cwd: path, shell: terminal.shell, command: '' }
+      })
+    } catch (error) { notify(errorMessage(error), 'error') }
+  })
   function openSplit(target = focusedSession) {
     if (!target) { notify('请先打开一个终端。', 'error'); return }
     setSplitDraft([target.id, ''])
@@ -470,14 +518,17 @@ export function App() {
     const [next, ...rest] = remaining
     setPasswordRequest(id && next ? { ...next, remaining: rest } : null)
   }
-  async function favorite(host: Host) { try { setWorkspace(await api.saveHost({ ...host, favorite: !host.favorite }, host)) } catch (e) { notify(errorMessage(e), 'error') } }
+  const favorite = useCallback(async (host: Host) => {
+    try { setWorkspace(await api.saveHost({ ...host, favorite: !host.favorite }, host)) }
+    catch (e) { notify(errorMessage(e), 'error') }
+  }, [notify])
   async function duplicateHost(host: Host) {
     const copy: Host = { ...host, id: crypto.randomUUID(), name: `${host.name} 副本`.slice(0, 100), favorite: false }
     try { setWorkspace(await api.saveHost(copy)); setSelected(copy.id); notify('主机副本已创建') }
     catch (e) { notify(errorMessage(e), 'error') }
   }
   async function copyHostText(text: string, message: string) { try { await navigator.clipboard.writeText(text); notify(message) } catch (e) { notify(errorMessage(e), 'error') } }
-  async function importConfig() {
+  const importConfig = useCallback(async () => {
     try {
       const result = await api.importSshConfig()
       if (!result) return
@@ -485,7 +536,7 @@ export function App() {
       notify(result.imported ? `已导入 ${result.imported} 台主机${result.skipped ? `，跳过 ${result.skipped} 台主机` : ''}` : result.skipped ? `没有新主机；已跳过 ${result.skipped} 台主机。` : '配置文件中没有可导入的主机。')
       if (result.warnings.length) setNotice({ title: '导入完成，有几项需要留意', lines: result.warnings })
     } catch (e) { notify(errorMessage(e), 'error') }
-  }
+  }, [notify])
   async function importKnownHosts() {
     try {
       const result = await api.importKnownHosts()
@@ -535,16 +586,43 @@ export function App() {
     reveal()
     return () => observer.disconnect()
   }, [active, splitActive, tabsRef])
-  const remoteSessions = sessions.filter(s => !s.host.local && !s.host.transport && !s.host.peripheral && s.host.team?.kind!=='room')
+  const snippetSessions = useMemo(() => sessions.filter(s => !s.host.transport && !s.host.peripheral && s.host.team?.kind !== 'room'), [sessions])
+  const remoteSessions = useMemo(() => snippetSessions.filter(s => !s.host.local), [snippetSessions])
   const remoteSession = currentSession?.host.local || currentSession?.host.transport || currentSession?.host.peripheral || currentSession?.host.team?.kind==='room' ? undefined : currentSession
+  const fileTerminal = remoteSession?.status === 'connected' && !remoteSession.tool ? remoteSession : undefined
+  const target = fileRequest && fileTerminal?.id === fileRequest.id && fileTerminal.attempt === fileRequest.attempt
+    ? fileRequest.target : undefined
+  useEffect(() => {
+    if (fileRequest && (view !== 'files' || !target)) setFileRequest(undefined)
+  }, [fileRequest, view, target])
   const selectedTab = (session: Session) => session.tool ? view === session.tool && currentSession?.id === session.id : view === 'workspace' && active === session.id
   const connectedSessions = useMemo(() => sessions.filter(session => session.status === 'connected'), [sessions])
   const connectedHostIds = useMemo(() => new Set(connectedSessions.map(session => session.host.id)), [connectedSessions])
-  if (!workspace) return <div className="boot-screen"><span className="brand">Postern</span><p>{loadError || '正在打开你的工作区…'}</p>{loadError && <Button onClick={() => window.location.reload()}>重新加载</Button>}</div>
-  function openHostMenu(menu: HostMenuAnchor) {
+  const openHostMenu = useCallback((menu: HostMenuAnchor) => {
     if (menu.hostId) setSelected(menu.hostId)
     setHostMenu(menu)
-  }
+  }, [])
+  const showHosts = useCallback(() => show('workspace'), [show])
+  const selectHost = useCallback((id: string) => { setSelected(id); showHosts() }, [showHosts])
+  const addHost = useCallback(() => setHostForm('new'), [])
+  const connectHost = useEventCallback((host: Host) => {
+    if (drawerOpen) closeDrawer()
+    connect(host)
+  })
+  const onBatch = useEventCallback(batchHosts)
+  const quickConnect = useEventCallback(openQuickConnect)
+  const openProfile = useEventCallback(openLocal)
+  const local = useMemo(() => ({ profiles: localProfiles, open: openProfile }), [localProfiles, openProfile])
+  const onConnectTunnel = useEventCallback(connectTunnel)
+  const insertSnippet = useEventCallback((command: string) => {
+    if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command))
+    else pasteSnippet(command)
+  })
+  const onRestored = useCallback(() => {
+    setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId('')
+    setWorkspaceRevision(value => value + 1)
+  }, [])
+  if (!workspace) return <div className="boot-screen"><span className="brand">Postern</span><p>{loadError || '正在打开你的工作区…'}</p>{loadError && <Button onClick={() => window.location.reload()}>重新加载</Button>}</div>
   const menuHost = hostMenu?.hostId ? workspace.hosts.find(host => host.id === hostMenu.hostId) : undefined
   const resumable = sessions.filter(s => canResumeTogether(s, workspace.hosts))
   const hostMenuItems: ContextMenuItem[] = menuHost ? [
@@ -572,6 +650,16 @@ export function App() {
   ] : []
   const paletteItems: PaletteItem[] = paletteOpen ? [
     {id:'new-window',label:'新建窗口',group:'操作',icon:<PanelsTopLeft size={15}/>,run:()=>void api.newWindow()},
+    { id: 'templates', label: '工作区模板', hint: '项目端口与启动配置', group: '操作', icon: <Columns2 size={15} />, run: () => setTemplates(true) },
+    ...(focusedSession && fileTerminal ? [
+      { id: 'preview-ports', label: '预览端口', hint: 'Ports', group: '当前会话', icon: <ArrowLeftRight size={15} />, run: () => terminals.current.get(focusedSession.id)?.openPorts() },
+      ...(focusedSession.shell?.cwd?.startsWith('/') ? [
+        { id: 'files-cwd', label: '在 SFTP 中打开工作目录', hint: focusedSession.shell.cwd, group: '当前会话', icon: <FolderOpen size={15} />, run: () => browseFiles(focusedSession, { path: focusedSession.shell!.cwd! }) }
+      ] : [])
+    ] : []),
+    ...(focusedSession?.status === 'connected' && !focusedSession.host.peripheral && focusedSession.host.team?.kind !== 'room' ? [
+      { id: 'command-blocks', label: '命令块', hint: 'Command blocks', group: '当前会话', icon: <ScrollText size={15} />, run: () => terminals.current.get(focusedSession.id)?.openBlocks() }
+    ] : []),
     ...(Object.keys(toolNames) as ToolPage[]).map(key=>({id:'tools-'+key,label:toolNames[key],group:'工具',icon:<PanelsTopLeft size={15}/>,run:()=>setTools(key)})),
     ...workspace.hosts.map(host => ({ id: `host-${host.id}`, label: host.name, hint: `${host.username}@${host.address}:${host.port}`, group: '主机', icon: <Server size={15} />, run: () => connect(host) })),
     { id: 'page-hosts', label: '主机', group: '页面', icon: <Server size={15} />, run: () => show('workspace') },
@@ -626,9 +714,20 @@ export function App() {
           }}
           onDragEnd={() => setDraggedSessionId(null)}
           onDragOver={event => {
+            if (fileTerminal?.id === session.id && view === 'files' && event.dataTransfer.types.includes(remoteDragType)) {
+              event.preventDefault()
+              event.dataTransfer.dropEffect = 'copy'
+              return
+            }
             if (draggedSessionId && event.dataTransfer.types.includes(SESSION_DRAG_TYPE)) event.preventDefault()
           }}
           onDrop={event => {
+            if (fileTerminal?.id === session.id && view === 'files' && event.dataTransfer.types.includes(remoteDragType)) {
+              event.preventDefault()
+              const paths = takeRemoteDrag(event.dataTransfer, session)
+              if (paths) insertPaths(paths)
+              return
+            }
             if (!draggedSessionId || event.dataTransfer.getData(SESSION_DRAG_TYPE) !== draggedSessionId) return
             event.preventDefault()
             setDraggedSessionId(null)
@@ -675,13 +774,18 @@ export function App() {
         connectedHostIds={connectedHostIds}
         menuHostId={hostMenu?.hostId}
         counts={{ hosts: workspace.hosts.length, identities: workspace.identities.length, snippets: workspace.snippets.length, forwards: forwards.length }}
-        onSelect={id => { setSelected(id); show('workspace') }}
-        onConnect={host => { if (drawerOpen) closeDrawer(); connect(host) }}
-        onAdd={() => setHostForm('new')}
+        onSelect={selectHost}
+        onConnect={connectHost}
+        onAdd={addHost}
         onMenu={openHostMenu}
       />
       <main className="main-content" inert={drawerOpen}>
-        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}><Collection update={setWorkspace} usage={usage} onBatch={batchHosts} local={{ profiles: localProfiles, open: openLocal }} quickConnect={openQuickConnect} importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'} selected={selected} select={setSelected} connect={connect} add={() => setHostForm('new')} edit={setHostForm} remove={setDeleteHost} favorite={host => void favorite(host)} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} /></PagePanel>
+        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}>
+          <Collection update={setWorkspace} usage={usage} onBatch={onBatch} local={local} quickConnect={quickConnect}
+            importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'}
+            selected={selected} select={setSelected} connect={connectHost} add={addHost} edit={setHostForm} remove={setDeleteHost}
+            favorite={favorite} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} />
+        </PagePanel>
         <SplitSurface sessions={sessions} layout={splitActive ? splitLayout : null} onChange={setSplitLayout}
           theme={workspace.settings.terminalTheme} active={view === 'workspace' && active !== 'home' ? active : ''}>
           {(session, visible, order) => session.status === 'restored' ? (!session.tool && <RestoredPane session={session}
@@ -691,15 +795,17 @@ export function App() {
             active={view === 'workspace' && active === session.id}
             visible={visible} splitOrder={order}
             draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
-            settings={{ ...workspace.settings, ...workspace.hosts.find(h => h.id === session.host.id)?.appearance }} snippets={workspace.snippets} notify={notify} onStatus={onStatus} registerPaste={registerPaste}
+            settings={{ ...workspace.settings, ...workspace.hosts.find(h => h.id === session.host.id)?.appearance }}
+            workspace={workspace} update={setWorkspace} forwards={forwards} setForwards={setForwards}
+            notify={notify} onStatus={onStatus} registerActions={registerActions}
             broadcast={broadcast?.targets.some(s => s.id === session.id) ? broadcast : null}
             onBroadcast={() => toggleBroadcast(session.id)}
             onFocus={() => focusSession(session.id)} onToggleSplit={() => openSplit(session)}
-            onReconnect={session => reconnect(session)} onFiles={() => show('files')} />}
+            onReconnect={session => reconnect(session)} onFiles={target => browseFiles(session, target)} />}
         </SplitSurface>
         <PagePanel key={`identities-${workspaceRevision}`} active={view === 'identities'}><Identities workspace={workspace} update={setWorkspace} notify={notify} /></PagePanel>
-        <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={() => { setSessions([]); setForwards([]); setSplitLayout(null); setToolSessionId(''); setWorkspaceRevision(value => value + 1) }} /></PagePanel>
-        <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage sessions={sessions.filter(s => !s.host.transport && !s.host.peripheral && s.host.team?.kind!=='room')} workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && !currentSession.tool && currentSession.status === 'connected'} onInsert={command => { if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command)); else pasteSnippet(command) }} /></PagePanel>
+        <PagePanel key={`backup-${workspaceRevision}`} active={view === 'backup'}><BackupPage workspace={workspace} update={setWorkspace} notify={notify} onRestored={onRestored} /></PagePanel>
+        <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage sessions={snippetSessions} workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && !currentSession.tool && currentSession.status === 'connected'} onInsert={insertSnippet} /></PagePanel>
         <PagePanel key={`settings-${workspaceRevision}`} active={view === 'settings'}><SettingsPage rememberTabs={rememberTabs} onRememberTabs={toggleRestore} workspace={workspace} update={setWorkspace} notify={notify} secureStorage={secureStorage} version={version} platform={platform} active={view === 'settings'} /></PagePanel>
         {(['files', 'forwards'] as const).map(tool => <PagePanel key={`${tool}-${workspaceRevision}`} active={view === tool}>
           {remoteSessions.length > 0 && <div className="context-session"><span>当前会话</span><select aria-label="选择工具使用的会话" value={remoteSession?.id || ''} onChange={event => setToolSessionId(event.target.value)}><option value="" disabled>选择一个 SSH 会话</option>{remoteSessions.map(session => <option key={session.id} value={session.id}>{session.host.name} · {session.status === 'connected' ? '已连接' : '未连接'}</option>)}</select></div>}
@@ -708,7 +814,10 @@ export function App() {
               <Button onClick={() => reconnect(remoteSession)}><RotateCw size={14} />重新连接</Button></>}
           </div>}
           {tool === 'files' && remoteSession?.status === 'restored' ? <RestoredPane session={remoteSession} visible onReconnect={() => reconnect(remoteSession)} />
-            : tool === 'files' ? <FilesPage sessions={remoteSessions} session={remoteSession} notify={notify} onConnect={() => show('workspace')} /> : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={connectTunnel} session={remoteSession} sessions={remoteSessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
+            : tool === 'files' ? <FilesPage sessions={remoteSessions} session={remoteSession} notify={notify} onConnect={showHosts}
+              target={target} onTargetHandled={fileHandled} onInsertPaths={fileTerminal ? insertPaths : undefined}
+              onSplitDirectory={fileTerminal ? splitDirectory : undefined} />
+              : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={onConnectTunnel} session={remoteSession} sessions={remoteSessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
         </PagePanel>)}
       </main>
     </div>
@@ -747,10 +856,10 @@ export function App() {
         if(!focusedSession||focusedSession.status!=='connected')return
         setTools(null);setAiSelection('')
         const sessionId=focusedSession.id
-        requestAnimationFrame(()=>pastes.current.get(sessionId)?.(text))
+        requestAnimationFrame(()=>terminals.current.get(sessionId)?.paste(text))
       }}
       open={host=>{setTools(null);setAiSelection('');connect(host)}}/>}
-    {templates && <Templates workspace={workspace} sessions={sessions} active={layoutFocus} profiles={localProfiles} split={splitLayout}
+    {templates && <Templates workspace={workspace} sessions={sessions} active={layoutFocus} profiles={localProfiles} split={splitLayout} forwards={forwards}
       close={()=>setTemplates(false)} apply={layout=>{
         const current=layout.sessions.find(s=>s.id===layout.active) ?? layout.sessions[0]
         setSessions(existing=>[...existing,...layout.sessions]);setSplitLayout(layout.split);setToolSessionId(current.id)

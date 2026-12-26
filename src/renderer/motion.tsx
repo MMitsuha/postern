@@ -42,30 +42,30 @@ export function MotionSurface({ children, ...props }: HTMLAttributes<HTMLDivElem
 // Layout coordinates exclude scrolling; hidden pages discard stale measurements.
 export function useListMotion<T extends HTMLElement>(keys: string) {
   const ref = useRef<T>(null), previous = useRef(new Map<string, { x: number; y: number }>())
-  const animations = useRef(new Map<HTMLElement, Animation>())
   const reduced = useReducedMotion()
   useLayoutEffect(() => {
     const root = ref.current
-    if (!root?.getClientRects().length) { previous.current.clear(); return }
+    if (reduced || !root?.getClientRects().length) { previous.current.clear(); return }
+    // Finish all geometry reads before starting any animation. A translate
+    // can invalidate scroll bounds and force layout on the next offset read.
     const next = new Map<string, { x: number; y: number }>()
+    const moves: { element: HTMLElement; x: number; y: number }[] = []
     for (const element of root.querySelectorAll<HTMLElement>('[data-motion-key]')) {
       if (!element.getClientRects().length) continue
       const key = element.dataset.motionKey!, position = { x: element.offsetLeft, y: element.offsetTop }
       const before = previous.current.get(key)
       next.set(key, position)
-      animations.current.get(element)?.cancel()
-      animations.current.delete(element)
-      if (!reduced && before && (before.x !== position.x || before.y !== position.y)) {
-        const animation = element.animate([
-          { translate: `${before.x - position.x}px ${before.y - position.y}px` }, { translate: '0 0' }
-        ], { duration: duration('--motion-layout'), easing: 'cubic-bezier(.22, 1, .36, 1)' })
-        animations.current.set(element, animation)
-        void animation.finished.then(() => { if (animations.current.get(element) === animation) animations.current.delete(element) }).catch(() => {})
+      if (before && (before.x !== position.x || before.y !== position.y)) {
+        moves.push({ element, x: before.x - position.x, y: before.y - position.y })
       }
     }
     previous.current = next
-    if (reduced) { animations.current.forEach(animation => animation.cancel()); animations.current.clear() }
+    if (!moves.length) return
+    const timing = { duration: duration('--motion-layout'), easing: 'cubic-bezier(.22, 1, .36, 1)' }
+    const animations = moves.map(({ element, x, y }) => element.animate([
+      { translate: `${x}px ${y}px` }, { translate: '0 0' }
+    ], timing))
+    return () => animations.forEach(animation => animation.cancel())
   }, [keys, reduced])
-  useLayoutEffect(() => () => { animations.current.forEach(animation => animation.cancel()); animations.current.clear() }, [])
   return ref
 }

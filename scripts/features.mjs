@@ -1,4 +1,5 @@
 import { desktopLaunch } from './desktop-launch.mjs'
+import { checkRemoteDevelopment } from './remote-development-smoke.mjs'
 import { _electron as electron } from 'playwright'
 import ssh2 from 'ssh2'
 import { createHash, generateKeyPairSync, sign } from 'node:crypto'
@@ -390,6 +391,15 @@ try {
   assert.ok(latestConnection && !latestConnection.hasShell)
   await closeActiveSession()
   console.log('PASS: standalone SFTP opens without a shell')
+  await connectHost('Jump host')
+  await activateSession('Jump host')
+  directories.add('/src')
+  fileSystem.set('/src/app.ts', Buffer.from('first\nabcde\nlast'))
+  await checkRemoteDevelopment({ app, page, client: latestConnection, echoPort, echoThrough, until })
+  directories.delete('/src')
+  fileSystem.delete('/src/app.ts')
+  await closeActiveSession()
+  await until(() => clients.size === 0)
   await addHost({ name: 'Target host', jumpId: jump.id, startupCommand: 'echo started' })
   state = await page.evaluate(() => window.postern.initialize())
   const target = state.workspace.hosts.find(item => item.name === 'Target host')
@@ -565,6 +575,7 @@ try {
   const terminalEdge = { left: [0.08, 0.5], right: [0.92, 0.5], top: [0.5, 0.08], bottom: [0.5, 0.92] }
 
   async function dragTabToEdge(name, target, edge, capture = false) {
+    await sessionTab(name).evaluate(tab => Promise.all(tab.getAnimations().map(a => a.finished.catch(() => {}))))
     const tab = await sessionTab(name).boundingBox()
     const pane = await target.boundingBox()
     assert.ok(tab && pane, 'The dragged tab and destination pane should be visible')
@@ -717,7 +728,8 @@ try {
   assert.equal(await editor.inputValue(),edited)
   await modal.getByRole('button', { name: '保存', exact: true }).click()
   await modal.waitFor({ state: 'hidden' })
-  await page.getByRole('button', { name: '上传文件夹', exact: true }).waitFor()
+  await remoteFiles.getByRole('button', { name: '插入路径', exact: true, disabled: false }).waitFor()
+  assert.equal(await selectRenamed.isChecked(), true, 'Saving a file keeps it selected for the next terminal action')
   assert.equal(fileSystem.get('/ops/renamed.txt').toString(), edited)
   assert.equal(attrs('/ops/renamed.txt').mode, 0o100640)
   assert.equal([...fileSystem.keys()].some(path => path.startsWith('/ops/.postern-')), false)
@@ -987,6 +999,9 @@ try {
   }
   await splitAgain(0, 3)
   await splitAgain(1, 4)
+  // Let the automatic sidebar collapse settle before measuring the divider.
+  await page.evaluate(() => Promise.all(document.getAnimations().filter(a => Number.isFinite(a.effect?.getComputedTiming().endTime))
+    .map(a => a.finished.catch(() => {}))))
   const widths = () => page.locator('.terminals.split .terminal-pane:visible').evaluateAll(items => items.map(el => el.clientWidth))
   const beforeResize = await widths()
   const handle = page.getByRole('separator', { name: '调整窗格宽度' }).first()
@@ -995,6 +1010,8 @@ try {
   await page.mouse.down()
   await page.mouse.move(grip.x + 93, grip.y + 40, { steps: 6 })
   await page.mouse.up()
+  await page.waitForFunction(width =>
+    document.querySelector('.terminals.split .terminal-pane:not([hidden])')?.clientWidth > width + 75, beforeResize[0])
   const resized = await widths()
   const activeTab = await page.locator('.session-tab.active').boundingBox()
   const tabStrip = await page.locator('.session-tabs').boundingBox()
@@ -1043,7 +1060,10 @@ try {
   assert.ok(!latestConnection.hasShell)
   await savedEcho.getByRole('button', { name: '停止' }).click()
   await savedEcho.getByRole('button', { name: '编辑隧道' }).click()
-  await dialog().getByLabel('隧道名称').fill('Edited echo')
+  const tunnelName = dialog().getByLabel('隧道名称', { exact: true })
+  await tunnelName.fill('Edited echo')
+  await tunnelName.press('Tab')
+  assert.equal(await tunnelName.inputValue(), 'Edited echo')
   await dialog().getByRole('button', { name: '保存规则' }).click()
   const changed = page.locator('.forward-row').filter({ hasText: 'Edited echo' })
   await changed.getByRole('button', { name: '删除隧道' }).click()

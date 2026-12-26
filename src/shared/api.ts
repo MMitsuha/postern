@@ -135,6 +135,7 @@ export interface PosternAPI {
   retryTransfer(transferId: string): Promise<void>
   onTransfer(callback: (event: TransferEvent) => void): () => void
   startForward(input: ForwardInput): Promise<Forward>
+  startPreview(sessionId: string, remoteHost: '127.0.0.1' | '::1', remotePort: number): Promise<Forward>
   saveTunnel(rule: Tunnel, original?: Tunnel): Promise<Workspace>
   deleteTunnel(rule: Tunnel): Promise<Workspace>
   startTunnel(sessionId: string, rule: Tunnel): Promise<Forward>

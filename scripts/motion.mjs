@@ -67,6 +67,16 @@ try {
   await page.reload()
   await page.getByRole('heading', { name: '主机', exact: true, level: 1 }).waitFor()
   await settle()
+  for (const name of ['偏好设置', '主机']) {
+    await page.getByRole('link', { name, exact: true }).click()
+    const panel = page.locator('.page-panel:not([hidden])')
+    const entrances = await panel.evaluate(element => element.getAnimations({ subtree: true })
+      .map(animation => animation.animationName).filter(name => name?.endsWith('-enter')))
+    assert.deepEqual(entrances, ['page-enter'], `${name} enters once, without replaying every row or field`)
+    await settle()
+  }
+  console.log('PASS: page changes animate a single surface regardless of row and form counts')
+
   const group = page.locator('.host-group-label'), contents = page.locator('.host-group-content')
   const expandedHeight = (await contents.boundingBox()).height
   await group.click()

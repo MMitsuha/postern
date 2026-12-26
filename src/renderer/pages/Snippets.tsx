@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { memo, useState, type FormEvent } from 'react'
 import { Plus, Copy, ListChecks, TerminalSquare, Pencil, Trash2, ScrollText, ArrowUpRight, Search, Braces, FolderClosed } from 'lucide-react'
 import type { Snippet, Workspace } from '../../shared/schema'
 import { useListMotion } from '../motion'
@@ -14,7 +14,7 @@ function lineCount(command: string) {
   return command.replace(/[\r\n]+$/, '').split(/\r\n|\r|\n/).length
 }
 
-export function SnippetsPage({ workspace, update, notify, onInsert, hasSession, sessions }: { sessions: Session[]; workspace: Workspace; update: (w: Workspace) => void; notify: Notify; onInsert: (command: string) => void; hasSession: boolean }) {
+export const SnippetsPage = memo(function SnippetsPage({ workspace, update, notify, onInsert, hasSession, sessions }: { sessions: Session[]; workspace: Workspace; update: (w: Workspace) => void; notify: Notify; onInsert: (command: string) => void; hasSession: boolean }) {
   const [batch, setBatch] = useState<Snippet | null>(null)
   const [editing, setEditing] = useState<Snippet | 'new' | null>(null), [search, setSearch] = useState(''), [deleting, setDeleting] = useState<Snippet | null>(null)
   const [groupFilter, setGroupFilter] = useState(ALL)
@@ -82,9 +82,11 @@ export function SnippetsPage({ workspace, update, notify, onInsert, hasSession, 
     <Presence>{editing && <SnippetForm key={editing === 'new' ? 'new' : `edit:${editing.id}`} snippet={editing === 'new' ? undefined : editing} groups={groups} onClose={() => setEditing(null)} onSave={w => { update(w); notify('命令片段已保存') }} />}</Presence>
     <Presence>{deleting && <Modal title="删除命令片段？" subtitle={`将删除“${deleting.name}”。`} onClose={() => setDeleting(null)}><div className="modal-actions"><Button onClick={() => setDeleting(null)}>取消</Button><Button variant="danger" onClick={async () => { try { update(await api.deleteSnippet(deleting.id)); setDeleting(null); notify('命令片段已删除') } catch (e) { notify(errorMessage(e), 'error') } }}>删除片段</Button></div></Modal>}</Presence>
   </div>
-}
-function SnippetForm({ snippet, groups, onSave, onClose }: { snippet?: Snippet; groups: string[]; onSave: (w: Workspace) => void; onClose: () => void }) {
-  const [form, setForm] = useState<Snippet>(snippet ?? { id: crypto.randomUUID(), name: '', command: '', group: '' }), [error, setError] = useState(''), [busy, setBusy] = useState(false)
+})
+export function SnippetForm({ snippet, initialCommand = '', groups, onSave, onClose }: {
+  snippet?: Snippet; initialCommand?: string; groups: string[]; onSave: (w: Workspace) => void; onClose: () => void
+}) {
+  const [form, setForm] = useState<Snippet>(() => snippet ?? { id: crypto.randomUUID(), name: '', command: initialCommand, group: '' }), [error, setError] = useState(''), [busy, setBusy] = useState(false)
   async function submit(e: FormEvent) { e.preventDefault(); setBusy(true); try { onSave(await api.saveSnippet(form, snippet)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) } }
   const lines = form.command ? lineCount(form.command) : 0
   return <Modal title={snippet ? '编辑命令片段' : '新建命令片段'} onClose={onClose}>

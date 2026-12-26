@@ -1,14 +1,15 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { FileCode2, Save } from 'lucide-react'
 import { TextDiff } from './TextDiff'
 import type { RemoteText } from '../../shared/api'
 import { api, errorMessage } from '../api'
 import { Button, Field, Modal } from '../components/ui'
 import { sessionEndpoint, type Session } from '../types'
+import type { FileTarget } from '../terminal-files'
 
 type FileDialogProps = { sessionId: string; path: string; close: () => void; saved: () => void }
 
-export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
+export function TextEditor({ sessionId, path, target, close, saved }: FileDialogProps & { target?: FileTarget }) {
   const [loaded, setLoaded] = useState<RemoteText>()
   const [draft, setDraft] = useState(''), [error, setError] = useState('')
   const [busy, setBusy] = useState(false), [discard, setDiscard] = useState(false)
@@ -60,6 +61,7 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
     catch(e){setError(errorMessage(e))}finally{setBusy(false)}
   }
   const dirty = loaded && loaded.text !== draft
+  const editor = useRef<HTMLTextAreaElement>(null)
   const gutter = useRef<HTMLPreElement>(null)
   const lines = useMemo(() => draft.split(/\r\n|\r|\n/).length, [draft])
   const numbers = useMemo(() => Array.from({ length: lines }, (_, index) => index + 1).join('\n'), [lines])
@@ -72,6 +74,25 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
     }).catch(e => { if (active) setError(errorMessage(e)) })
     return () => { active = false }
   }, [sessionId, path])
+  function revealTarget() {
+    const field = editor.current
+    if (!field || !target) return
+    // Use the textarea's normalized line endings for DOM selection offsets.
+    const text = field.value
+    let line = 1, start = 0, end = text.indexOf('\n')
+    while (line < (target.line ?? 1) && end !== -1) {
+      line++
+      start = end + 1
+      end = text.indexOf('\n', start)
+    }
+    const offset = Math.min(end < 0 ? text.length : end, start + Math.max(0, (target.column ?? 1) - 1))
+    field.focus({ preventScroll: true })
+    field.setSelectionRange(offset, offset)
+    const height = parseFloat(getComputedStyle(field).lineHeight)
+    if (height) field.scrollTop = Math.max(0, (line - 0.5) * height - field.clientHeight / 2)
+    if (gutter.current) gutter.current.scrollTop = field.scrollTop
+  }
+  useLayoutEffect(revealTarget, [target, !!loaded])
   function requestClose() {
     if (busy) return
     if (dirty || outside) setDiscard(true)
@@ -97,11 +118,13 @@ export function TextEditor({ sessionId, path, close, saved }: FileDialogProps) {
         </div>
         <div className="code-editor-body">
           <pre className="code-editor-gutter" ref={gutter} aria-hidden="true">{numbers}</pre>
-          <textarea className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} wrap="off" readOnly={busy || discard || outside}
+          <textarea ref={editor} className="file-editor" autoFocus aria-label="远程文件内容" spellCheck={false} wrap="off" readOnly={busy || discard || outside}
             value={draft} onChange={event => setDraft(event.target.value)}
             onScroll={event => { if (gutter.current) gutter.current.scrollTop = event.currentTarget.scrollTop }} />
         </div>
         <div className="code-editor-foot">
+          {target?.line !== undefined && <button type="button" className="code-editor-target" onClick={revealTarget}
+            aria-label={`定位到第 ${target.line} 行第 ${target.column ?? 1} 列`}>第 {target.line} 行 · 第 {target.column ?? 1} 列</button>}
           <span>UTF-8</span><span>{lines} 行</span><span>{characters} 个字符</span>
           {(busy || discard || outside) && <span>只读</span>}
         </div>

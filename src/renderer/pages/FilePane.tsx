@@ -1,9 +1,12 @@
-import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react'
-import { ArrowDown, ArrowUp, ArrowUpDown, CornerLeftUp, Download, Eye, EyeOff, File, Folder, HardDrive, Link2, RefreshCw, Search, Server, Star, Upload } from 'lucide-react'
+import { useEffect, useMemo, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { ArrowDown, ArrowUp, ArrowUpDown, Columns2, CornerLeftUp, Download, Eye, EyeOff, File, Folder, HardDrive, Link2, MousePointer2, RefreshCw, Search, Server, Star, Upload } from 'lucide-react'
 import { maxFileSelection } from '../../shared/schema'
 import type { RemoteFile } from '../../shared/api'
 import { useListMotion } from '../motion'
-import { IconButton, formatBytes } from '../components/ui'
+import { beginRemoteDrag, validRemotePath, type FileTarget } from '../terminal-files'
+import type { Session } from '../types'
+import { ContextMenu, type ContextMenuAnchor } from '../components/ContextMenu'
+import { IconButton, Presence, formatBytes } from '../components/ui'
 
 type PaneProps = {
   local?: boolean
@@ -21,6 +24,9 @@ type PaneProps = {
   actions?: ReactNode
   children?: ReactNode
   hostId?: string
+  terminal?: Session
+  reveal?: FileTarget
+  onSplitDirectory?: (path: string) => void
 }
 
 type SortKey = 'name' | 'size' | 'modified'
@@ -79,8 +85,10 @@ function SortHeader({ label, column, sort, onSort, className }: { label: string;
   </th>
 }
 
-export function FilePane({ local, label, path, files, selected, setSelected, busy, error, load, transfer, onDrag, onDrop, actions, children, hostId }: PaneProps) {
+export function FilePane({ local, label, path, files, selected, setSelected, busy, error, load, transfer, onDrag, onDrop,
+  actions, children, hostId, terminal, reveal, onSplitDirectory }: PaneProps) {
   const [query, setQuery] = useState(''), [draft, setDraft] = useState(path), [dragging, setDragging] = useState(false)
+  const [menu, setMenu] = useState<(ContextMenuAnchor & { path: string }) | null>(null)
   const [showHidden, setShowHidden] = useState(true), [sort, setSort] = useState<Sort>(null)
   const hiddenCount = useMemo(() => files.filter(file => file.name.startsWith('.')).length, [files])
   const filtered = useMemo(() => {
@@ -90,17 +98,40 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
   }, [files, query, showHidden, sort])
   const listRef = useListMotion<HTMLTableSectionElement>(filtered.map(file => path + '/' + file.name).join('|'))
   const checked = new Set(selected)
+  const endDrag = useRef<(() => void) | undefined>(undefined)
   const side = local ? '本地' : '远程'
   const all = filtered.length > 0 && filtered.every(item => checked.has(item.name))
-  useEffect(() => { setDraft(path); setQuery('') }, [path])
+  useEffect(() => {
+    setDraft(path)
+    setQuery('')
+    if (reveal?.path.slice(reveal.path.lastIndexOf('/') + 1).startsWith('.')) setShowHidden(true)
+  }, [reveal, path])
+  useEffect(() => {
+    setMenu(null)
+    return () => endDrag.current?.()
+  }, [path, files, terminal?.id, terminal?.attempt])
   function toggle(name: string) { setSelected(checked.has(name) ? selected.filter(item => item !== name) : [...selected, name]) }
   function changeSort(key: SortKey) {
     setSort(current => current?.key !== key ? { key, direction: 'asc' } : current.direction === 'asc' ? { key, direction: 'desc' } : null)
   }
+  function itemPath(file: RemoteFile) { return path.replace(/\/$/, '') + '/' + file.name }
+  function openMenu(event: MouseEvent<HTMLTableRowElement> | KeyboardEvent<HTMLTableRowElement>, file: RemoteFile) {
+    if (!onSplitDirectory || !file.isDirectory || busy || !validRemotePath(itemPath(file))) return
+    if ('key' in event && event.key !== 'ContextMenu' && !(event.shiftKey && event.key === 'F10')) return
+    event.preventDefault()
+    event.stopPropagation()
+    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.file-name')!
+    const bounds = trigger.getBoundingClientRect()
+    setMenu({ trigger, path: itemPath(file), x: 'clientX' in event ? event.clientX : bounds.left,
+      y: 'clientY' in event ? event.clientY : bounds.bottom })
+  }
   function startDrag(event: DragEvent, file: RemoteFile) {
     event.dataTransfer.effectAllowed = 'copy'
     event.dataTransfer.setData('application/x-postern-files', side)
-    onDrag(checked.has(file.name) ? files.filter(item => checked.has(item.name)) : [file])
+    const items = checked.has(file.name) ? files.filter(item => checked.has(item.name)) : [file]
+    endDrag.current?.()
+    if (terminal) endDrag.current = beginRemoteDrag(event.dataTransfer, terminal, items.map(itemPath))
+    onDrag(items)
   }
   function accept(event: DragEvent) {
     event.preventDefault()
@@ -111,7 +142,7 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
 
   return <section className={`file-pane ${local ? 'local' : 'remote'}${dragging ? ' file-drop' : ''}`} aria-label={side + '文件'}
     onDragOver={accept} onDragLeave={event => { if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setDragging(false) }}
-    onDragEnd={() => { onDrag(null); setDragging(false) }}
+    onDragEnd={() => { endDrag.current?.(); onDrag(null); setDragging(false) }}
     onDrop={event => {
       event.preventDefault()
       setDragging(false)
@@ -155,12 +186,13 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
           <tbody ref={listRef}>{filtered.map(file => {
             const mode = (file.isSymlink ? 'l' : file.isDirectory ? 'd' : '-') + (file.mode & 0o7777).toString(8).padStart(4, '0')
             const modified = new Date(file.modified * 1000).toLocaleString('zh-CN')
-            const itemPath = path.replace(/\/$/, '') + '/' + file.name
-            return <tr key={itemPath} data-motion-key={itemPath} className={`${checked.has(file.name) ? 'selected' : ''}${file.name.startsWith('.') ? ' dotfile' : ''}`}
+            const fullPath = itemPath(file)
+            return <tr key={fullPath} data-motion-key={fullPath} className={`${checked.has(file.name) ? 'selected' : ''}${file.name.startsWith('.') ? ' dotfile' : ''}`}
+              onContextMenu={event => openMenu(event, file)} onKeyDown={event => openMenu(event, file)}
               draggable onDragStart={event => startDrag(event, file)}>
               <td className="file-check"><input type="checkbox" aria-label={(local ? '选择本地 ' : '选择 ') + file.name} checked={checked.has(file.name)} onChange={() => toggle(file.name)} /></td>
               <td>
-                <button className={`file-name ${file.isDirectory ? 'is-directory' : ''}`} title={file.name} onClick={() => file.isDirectory ? load(itemPath) : toggle(file.name)}>
+                <button className={`file-name ${file.isDirectory ? 'is-directory' : ''}`} title={file.name} onClick={() => file.isDirectory ? load(fullPath) : toggle(file.name)}>
                   {file.isDirectory ? <Folder size={15} className="file-icon folder" /> : <File size={15} className="file-icon" />}
                   <span>{file.name}{file.isSymlink && <small className="symlink-mark"><Link2 size={10} />链接</small>}</span>
                 </button>
@@ -182,8 +214,11 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
         {!showHidden && hiddenCount > 0 && <span className="file-status-muted">已隐藏 {hiddenCount} 个点文件</span>}
         {selected.length > 0 && selected.length <= maxFileSelection && <span className="file-status-accent">已选择 {selected.length} 项</span>}
         {selected.length > maxFileSelection && <span className="form-error">单次最多 {maxFileSelection} 项</span>}
+        {terminal && !busy && !!filtered.length && <span className="file-status-drag"><MousePointer2 size={12} />拖到原终端标签可插入路径</span>}
         {busy && <span role="status" className="file-status-busy">正在读取目录…</span>}
       </div>
+      <Presence>{menu && onSplitDirectory && <ContextMenu anchor={menu} label="远程目录" description={menu.path} onClose={() => setMenu(null)}
+        items={[{ id: 'split', label: '在此目录打开分屏', icon: <Columns2 size={15} />, onSelect: () => onSplitDirectory(menu.path) }]} />}</Presence>
     </>}
   </section>
 }

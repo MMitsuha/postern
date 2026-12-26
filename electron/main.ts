@@ -579,6 +579,12 @@ function registerIpc(): void {
   handle('edit:close',z.string().uuid(),id=>drafts.close(id))
   registerSftp(handle, requestingWindow, ssh, transfers)
   handle('forward:start', forwardSchema, input => ssh.startForward(input))
+  handle('forward:preview', z.strictObject({
+    sessionId: idSchema, remoteHost: z.enum(['127.0.0.1', '::1']), remotePort: z.number().int().min(1).max(65535)
+  }), ({ sessionId, remoteHost, remotePort }) => {
+    if (owners.get(sessionId) !== requestingWindow()) throw new Error('当前窗口没有此会话，请先连接。')
+    return ssh.startPreview(sessionId, remoteHost, remotePort)
+  })
   handle('tunnel:save', z.object({ rule: tunnelSchema, original: tunnelSchema.optional() }), ({ rule, original }) =>
     store.transaction(() => {
       if (original && !sameTunnelTarget(original, rule) && ssh.hasTunnel(rule.id)) throw new Error('请先停止隧道再修改转发设置。')

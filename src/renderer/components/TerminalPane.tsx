@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 import { Terminal } from '@xterm/xterm'
 import type { IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -11,7 +11,8 @@ import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
 import { isUserInput, type Broadcast, type Paste } from '../broadcast'
 import { sessionEndpoint, type Notify, type Session } from '../types'
-import type { Settings, Snippet } from '../../shared/schema'
+import type { Settings, Workspace } from '../../shared/schema'
+import type { Forward } from '../../shared/api'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { isLightTerminalTheme, resolveTerminalTheme } from '../../shared/terminal-theme'
 import { normalizeSnippet } from '../snippet'
@@ -22,8 +23,19 @@ import { ContextMenu, type ContextMenuAnchor, type ContextMenuItem } from './Con
 import { MotionSurface } from '../motion'
 import { SplitDropTarget } from './SplitDropTarget'
 import type { SplitEdge } from '../split-drop'
+import { PreviewPorts, type PreviewPortsHandle } from './PreviewPorts'
+import { CommandBlocks } from './CommandBlocks'
+import { SnippetForm } from '../pages/Snippets'
+import { linkProvider, resolveFileTarget, watchPreviewUrls } from '../terminal-links'
+import type { FileTarget } from '../terminal-files'
 
-const urlPattern = /(?:https?:\/\/|www\.)[^\s"'<>]+/g
+export type TerminalActions = {
+  paste: Paste
+  shell: ShellName
+  writable: boolean
+  openPorts: () => void
+  openBlocks: () => void
+}
 
 type SearchToggle = 'caseSensitive' | 'wholeWord' | 'regex'
 const searchToggles: ReadonlyArray<[SearchToggle, string, string]> = [
@@ -40,16 +52,27 @@ function beep(): void {
   } catch { /* audio is optional */ }
 }
 
-export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, platform, active, visible, settings, snippets = [], notify, onStatus, onReconnect, onFiles, registerPaste, onFocus, onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
+export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, platform, active, visible, settings,
+  workspace, update, forwards, setForwards, notify, onStatus, onReconnect, onFiles, registerActions, onFocus,
+  onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
   onShell: (id: string, status: ShellStatus) => void
   onAI: (selection?: string) => void
   broadcast: Broadcast | null; onBroadcast: () => void
-  session: Session; platform: string; active: boolean; visible: boolean; settings: Settings; snippets?: Snippet[]; notify: Notify
+  session: Session; platform: string; active: boolean; visible: boolean; settings: Settings; notify: Notify
+  workspace: Workspace; update: (workspace: Workspace) => void
+  forwards: Forward[]; setForwards: Dispatch<SetStateAction<Forward[]>>
   onStatus: (id: string, status: Session['status'], error?: string) => void
-  onReconnect: (session: Session) => void; onFiles: () => void; registerPaste: (id: string, fn: Paste | null) => void
+  onReconnect: (session: Session) => void; onFiles: (target?: FileTarget) => void
+  registerActions: (id: string, actions: TerminalActions | null) => void
   onFocus: () => void; onToggleSplit: () => void; splitOrder?: number
   draggedSessionId: string | null; onSplitDrop: (edge: SplitEdge) => void
 }) {
+  const { snippets } = workspace
+  const ports = useRef<PreviewPortsHandle>(null)
+  const blocks = useRef<{ open(): void }>(null)
+  const remote = !session.host.local && !session.host.transport && !session.host.peripheral && session.host.team?.kind !== 'room'
+  const linkContext = useRef({ session, onFiles, remote })
+  linkContext.current = { session, onFiles, remote }
   const container = useRef<HTMLDivElement>(null), terminal = useRef<Terminal | null>(null), fit = useRef<FitAddon | null>(null), searchAddon = useRef<SearchAddon | null>(null)
   const searchInput = useRef<HTMLInputElement>(null)
   const input = useRef({ active, broadcast })
@@ -63,7 +86,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
   const [prefix, setPrefix] = useState(''), [choice, setChoice] = useState(0)
   const [launch,setLaunch]=useState(session.launch)
   const [hookDialog,showHooks]=useState(false)
-  const [shellKind,chooseShell]=useState<ShellName>(session.host.local?.id==='fish'?'Fish':session.host.local?.label==='bash'?'Bash':platform==='win32'&&session.host.local?'PowerShell':platform==='darwin'?'Zsh':'Bash')
+  const [shellKind,chooseShell]=useState<ShellName>(session.launch?.shell ?? (session.host.local?.id==='fish'?'Fish':session.host.local?.label==='bash'?'Bash':platform==='win32'&&session.host.local?'PowerShell':platform==='darwin'?'Zsh':'Bash'))
   const [sendNotifications,setNotifications]=useState(true)
   const shellCallback=useRef({onShell,onAI,sendNotifications})
   shellCallback.current={onShell,onAI,sendNotifications}
@@ -147,6 +170,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
   const [searchOptions, setSearchOptions] = useState<Record<SearchToggle, boolean>>({ caseSensitive: false, wholeWord: false, regex: false })
   const [searchMiss, setSearchMiss] = useState(false)
   const [snippetsOpen, setSnippetsOpen] = useState(false)
+  const [snippetDraft, setSnippetDraft] = useState('')
   const snippetsOpenRef = useRef(snippetsOpen)
   snippetsOpenRef.current = snippetsOpen
   const [menu, setMenu] = useState<ContextMenuAnchor | null>(null)
@@ -169,6 +193,38 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     inserting.current = true
     try { terminal.current?.paste(text) } finally { inserting.current = false }
     if (focus) terminal.current?.focus()
+  }
+  useLayoutEffect(() => {
+    registerActions(session.id, {
+      paste: insert, shell: shellKind, writable: session.status === 'connected' && access?.writable !== false,
+      openPorts: () => ports.current?.open(), openBlocks: () => blocks.current?.open()
+    })
+    return () => registerActions(session.id, null)
+  }, [registerActions, session.id, session.status, shellKind, access?.writable])
+  function clearScreen() {
+    terminal.current?.clear()
+    tracker.blocks.clear()
+    terminal.current?.focus()
+  }
+  async function openLink(value: string | FileTarget) {
+    const current = linkContext.current
+    if (document.body.classList.contains('device-locked')) return
+    try {
+      if (typeof value === 'string') {
+        if (current.remote && ports.current) ports.current.activate(value)
+        else await api.openExternal(value)
+        return
+      }
+      const source = current.session
+      if (!current.remote || source.status !== 'connected') return
+      const home = value.path.startsWith('~/') ? await api.homeDirectory(source.id) : undefined
+      const latest = linkContext.current
+      if (!terminal.current || !input.current.active || latest.session.attempt !== source.attempt ||
+        latest.session.status !== 'connected' || document.body.classList.contains('device-locked')) return
+      const target = resolveFileTarget(value, source.shell?.cwd, home)
+      if (target) latest.onFiles(target)
+      else notify('无法定位该路径。相对路径需要 Shell 集成提供远程工作目录。', 'error')
+    } catch (error) { notify(errorMessage(error), 'error') }
   }
   function confirmPaste() {
     const group = input.current.broadcast
@@ -238,11 +294,12 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     terminal.current = term; fit.current = addon; searchAddon.current = search
     term.loadAddon(addon); term.loadAddon(search)
     term.open(container.current!); addon.fit()
-    registerPaste(s.id, insert)
     const resize = new ResizeObserver(() => { if (container.current?.offsetWidth&&!guest) addon.fit() })
     resize.observe(container.current!)
     let copiedTimer: ReturnType<typeof setTimeout> | null = null
     const disposables: IDisposable[] = !guest && !session.host.peripheral ? tracker.attach(term) : []
+    const previews = remote ? watchPreviewUrls(term, urls => ports.current?.observe(urls)) : undefined
+    if (previews) disposables.push(previews)
     const off = api.onSession(event => {
       if (event.sessionId !== s.id) return
       if(event.type==='access'){
@@ -253,8 +310,16 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       }
       if ((event.type === 'closed' || event.type === 'error') && event.interrupted) queueRetry()
       if (event.type === 'ready') { if (event.logPath) setLogPath(event.logPath); retries.current = 0; setRetrying(0) }
-      if(event.type==='closed'||event.type==='error'){tracker.reset();setPrefix('')}
-      if (event.type === 'data') term.write(event.data ?? '')
+      if (event.type === 'closed' || event.type === 'error') {
+        previews?.reset()
+        tracker.reset()
+        ports.current?.reset()
+        setPrefix('')
+      }
+      if (event.type === 'data') {
+        previews?.mark()
+        term.write(event.data ?? '')
+      }
       else if (event.type === 'ready') { onStatus(s.id, 'connected'); addon.fit(); api.resize(s.id, term.cols, term.rows) }
       else if (event.type === 'error') { term.writeln(`\r\n\x1b[31m${event.data}\x1b[0m`); onStatus(s.id, 'error', event.data); setLogPath('') }
       else if (event.type === 'closed') { term.writeln(event.exitCode === undefined ? '\r\n\x1b[90m连接已关闭。\x1b[0m' : `\r\n本地进程已退出，退出码 ${event.exitCode}。`); onStatus(s.id, 'closed'); setLogPath('') }
@@ -285,24 +350,9 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       if (copiedTimer) clearTimeout(copiedTimer)
       copiedTimer = setTimeout(() => { const text = term.getSelection(); if (text) void navigator.clipboard.writeText(text).catch(() => {}) }, 150)
     }))
-    const linkProvider = term.registerLinkProvider({
-      provideLinks: (lineNumber, callback) => {
-        const line = term.buffer.active.getLine(lineNumber - 1)
-        if (!line) { callback(undefined); return }
-        const text = line.translateToString(true), links: { range: { start: { x: number; y: number }; end: { x: number; y: number } }; text: string; decorations: { underline: boolean; pointerCursor: boolean }; activate: (event: MouseEvent, value: string) => void }[] = []
-        for (const match of text.matchAll(urlPattern)) {
-          if (match.index === undefined || !match[0]) continue
-          const url = match[0].startsWith('www.') ? `https://${match[0]}` : match[0]
-          links.push({
-            range: { start: { x: match.index + 1, y: lineNumber }, end: { x: match.index + match[0].length, y: lineNumber } },
-            text: match[0], decorations: { underline: true, pointerCursor: true },
-            activate: (event, value) => { if (event.metaKey || event.ctrlKey) void api.openExternal(url).catch(e => notify(errorMessage(e), 'error')) }
-          })
-        }
-        callback(links.length ? links : undefined)
-      }
-    })
-    disposables.push(linkProvider)
+    disposables.push(term.registerLinkProvider(linkProvider(term,
+      () => linkContext.current.remote && linkContext.current.session.status === 'connected' && term.buffer.active.type === 'normal',
+      value => void openLink(value))))
     const containerElement = container.current!
     const onPasteCapture = (event: ClipboardEvent) => {
       const text = event.clipboardData?.getData('text')
@@ -318,7 +368,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       const state = completion.current
       if (event.key === 'Enter' && !event.isComposing) {
         const command = shellLine(term)
-        if(term.buffer.active.type==='normal')tracker.entered()
+        if(term.buffer.active.type==='normal')tracker.entered(command)
         if (command && state.enabled && (!session.host.temporary || session.host.local)) {
           void api.history({ host: historyHost, command }).then(() => window.dispatchEvent(new Event('postern:history'))).catch(() => {})
         }
@@ -348,12 +398,11 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       off(); addon && resize.disconnect(); disposables.forEach(disposable => disposable.dispose())
       containerElement.removeEventListener('paste', onPasteCapture, true)
       if (copiedTimer) clearTimeout(copiedTimer)
-      registerPaste(s.id, null)
       if (logPathRef.current) void api.stopSessionLog(s.id)
       term.dispose(); terminal.current = null
       void api.disconnect(s.id)
     }
-  }, [onStatus, registerPaste])
+  }, [onStatus])
 
   // The pane owns scrollback and layout; only the transport restarts on retry.
   useEffect(() => {
@@ -464,9 +513,9 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     { id: 'select-all', label: '全选', icon: <TextSelect size={14} />, onSelect: () => { terminal.current?.selectAll(); terminal.current?.focus() } },
     { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: true, onSelect: () => setSearchOpen(true) },
     { id: 'snippets', label: '快捷命令片段', icon: <Zap size={14} />, onSelect: () => setSnippetsOpen(true) },
-    { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: () => { terminal.current?.clear(); terminal.current?.focus() } },
+    { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: clearScreen },
     { id: 'log', label: logPath ? '停止记录会话日志' : '记录会话日志', icon: <ScrollText size={14} />, onSelect: () => void toggleLog() },
-    ...(!local && !session.host.transport && !session.host.peripheral && !guest ? [{ id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: onFiles }] : []),
+    ...(remote ? [{ id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: () => onFiles() }] : []),
     ...(!connected && session.status !== 'connecting' ? [{ id: 'reconnect', label: retryLabel, icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
   ]
   const historyMatches = historyOpen ? suggestions(filter, history, snippetCommands, true) : []
@@ -487,6 +536,17 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
         {broadcast && <span className="tag crumb-broadcast"><Radio size={11} />广播中</span>}
       </div>
       <div className="toolbar-actions">
+        {remote && <PreviewPorts ref={ports} session={session} workspace={workspace} update={update}
+          forwards={forwards} setForwards={setForwards} notify={notify} />}
+        {!guest && !session.host.peripheral && <CommandBlocks ref={blocks} tracker={tracker}
+          onAI={onAI} onSnippet={setSnippetDraft} notify={notify} disabled={!connected}
+          onInsert={text => {
+            if (!connected || access?.writable === false || broadcast) {
+              notify('请先连接可输入的终端并停止广播。', 'error')
+              return
+            }
+            paste(text)
+          }} />}
         <IconButton label="终端 AI（Ctrl / ⌘ + Shift + I）" onClick={() => onAI(terminal.current?.getSelection() || undefined)}><Sparkles size={15} /></IconButton>
         {!guest && !session.host.peripheral && <IconButton label="Shell 集成" onClick={() => showHooks(true)}><TerminalSquare size={15} /></IconButton>}
         {!local && !session.host.peripheral && !guest && <IconButton label={broadcast ? '停止输入广播' : '广播输入'} disabled={!connected} aria-pressed={!!broadcast}
@@ -497,12 +557,12 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
         <IconButton label={`快捷命令 (${snippetShortcut})`} aria-pressed={snippetsOpen} className={snippetsOpen ? 'active' : ''} onClick={toggleSnippets}><Zap size={15} /></IconButton>
         <IconButton label="命令历史与补全" disabled={!connected} onClick={() => { setFilter(''); showHistory(true) }}><History size={15} /></IconButton>
         <IconButton label={logPath ? '停止记录会话日志' : '记录会话日志'} aria-pressed={!!logPath} className={logPath ? 'active' : ''} onClick={() => void toggleLog()}><ScrollText size={15} /></IconButton>
-        <IconButton label="清空终端" onClick={() => { terminal.current?.clear(); terminal.current?.focus() }}><Eraser size={15} /></IconButton>
-        {!local && !session.host.transport && !session.host.peripheral && !guest && <IconButton label="浏览远程文件" onClick={onFiles}><FolderOpen size={16} /></IconButton>}
+        <IconButton label="清空终端" onClick={clearScreen}><Eraser size={15} /></IconButton>
+        {remote && <IconButton label="浏览远程文件" onClick={() => onFiles()}><FolderOpen size={16} /></IconButton>}
       </div>
     </div>
     {launch && connected && <div className="tool-section launch-review">
-      <strong>模板启动配置 · 请确认已进入空白 Shell 提示符</strong>
+      <strong>{launch.command ? '模板启动配置' : '切换工作目录'} · 请确认已进入空白 Shell 提示符</strong>
       <code>{launch.cwd && directoryCommand(launch.cwd, launch.shell)} {launch.command}</code>
       <div className="tool-row">
         <Button onClick={() => setLaunch(undefined)}>跳过</Button>
@@ -516,9 +576,15 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       </div>
     </div>}
     {(session.shell?.cwd || session.shell?.integrated) && connected && <div className="shell-info">
-      <span title={session.shell.cwd}>{session.shell.cwd || 'Shell 已集成'}</span>
+      {remote && session.shell.cwd?.startsWith('/')
+        ? <button type="button" className="shell-directory" title={`在 SFTP 中打开 ${session.shell.cwd}`}
+            onClick={() => onFiles({ path: session.shell!.cwd! })}><FolderOpen size={13} /><span>{session.shell.cwd}</span></button>
+        : <span title={session.shell.cwd}>{session.shell.cwd || 'Shell 已集成'}</span>}
       {session.shell.running ? <strong>运行中…</strong> : session.shell.elapsed !== undefined && <strong className={session.shell.exit ? 'exit-error' : ''}>{session.shell.exit === undefined ? '完成' : '退出码 ' + session.shell.exit} · {(session.shell.elapsed / 1000).toFixed(2)} s</strong>}
     </div>}
+    {snippetDraft && <SnippetForm initialCommand={snippetDraft}
+      groups={[...new Set(snippets.map(item => item.group.trim()).filter(Boolean))]}
+      onClose={() => setSnippetDraft('')} onSave={next => { update(next); notify('命令片段已保存') }} />}
     {hookDialog && <Modal title="Shell 集成" subtitle="请先确认终端位于所选 Shell 的空白提示符。启用时只向当前会话发送下方临时钩子，无需修改配置文件。" onClose={() => showHooks(false)}>
       <div className="form-body">
         <select aria-label="当前 Shell" value={shellKind} onChange={e => chooseShell(e.target.value as ShellName)}>{Object.keys(shellHooks).map(k => <option key={k}>{k}</option>)}</select>

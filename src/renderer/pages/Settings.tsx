@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { memo, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { uiFonts } from '../../shared/ui-fonts'
 import { isLightTerminalTheme, resolveTerminalTheme, terminalPresetMeta, terminalPresets } from '../../shared/terminal-theme'
 import './appearance.css'
@@ -39,7 +39,7 @@ function SectionLabel({ icon, title, description, id }: { icon: ReactNode; title
   </div>
 }
 
-export function SettingsPage({ workspace, update, notify, secureStorage, version, platform, active, rememberTabs, onRememberTabs }: { rememberTabs?: boolean; onRememberTabs?: (enabled: boolean) => void; workspace: Workspace; update: (w: Workspace) => void; notify: Notify; secureStorage: boolean; version: string; platform: string; active: boolean }) {
+export const SettingsPage = memo(function SettingsPage({ workspace, update, notify, secureStorage, version, platform, active, rememberTabs, onRememberTabs }: { rememberTabs?: boolean; onRememberTabs?: (enabled: boolean) => void; workspace: Workspace; update: (w: Workspace) => void; notify: Notify; secureStorage: boolean; version: string; platform: string; active: boolean }) {
   const mac = platform === 'darwin'
   const [draft, setDraft] = useState<Partial<Workspace['settings']>>({})
   const [busy, setBusy] = useState(false), [syncBusy, setSyncBusy] = useState(false)
@@ -295,4 +295,4 @@ export function SettingsPage({ workspace, update, notify, secureStorage, version
     <Presence>{forgetting && <Modal title="移除信任的服务器？" subtitle={`${forgetting.host} 的指纹将被删除；下次连接会重新核对。`} onClose={() => setForgetting(null)}><div className="modal-actions"><Button onClick={() => setForgetting(null)}>取消</Button><Button variant="danger" onClick={() => void forget()}>移除指纹</Button></div></Modal>}</Presence>
     <Presence>{report && <Modal title={report.title} subtitle="以下几项没有自动导入。" onClose={() => setReport(null)} wide><div className="form-body"><ul className="report-list">{report.lines.map((line, index) => <li key={index}>{line}</li>)}</ul><div className="modal-actions"><Button variant="primary" onClick={() => setReport(null)}>知道了</Button></div></div></Modal>}</Presence>
   </div>
-}
+})

@@ -5,10 +5,12 @@ import { maxChainLength, sameConnectionTarget, type Host } from '../shared/schem
 import { localHost, type Session } from './types'
 import { profileIdSchema, type LocalProfile } from '../shared/local-terminal'
 import { paneIds, prunePanes, type SplitLayout, type SplitNode } from './split-layout'
+import { endpoint } from './preview'
 
 type Layout = { sessions: Session[]; active?: string; split: SplitLayout | null }
 export const layoutKey = 'postern.session-layout.v1'
 export const restorePreference = 'postern.restore-tabs'
+export const maxLayoutLength = 32000
 
 const index = z.number().int().min(0).max(19)
 const direction = z.enum(['rows', 'columns'])
@@ -19,10 +21,31 @@ export const launchSchema=z.strictObject({
   shell:z.enum(['Bash','Zsh','Fish','PowerShell'])
 }).refine(v=>!v.cwd||v.shell==='PowerShell'||v.cwd.startsWith('/'),'请为 Windows 目录选择 PowerShell。')
 export type LaunchConfig=z.infer<typeof launchSchema>
+const projectPortSchema = z.strictObject({
+  name: z.string().regex(/^[^\p{Cc}\p{Cf}]*$/u, '端口名称不能包含控制字符。').trim()
+    .min(1, '请填写端口名称。').max(100, '端口名称最多 100 个字符。'),
+  port: z.number().int('端口必须是整数。').min(1, '端口范围为 1–65535。').max(65535, '端口范围为 1–65535。'),
+  protocol: z.enum(['http', 'https']),
+  host: z.enum(['127.0.0.1', '::1'])
+})
+export type ProjectPort = z.infer<typeof projectPortSchema>
+const projectPortsSchema = z.array(projectPortSchema).superRefine((ports, context) => {
+  const seen = new Set<string>()
+  for (const [index, port] of ports.entries()) {
+    const address = endpoint(port)
+    if (seen.has(address)) context.addIssue({ code: 'custom', path: [index], message: `${address} 重复，请移除或修改该端口。` })
+    seen.add(address)
+  }
+})
+
+export function supportsProjectPorts({ host, tool }: Pick<Session, 'host' | 'tool'>) {
+  return !tool && !host.local && !host.temporary && !host.transport && !host.peripheral && !host.team && !host.sharedCredential
+}
+
 const layoutFields = {
   tabs: z.array(z.union([z.strictObject({ local: profileIdSchema,launch:launchSchema.optional() }), z.strictObject({
     hostId: z.string().min(1).max(100), target: z.string().regex(/^[0-9a-f]{64}$/),
-    launch:launchSchema.optional(), tool: z.enum(['files', 'forwards']).optional()
+    launch:launchSchema.optional(), tool: z.enum(['files', 'forwards']).optional(), projectPorts: projectPortsSchema.optional()
   })])).max(20),
   active: index.optional()
 }
@@ -74,16 +97,35 @@ async function signature(host: Host, byId: Map<string, Host>) {
   return Array.from(new Uint8Array(hash), byte => byte.toString(16).padStart(2, '0')).join('')
 }
 
-export async function captureLayout(sessions: Session[], hosts: Host[], active: string, split: SplitLayout | null, launches:Record<string,LaunchConfig>={}) {
+// Only named templates supply actions. Never infer them from the current sessions on restart.
+export async function captureLayout(
+  sessions: Session[], hosts: Host[], active: string, split: SplitLayout | null,
+  launches: Record<string, LaunchConfig> = {}, projectPorts: Record<string, ProjectPort[]> = {}
+) {
   const byId = new Map(hosts.map(host => [host.id, host]))
-  const entries = await Promise.all(sessions.map(async session => {
-    const launch=launches[session.id]
-    const options=launch&&(launch.cwd||launch.command.trim())?{launch:launchSchema.parse(launch)}:{}
-    if (session.host.local) return { id: session.id, tab: { local: session.host.local.id,...options } }
+  const entries = await Promise.all(sessions.map(async (session, index) => {
+    const ports = projectPorts[session.id]
+    const launch = launches[session.id]
+    const options: Pick<Session, 'launch' | 'projectPorts'> = {}
+    if (launch && (launch.cwd || launch.command.trim())) options.launch = launchSchema.parse(launch)
+    if (ports?.length) {
+      if (!supportsProjectPorts(session)) throw new Error(`标签 ${index + 1} 无法设置项目端口，请选择已保存的 SSH 终端。`)
+      const parsed = projectPortsSchema.safeParse(ports)
+      if (!parsed.success) {
+        const issue = parsed.error.issues[0]
+        const row = typeof issue.path[0] === 'number' ? `第 ${issue.path[0] + 1} 项 · ` : ''
+        throw new Error(`标签 ${index + 1} · ${session.host.name} · ${row}${issue.message}`)
+      }
+      options.projectPorts = parsed.data
+    }
+    if (session.host.local) return { id: session.id, tab: { local: session.host.local.id, ...options } }
     const host = byId.get(session.host.id)
-    if (session.host.temporary || !host || !matchesRoute(session.host, session.route, hosts)) return
+    if (session.host.temporary || !host || !matchesRoute(session.host, session.route, hosts)) {
+      if (ports?.length) throw new Error(`标签 ${index + 1} 的连接配置已变化，请重新连接后保存项目端口。`)
+      return
+    }
     const target = await signature(host, byId)
-    if (target) return { id: session.id, tab: { hostId: host.id, target, tool: session.tool,...options } }
+    if (target) return { id: session.id, tab: { hostId: host.id, target, tool: session.tool, ...options } }
   }))
   const saved = entries.filter(item => item !== undefined)
   if (!saved.length) return null
@@ -91,20 +133,29 @@ export async function captureLayout(sessions: Session[], hosts: Host[], active: 
   const root = split && prunePanes(split, id => positions.has(id))
   const tree = root && typeof root !== 'string' ? root : null
   const focus = positions.get(active) ?? (root && split && paneIds(split).includes(active) ? positions.get(paneIds(root)[0]) : undefined)
-  return JSON.stringify({
+  const text = JSON.stringify({
     version: 2, tabs: saved.map(item => item.tab), active: focus,
     split: tree ? encode(tree, positions) : undefined
   })
+  if (text.length > maxLayoutLength) throw new Error('模板过大，请减少标签、启动命令或项目端口后重试。')
+  return text
+}
+
+function readLayout(text: string | null) {
+  if (!text || text.length > maxLayoutLength) return
+  let data: unknown
+  try { data = JSON.parse(text) } catch { return }
+  return layoutSchema.safeParse(data).data
+}
+
+export function projectPortCount(text: string) {
+  return readLayout(text)?.tabs.reduce((sum, tab) => sum + ('local' in tab ? 0 : tab.projectPorts?.length ?? 0), 0) ?? 0
 }
 
 export async function restoreLayout(text: string | null, hosts: Host[], profiles: LocalProfile[] = []): Promise<Layout> {
-  const empty: Layout = { sessions: [], split: null }
-  if (!text || text.length > 32000) return empty
-  let data: unknown
-  try { data = JSON.parse(text) } catch { return empty }
-  const parsed = layoutSchema.safeParse(data)
-  if (!parsed.success) return empty
-  const { tabs, active } = parsed.data
+  const saved = readLayout(text)
+  if (!saved) return { sessions: [], split: null }
+  const { tabs, active } = saved
   const byId = new Map(hosts.map(host => [host.id, host]))
   const rows = await Promise.all(tabs.map(async (tab): Promise<Session | undefined> => {
     const launch=tab.launch?{launch:tab.launch}:{}
@@ -114,10 +165,11 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
     }
     const host = byId.get(tab.hostId)
     if (!host || await signature(host, byId) !== tab.target) return
-    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool,...launch,status: 'restored' }
+    if (tab.projectPorts && !supportsProjectPorts({ host, tool: tab.tool })) return
+    const ports = tab.projectPorts ? { projectPorts: tab.projectPorts } : {}
+    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool,...launch,...ports,status: 'restored' }
   }))
   const sessions = rows.filter(item => item !== undefined)
-  const saved = parsed.data
   const tokens = saved.version === 2 ? saved.split : saved.split && [
     ...saved.split.ids, { direction: saved.split.direction ?? 'columns' as const, ratio: 0.5 }
   ]

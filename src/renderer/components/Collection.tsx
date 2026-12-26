@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { memo, Fragment, useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import {
   ArrowDown, ArrowDownUp, ArrowUpRight, Cable, ChartNoAxesColumn, ChevronDown, Copy, CornerDownRight, FileInput, Folder, FolderInput,
   History, KeyRound, LayoutGrid, LayoutList, Pencil, Plus, Search, Server, Star, Terminal, TerminalSquare, Trash2, X
@@ -75,7 +75,7 @@ function visibleHosts(hosts: Host[], filter: HostFilter, group: string, query: s
   return matches
 }
 
-export function Collection({ workspace, update, shell, selected, select, connect, quickConnect, local, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu, usage = noUsage, onBatch }: CollectionProps) {
+export const Collection = memo(function Collection({ workspace, update, shell, selected, select, connect, quickConnect, local, add, importConfig, edit, remove, favorite, connectedHostIds, notify, onMenu, usage = noUsage, onBatch }: CollectionProps) {
   const [profileMenu, setProfileMenu] = useState<ContextMenuAnchor | null>(null)
   const [filter, setFilter] = useState<HostFilter>('all')
   const [group, setGroup] = useState('')
@@ -392,7 +392,7 @@ export function Collection({ workspace, update, shell, selected, select, connect
     <Presence>{batch && onBatch && <HostBatchDialog {...batch} workspace={workspace} onBatch={onBatch}
       onClose={() => setBatch(null)} onDone={() => { setBatch(null); setChecked(new Set()) }} />}</Presence>
   </div>
-}
+})
 
 type HostDetailsProps = Pick<CollectionProps, 'workspace' | 'shell' | 'connect' | 'edit' | 'remove' | 'favorite' | 'notify'> & {
   host: Host

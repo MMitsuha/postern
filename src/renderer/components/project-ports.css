@@ -1,0 +1,47 @@
+.template-form.form-body {
+  padding-bottom: 20px;
+  overflow-wrap: anywhere;
+}
+
+.template-form summary {
+  cursor: pointer;
+  font-size: 13px;
+  font-weight: 550;
+  color: var(--text-secondary);
+}
+
+.template-form summary:hover {
+  color: var(--accent-text);
+}
+
+.template-form details > .field-hint,
+.template-form details > .tool-section {
+  margin-top: 10px;
+}
+
+.project-port-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 96px 92px 126px 32px;
+  gap: 8px;
+  align-items: end;
+}
+
+.project-port-fields > .icon-btn {
+  margin-bottom: 3px;
+}
+
+.project-port-editor .settings-actions select {
+  width: auto;
+}
+
+@media (max-width: 600px) {
+  .project-port-fields {
+    grid-template-columns: minmax(0, 1fr) 126px 32px;
+  }
+
+  .project-port-fields > .icon-btn {
+    grid-column: 3;
+    grid-row: 1 / 3;
+    align-self: center;
+  }
+}

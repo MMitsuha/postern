@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react'
+import { memo, useState, type FormEvent } from 'react'
 import { ArrowDownToLine, ArrowUpFromLine, ArrowUpRight, Check, CircleCheck, Cloud, KeyRound, ScrollText, Server, Settings2 } from 'lucide-react'
 import type { Workspace } from '../../shared/schema'
 import type { Notify } from '../types'
@@ -7,7 +7,7 @@ import { Badge, Button, Presence, Field, IconButton, Modal, PageHeader } from '.
 
 type Mode = 'export' | 'restore' | 'cloud-export' | 'cloud-restore'
 
-export function BackupPage({ workspace, update, notify, onRestored }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify; onRestored: () => void }) {
+export const BackupPage = memo(function BackupPage({ workspace, update, notify, onRestored }: { workspace: Workspace; update: (w: Workspace) => void; notify: Notify; onRestored: () => void }) {
   const [mode, setMode] = useState<Mode | null>(null), [lastExport, setLastExport] = useState('')
   const [configOpen, setConfigOpen] = useState(false), [testing, setTesting] = useState(false)
   const cloud = workspace.cloud, configured = !!cloud.endpoint
@@ -75,7 +75,7 @@ export function BackupPage({ workspace, update, notify, onRestored }: { workspac
     <Presence>{mode && <BackupDialog mode={mode} onClose={() => setMode(null)} onComplete={workspace => complete(workspace, mode)} />}</Presence>
     <Presence>{configOpen && <CloudConfigDialog workspace={workspace} onClose={() => setConfigOpen(false)} onSaved={(next, removed) => { update(next); setConfigOpen(false); notify(removed ? '已移除 WebDAV 配置' : 'WebDAV 配置已保存') }} />}</Presence>
   </div>
-}
+})
 
 function BackupDialog({ mode, onClose, onComplete }: { mode: Mode; onClose: () => void; onComplete: (w: Workspace) => void }) {
   const [passphrase, setPassphrase] = useState(''), [confirmation, setConfirmation] = useState(''), [busy, setBusy] = useState(false), [error, setError] = useState('')

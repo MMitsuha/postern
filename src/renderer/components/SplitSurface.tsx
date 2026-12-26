@@ -19,14 +19,20 @@ export function SplitSurface({ layout, sessions, active, theme, onChange, childr
   const [preview, setPreview] = useState<{ original: SplitLayout; next: SplitLayout } | null>(null)
   const tree = layout && preview?.original === layout ? preview.next : layout
   const bounds = tree && arrangeSplit(tree, size.width, size.height)
+  const split = layout !== null
   useLayoutEffect(() => {
+    // A single terminal fills its cell via CSS and already observes its own size.
+    if (!split) return
     const element = viewport.current!
-    const measure = () => setSize({ width: element.clientWidth, height: element.clientHeight })
+    const measure = () => {
+      const width = element.clientWidth, height = element.clientHeight
+      setSize(last => last.width === width && last.height === height ? last : { width, height })
+    }
     measure()
     const observer = new ResizeObserver(measure)
     observer.observe(element)
     return () => observer.disconnect()
-  }, [])
+  }, [split])
   useLayoutEffect(() => {
     if (!layout) return
     const cell = viewport.current?.querySelector<HTMLElement>('.terminal-cell.is-active')

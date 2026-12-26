@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
+import { memo, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
 import { ArrowLeftRight, ArrowRight, Globe2, Pencil, Play, Plus, Radio, RotateCw, Search, Server, Square, Star, Trash2, Waypoints } from 'lucide-react'
 import type { Forward } from '../../shared/api'
 import { sameConnectionTarget, tunnelRouteSchema, type Host, type Tunnel, type Workspace } from '../../shared/schema'
@@ -6,6 +6,7 @@ import { sameRoute, sameTunnelTarget } from '../../shared/tunnels'
 import { useListMotion } from '../motion'
 import type { Notify, Session } from '../types'
 import { api, errorMessage } from '../api'
+import { addForward } from '../forwards'
 import { Badge, Button, Presence, Empty, Field, IconButton, Modal, PageHeader } from '../components/ui'
 import { PasswordDialog } from '../components/PasswordDialog'
 
@@ -35,7 +36,7 @@ type Row = { id: string; rule?: Tunnel; live?: Forward; host?: Host; path: Tunne
 type Pending = { sessionId: string; rule: Tunnel }
 const filters = ['全部', '收藏', '运行中'] as const
 
-export function ForwardsPage({ workspace, update, onConnect, session, sessions, forwards, setForwards, notify }: Props) {
+export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onConnect, session, sessions, forwards, setForwards, notify }: Props) {
   const [editor, setEditor] = useState<Tunnel | 'new' | null>(null)
   const [deleting, setDeleting] = useState<Tunnel | null>(null)
   const [prompt, setPrompt] = useState<{ rule: Tunnel; host: Host } | null>(null)
@@ -102,7 +103,7 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
   async function launch(rule: Tunnel, sessionId: string) {
     const next = await api.startTunnel(sessionId, rule)
     if (!mounted.current) { await api.stopForward(next.id); return }
-    setForwards(current => [...current, next])
+    setForwards(current => addForward(current, next))
     notify('隧道已建立')
   }
   function connect(rule: Tunnel, host: Host, password?: string) {
@@ -197,7 +198,7 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
       onClose={() => setEditor(null)} onSave={async (rule, run, temp) => {
         if (temp) {
           const live = await api.startForward({ ...rule.route, sessionId: temp.id })
-          setForwards(list => [...list, live])
+          setForwards(list => addForward(list, live))
         } else {
           const next = await api.saveTunnel(rule, editor === 'new' ? undefined : editor)
           if (!mounted.current) return
@@ -224,7 +225,7 @@ export function ForwardsPage({ workspace, update, onConnect, session, sessions, 
       setPrompt(null)
     }} />}</Presence>
   </div>
-}
+})
 
 type FormProps = {
   session?: Session; hosts: Host[]; original?: Tunnel; onClose: () => void

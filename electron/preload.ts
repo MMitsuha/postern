@@ -122,6 +122,7 @@ const api: PosternAPI = {
     return () => { ipcRenderer.removeListener('sftp:transfer', listener) }
   },
   startForward: input => ipcRenderer.invoke('forward:start', input),
+  startPreview: (sessionId, remoteHost, remotePort) => ipcRenderer.invoke('forward:preview', { sessionId, remoteHost, remotePort }),
   saveTunnel: (rule, original) => ipcRenderer.invoke('tunnel:save', { rule, original }),
   deleteTunnel: rule => ipcRenderer.invoke('tunnel:delete', rule),
   startTunnel: (sessionId, rule) => ipcRenderer.invoke('tunnel:start', { sessionId, rule }),

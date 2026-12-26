@@ -1,8 +1,9 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowUpFromLine, Download, FilePenLine, FolderOpen, FolderPlus, FolderUp, HardDriveDownload, KeyRound, Pencil, Server, ServerCog, Trash2, Upload } from 'lucide-react'
+import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
+import { ArrowUpFromLine, Columns2, Download, FilePenLine, FolderOpen, FolderPlus, FolderUp, HardDriveDownload, KeyRound, LocateFixed, Pencil, Server, ServerCog, SquareTerminal, Trash2, Upload } from 'lucide-react'
 import { maxFileSelection } from '../../shared/schema'
 import type { ConflictPolicy, LocalFolder, LocalLocation, RemoteFile, UploadResult } from '../../shared/api'
 import { sessionEndpoint, type Notify, type Session } from '../types'
+import { isRemoteTerminal, validRemotePath, type FileTarget } from '../terminal-files'
 import { api, errorMessage } from '../api'
 import { Button, Empty, IconButton, Modal, PageHeader, Presence } from '../components/ui'
 import { FilePane } from './FilePane'
@@ -10,24 +11,31 @@ import { TextEditor, PermissionsDialog, CopyDialog } from './FileDialogs'
 import { TransferQueue } from './TransferQueue'
 import './files.css'
 
-type FilesPageProps = { session?: Session; sessions?: Session[]; notify: Notify; onConnect: () => void }
+type TerminalNavigation = {
+  target?: FileTarget
+  onTargetHandled?: (target: FileTarget) => void
+  onInsertPaths?: (paths: string[]) => void
+  onSplitDirectory?: (path: string) => void
+}
+type FilesPageProps = TerminalNavigation & { session?: Session; sessions?: Session[]; notify: Notify; onConnect: () => void }
 type DragSource = { local: boolean; path: string; files: RemoteFile[] }
 
-export function FilesPage({ session, sessions = [], notify, onConnect }: FilesPageProps) {
+export const FilesPage = memo(function FilesPage({ session, sessions = [], notify, onConnect, ...navigation }: FilesPageProps) {
   if (!session || session.status !== 'connected' || session.host.local) return <div className="page files-page">
     <PageHeader title="SFTP 文件" subtitle="本地与远程双栏文件管理，支持拖放传输。" />
     <Empty icon={<FolderOpen size={30} strokeWidth={1.5} />} title="尚未连接主机" description="连接一台 SSH 主机后，即可浏览远程文件并在本机与服务器之间传输。" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} />
   </div>
   const targets = sessions.filter(item => item.status === 'connected' && !item.host.local && item.id !== session.id)
-  return <SessionFiles key={session.id} session={session} targets={targets} notify={notify} />
-}
+  return <SessionFiles key={session.id + ':' + (session.attempt ?? 0)} session={session} targets={targets} notify={notify} {...navigation} />
+})
 
-function SessionFiles({ session, targets, notify }: { session: Session; targets: Session[]; notify: Notify }) {
+function SessionFiles({ session, targets, notify, target, onTargetHandled, onInsertPaths, onSplitDirectory }:
+  TerminalNavigation & { session: Session; targets: Session[]; notify: Notify }) {
   const [path, setPath] = useState('/'), [files, setFiles] = useState<RemoteFile[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [creating, setCreating] = useState<{ path: string } | null>(null)
   const [renaming, setRenaming] = useState<RemoteFile | null>(null), [deleting, setDeleting] = useState<RemoteFile[] | null>(null)
-  const [operation, setOperation] = useState<{ kind: 'edit' | 'chmod' | 'copy'; items: RemoteFile[] } | null>(null)
+  const [operation, setOperation] = useState<{ kind: 'edit' | 'chmod' | 'copy'; items: RemoteFile[]; target?: FileTarget } | null>(null)
   const [conflict, setConflict] = useState<ConflictPolicy>('skip')
   const [overwrite, setOverwrite] = useState<{ run: () => void } | null>(null)
   const [local, setLocal] = useState<LocalFolder>(), [localBusy, setLocalBusy] = useState(false)
@@ -36,12 +44,15 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
     sequence: 0, pending: false, refresh: false
   })
   const drag = useRef<DragSource | null>(null)
-  const listing = useRef({ path: '/', requestedPath: '/', sequence: 0, mounted: false, refreshOnFailure: false })
+  const listing = useRef({ path: '/', requestedPath: '/', sequence: 0, mounted: false, refreshOnFailure: false,
+    loaded: false, pendingTarget: undefined as FileTarget | undefined })
   const sessionId = session.id
   const selectedFiles = files.filter(file => selected.includes(file.name))
   const single = selectedFiles.length === 1 ? selectedFiles[0] : undefined
   const tooMany = selectedFiles.length > maxFileSelection
   const location = local && { rootId: local.rootId, path: local.path }
+  const terminal = isRemoteTerminal(session) ? session : undefined
+  const cwd = terminal?.shell?.cwd
 
   async function loadLocal(destination?: LocalLocation) {
     if (!listing.current.mounted) return
@@ -75,29 +86,53 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
     if (current.pending) current.refresh = true
     else void loadLocal(location)
   }
-  async function load(nextPath: string, backgroundRefresh = false) {
+  async function load(destination: string | FileTarget, backgroundRefresh = false) {
     const current = listing.current
     if (!sessionId || !current.mounted) return
-    const next = nextPath.replace(/\/+$/, '') || '/'
+    const link = typeof destination === 'string' ? undefined : destination
+    const nextPath = typeof destination === 'string' ? destination : destination.path
+    let next = nextPath.replace(/\/+$/, '') || '/'
     const seq = ++current.sequence
+    if (current.pendingTarget && !link) onTargetHandled?.(current.pendingTarget)
+    current.pendingTarget = link
     current.requestedPath = next
     setBusy(true)
     if (!backgroundRefresh) setError('')
     try {
-      const result = await api.listFiles(sessionId, next)
+      let result: RemoteFile[] | undefined, item: RemoteFile | undefined
+      if (link && !validRemotePath(link.path)) throw new Error('远程路径无效。')
+      // SFTP exposes a listing, not a separate stat call. A directory can
+      // still be readable even if its parent cannot be listed.
+      if (link && !link.path.endsWith('/') && next !== session.shell?.cwd) {
+        const slash = next.lastIndexOf('/'), parent = next.slice(0, slash) || '/', name = next.slice(slash + 1)
+        const siblings = await api.listFiles(sessionId, parent).catch(() => undefined)
+        if (seq !== current.sequence) return
+        const match = siblings?.find(file => file.name === name)
+        if (match && !match.isDirectory) {
+          item = match
+          next = parent
+          result = siblings
+        }
+      }
+      result ??= await api.listFiles(sessionId, next)
       if (seq !== current.sequence) return
-      if (next !== current.path) {
+      if (next !== current.path || link) {
         setCreating(null)
         setRenaming(null)
         setDeleting(null)
-        setOperation(null)
+        setOperation(item && !item.isSymlink ? { kind: 'edit', items: [item], target: link } : null)
+        if (item?.isSymlink) setError('无法编辑符号链接。')
         setOverwrite(null)
       }
-      current.path = next
+      if (backgroundRefresh && next === current.path) {
+        const names = new Set(result.map(file => file.name))
+        setSelected(previous => previous.filter(name => names.has(name)))
+      } else setSelected(item ? [item.name] : [])
+      current.path = current.requestedPath = next
+      current.loaded = true
       current.refreshOnFailure = false
       setFiles(result)
       setPath(next)
-      setSelected([])
     } catch (e) {
       if (seq !== current.sequence) return
       current.requestedPath = current.path
@@ -107,24 +142,42 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
         void load(current.path, true)
       }
     } finally {
-      if (seq === current.sequence) setBusy(false)
+      if (seq === current.sequence) {
+        current.pendingTarget = undefined
+        setBusy(false)
+        if (link) onTargetHandled?.(link)
+      }
     }
   }
   useEffect(() => {
     if (!sessionId) return
     const current = listing.current
     current.mounted = true
-    const homeSequence = current.sequence
-    setBusy(true)
-    void api.homeDirectory(sessionId).catch(() => '/').then(home => {
-      if (current.sequence === homeSequence) void load(home)
-    })
+    if (!target) {
+      const homeSequence = current.sequence
+      setBusy(true)
+      void api.homeDirectory(sessionId).catch(() => '/').then(home => {
+        if (current.sequence === homeSequence) void load(home)
+      })
+    }
     return () => {
       current.mounted = false
       current.sequence++
       localListing.current.sequence++
     }
   }, [sessionId])
+  useEffect(() => {
+    if (target) { void load(target); return }
+    // Visited pages stay mounted. Withdrawing a pending link must prevent
+    // the hidden file page from opening a modal after the user navigates away.
+    const current = listing.current
+    if (!current.pendingTarget) return
+    current.sequence++
+    current.pendingTarget = undefined
+    current.requestedPath = current.path
+    if (!current.loaded || current.refreshOnFailure) void load(current.path, true)
+    else setBusy(false)
+  }, [target])
   function child(name: string): string { return `${path.replace(/\/$/, '')}/${name}` }
   function refreshAfterChange(originPath: string) {
     const current = listing.current
@@ -156,6 +209,11 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
   }
   function download(items: RemoteFile[]) {
     transfer('下载', () => api.download(sessionId, items.map(item => child(item.name)), conflict, location), items.length)
+  }
+  function insertPaths() {
+    const paths = selectedFiles.length ? selectedFiles.map(file => child(file.name)) : [path]
+    if (!paths.every(validRemotePath)) { notify('无法插入路径，请检查长度和控制字符。', 'error'); return }
+    onInsertPaths?.(paths)
   }
   function drop(toLocal: boolean, external: File[]) {
     const source = drag.current
@@ -252,15 +310,25 @@ function SessionFiles({ session, targets, notify }: { session: Session; targets:
         </div> : undefined}
       </FilePane>
       <FilePane label={session.host.name} hostId={session.host.id} path={path} files={files} busy={busy} error={error}
+        terminal={onInsertPaths ? terminal : undefined} onSplitDirectory={terminal && onSplitDirectory} reveal={operation?.target}
         selected={selected} setSelected={setSelected} load={load} transfer={download}
         onDrag={items => { drag.current = items && { local: false, path, files: items } }}
-        onDrop={items => drop(false, items)} />
+        onDrop={items => drop(false, items)}
+        actions={terminal && <>
+          {cwd && validRemotePath(cwd) && <Button variant="ghost" aria-label="转到终端当前目录" title={'转到终端当前目录 ' + cwd}
+            onClick={() => void load(cwd)}><LocateFixed size={14} />终端目录</Button>}
+          {onInsertPaths && <Button variant="ghost" disabled={busy || tooMany} title={selected.length ? '将所选路径插入原终端' : '将当前目录路径插入原终端'}
+            onClick={insertPaths}><SquareTerminal size={14} />插入路径</Button>}
+          {onSplitDirectory && <IconButton label="在当前目录打开分屏" disabled={busy || !validRemotePath(path)}
+            onClick={() => onSplitDirectory(path)}><Columns2 size={15} /></IconButton>}
+        </>} />
     </div>
     <TransferQueue sessionId={sessionId} notify={notify} onRetry={direction => {
       if (direction === 'upload') refreshAfterChange(path)
       if (direction === 'download') refreshLocal()
     }} />
-    <Presence>{operation?.kind === 'edit' && <TextEditor sessionId={sessionId} path={child(operation.items[0].name)} close={closeOperation} saved={saved} />}</Presence>
+    <Presence>{operation?.kind === 'edit' && <TextEditor key={child(operation.items[0].name)} sessionId={sessionId}
+      path={child(operation.items[0].name)} target={operation.target} close={closeOperation} saved={saved} />}</Presence>
     <Presence>{operation?.kind === 'chmod' && <PermissionsDialog sessionId={sessionId} path={child(operation.items[0].name)} mode={operation.items[0].mode} close={closeOperation} saved={saved} />}</Presence>
     <Presence>{operation?.kind === 'copy' && <CopyDialog targets={targets} count={operation.items.length} close={closeOperation} copy={(target, destination) => {
       closeOperation()

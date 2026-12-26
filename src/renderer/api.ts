@@ -68,7 +68,7 @@ const browserAPI: PosternAPI = {
   createDirectory: async () => desktop(), rename: async () => desktop(), remove: async () => desktop(),
   listTransfers: async () => [], pauseTransfer: async () => desktop(), retryTransfer: async () => desktop(),
   cancelTransfer: async () => {}, onTransfer: () => () => {},
-  startForward: async () => desktop(), stopForward: async () => desktop(),
+  startForward: async () => desktop(), startPreview: async () => desktop(), stopForward: async () => desktop(),
   saveTunnel: async (rule, original) => { editTunnel(preview, rule, original); return save() },
   deleteTunnel: async rule => { removeTunnel(preview, rule); return save() },
   startTunnel: async () => desktop(),
