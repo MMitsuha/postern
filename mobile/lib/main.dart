@@ -376,348 +376,260 @@ class _HostsPageState extends State<HostsPage> {
     }
   }
 
-  Widget _buildSyncAction(PosternColors c) {
-    final synced = vault.account != null;
-    final pending = vault.pending;
-    final icon = !synced
-        ? Icons.cloud_outlined
-        : pending
-        ? Icons.cloud_upload_outlined
-        : Icons.cloud_done_outlined;
-    final dotColor = !synced
-        ? null
-        : pending
-        ? c.warning
-        : c.success;
+  Future<void> _workspaceAction(String action) async {
+    switch (action) {
+      case 'import':
+        return import();
+      case 'cache':
+        return clearCache();
+      case 'team':
+      case 'identities':
+        final before = vault.account;
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) =>
+                action == 'team' ? TeamPage(vault) : Identities(vault),
+          ),
+        );
+        if (!mounted) return;
+        setState(() {
+          if (before != null && vault.account == null) closeAll();
+        });
+    }
+  }
 
-    return IconButton(
-      tooltip: '加密同步',
-      visualDensity: VisualDensity.compact,
-      onPressed: busy || failed ? null : syncSettings,
-      icon: Stack(
-        clipBehavior: Clip.none,
+  Widget _buildHostRow(PosternColors c, Host h) {
+    final meta = [
+      if (h.proxyJumpId.isNotEmpty) '经跳板机',
+      if (h.mosh) 'Mosh',
+      if (h.proxy case final proxy?)
+        '${(proxy['kind'] as String).toUpperCase()} 代理',
+      if (h.group.isNotEmpty) h.group,
+      for (final tag in h.tags) '#$tag',
+    ].join(' · ');
+
+    return ListTile(
+      onTap: () => login(h),
+      contentPadding: const EdgeInsets.only(left: 16, right: 4),
+      title: Row(
         children: [
-          Icon(icon, color: synced ? c.accentText : c.textSecondary),
-          if (dotColor != null)
-            Positioned(
-              right: -2,
-              top: -2,
-              child: Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(
-                  color: dotColor,
-                  shape: BoxShape.circle,
-                  border: Border.all(color: c.rail, width: 1.5),
-                ),
+          if (h.favorite) ...[
+            Icon(
+              Icons.star_rounded,
+              size: 16,
+              color: c.warning,
+              semanticLabel: '已收藏',
+            ),
+            const SizedBox(width: 6),
+          ],
+          Flexible(
+            child: Text(
+              h.name,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: c.textPrimary,
+                fontSize: 15,
+                fontWeight: FontWeight.w600,
               ),
+            ),
+          ),
+        ],
+      ),
+      subtitle: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Text(
+            h.endpoint,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: PosternTheme.monoStyle(
+              fontSize: 12.5,
+              color: c.textSecondary,
+            ),
+          ),
+          if (meta.isNotEmpty)
+            Text(
+              meta,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(fontSize: 12, color: c.textMuted),
             ),
         ],
       ),
-    );
-  }
-
-  Widget _buildFilterChip({
-    required PosternColors c,
-    required String label,
-    required bool selected,
-    required VoidCallback onTap,
-    IconData? icon,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(right: 8),
-      child: FilterChip(
-        label: Text(label),
-        selected: selected,
-        showCheckmark: false,
-        avatar: icon == null
-            ? null
-            : Icon(
-                icon,
-                size: 16,
-                color: selected ? c.accentText : c.textMuted,
-              ),
-        side: BorderSide(color: selected ? c.accentBorder : c.border),
-        onSelected: (_) => onTap(),
-      ),
-    );
-  }
-
-  Widget _buildMetaPill(
-    PosternColors c,
-    String text, {
-    bool accent = false,
-    IconData? icon,
-  }) {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-      decoration: BoxDecoration(
-        color: accent ? c.accentSoft : c.elevated,
-        borderRadius: const BorderRadius.all(Radius.circular(999)),
-        border: Border.all(color: accent ? c.accentBorder : c.borderSubtle),
-      ),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          if (icon != null) ...[
-            Icon(icon, size: 12, color: accent ? c.accentText : c.textMuted),
-            const SizedBox(width: 4),
-          ],
-          Text(
-            text,
-            style: TextStyle(
-              fontSize: 11.5,
-              fontWeight: FontWeight.w500,
-              color: accent ? c.accentText : c.textSecondary,
-            ),
+      trailing: PopupMenuButton<String>(
+        tooltip: '主机操作',
+        onSelected: (value) => action(value, h),
+        itemBuilder: (_) => [
+          PopupMenuItem(
+            value: 'favorite',
+            child: Text(h.favorite ? '取消收藏' : '加入收藏'),
+          ),
+          const PopupMenuItem(value: 'edit', child: Text('编辑')),
+          const PopupMenuItem(value: 'tools', child: Text('片段与转发')),
+          if (vault.pins.containsKey(h.pinKey))
+            const PopupMenuItem(value: 'pin', child: Text('移除信任指纹')),
+          PopupMenuItem(
+            value: 'delete',
+            child: Text('移除主机', style: TextStyle(color: c.danger)),
           ),
         ],
       ),
     );
   }
 
-  Widget _buildHostCard(PosternColors c, Host h) {
-    final hasPin = vault.pins.containsKey(h.pinKey);
-    final hasMeta =
-        h.group.isNotEmpty ||
-        h.proxyJumpId.isNotEmpty ||
-        h.mosh ||
-        h.proxy != null ||
-        h.tags.isNotEmpty;
-    return Card(
-      clipBehavior: Clip.antiAlias,
-      child: InkWell(
-        onTap: () => login(h),
-        hoverColor: c.hover,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
-          child: Row(
+  Widget _buildFilters(
+    PosternColors c,
+    List<String> groups,
+    String? activeGroup,
+  ) {
+    Widget option(String label, bool selected, VoidCallback onTap) {
+      return Semantics(
+        selected: selected,
+        child: TextButton(
+          onPressed: onTap,
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 160),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 13.5,
+                color: selected ? c.accentText : c.textMuted,
+                fontWeight: selected ? FontWeight.w700 : FontWeight.w400,
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return SizedBox(
+      height: 46,
+      child: ListView(
+        scrollDirection: Axis.horizontal,
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        children: [
+          option(
+            '全部',
+            !favorites && activeGroup == null,
+            () => setState(() {
+              favorites = false;
+              selectedGroup = null;
+            }),
+          ),
+          option(
+            '收藏',
+            favorites,
+            () => setState(() {
+              favorites = !favorites;
+              selectedGroup = null;
+            }),
+          ),
+          for (final group in groups)
+            option(
+              group,
+              activeGroup == group,
+              () => setState(() {
+                selectedGroup = activeGroup == group ? null : group;
+                favorites = false;
+              }),
+            ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearch(
+    PosternColors c,
+    List<String> groups,
+    String? activeGroup,
+  ) {
+    return LayoutBuilder(
+      builder: (context, size) {
+        final wide = size.maxWidth >= 520;
+        final filters = _buildFilters(c, groups, activeGroup);
+        return Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 8, 0),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Container(
-                width: 40,
-                height: 40,
-                decoration: BoxDecoration(
-                  color: h.favorite ? c.warningSoft : c.accentSoft,
-                  borderRadius: const BorderRadius.all(Radius.circular(10)),
-                  border: Border.all(
-                    color: h.favorite ? c.warning : c.accentBorder,
-                    width: 0.9,
-                  ),
-                ),
-                child: Icon(
-                  h.favorite ? Icons.star_rounded : Icons.dns_outlined,
-                  size: 20,
-                  color: h.favorite ? c.warning : c.accentText,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(
-                      h.name,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: TextStyle(
-                        color: c.textPrimary,
-                        fontSize: 15,
-                        fontWeight: FontWeight.w600,
+              Row(
+                children: [
+                  Expanded(
+                    child: TextField(
+                      controller: search,
+                      textInputAction: TextInputAction.search,
+                      decoration: InputDecoration(
+                        isDense: true,
+                        hintText: '搜索主机',
+                        prefixIcon: const Icon(Icons.search_rounded, size: 20),
+                        suffixIcon: search.text.isEmpty
+                            ? null
+                            : IconButton(
+                                icon: const Icon(Icons.clear_rounded, size: 18),
+                                tooltip: '清除',
+                                onPressed: () => setState(() {
+                                  search.clear();
+                                  query = '';
+                                }),
+                              ),
                       ),
-                    ),
-                    const SizedBox(height: 3),
-                    Text(
-                      h.endpoint,
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      style: PosternTheme.monoStyle(
-                        fontSize: 12.5,
-                        color: c.textMuted,
-                      ),
-                    ),
-                    if (hasMeta) ...[
-                      const SizedBox(height: 6),
-                      Wrap(
-                        spacing: 6,
-                        runSpacing: 4,
-                        children: [
-                          if (h.group.isNotEmpty)
-                            _buildMetaPill(
-                              c,
-                              h.group,
-                              icon: Icons.folder_outlined,
-                            ),
-                          if (h.proxyJumpId.isNotEmpty)
-                            _buildMetaPill(
-                              c,
-                              '经跳板机',
-                              accent: true,
-                              icon: Icons.route_outlined,
-                            ),
-                          if (h.mosh)
-                            _buildMetaPill(
-                              c,
-                              'Mosh',
-                              accent: true,
-                              icon: Icons.bolt_rounded,
-                            ),
-                          if (h.proxy != null)
-                            _buildMetaPill(
-                              c,
-                              '${(h.proxy!['kind'] as String).toUpperCase()} 代理',
-                              icon: Icons.route_outlined,
-                            ),
-                          for (final tag in h.tags) _buildMetaPill(c, '#$tag'),
-                        ],
-                      ),
-                    ],
-                  ],
-                ),
-              ),
-              PopupMenuButton<String>(
-                tooltip: '主机操作',
-                icon: Icon(Icons.more_vert_rounded, color: c.textMuted),
-                onSelected: (v) => action(v, h),
-                itemBuilder: (_) => [
-                  PopupMenuItem(
-                    value: 'favorite',
-                    child: Row(
-                      children: [
-                        Icon(
-                          h.favorite
-                              ? Icons.star_outline_rounded
-                              : Icons.star_rounded,
-                          size: 18,
-                          color: c.warning,
-                        ),
-                        const SizedBox(width: 10),
-                        Text(h.favorite ? '取消收藏' : '加入收藏'),
-                      ],
+                      onChanged: (text) =>
+                          setState(() => query = text.trim().toLowerCase()),
                     ),
                   ),
-                  PopupMenuItem(
-                    value: 'edit',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.edit_outlined,
-                          size: 18,
-                          color: c.textSecondary,
-                        ),
-                        const SizedBox(width: 10),
-                        const Text('编辑'),
-                      ],
-                    ),
-                  ),
-                  PopupMenuItem(
-                    value: 'tools',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.tune_rounded,
-                          size: 18,
-                          color: c.textSecondary,
-                        ),
-                        const SizedBox(width: 10),
-                        const Text('片段与转发'),
-                      ],
-                    ),
-                  ),
-                  if (hasPin)
-                    PopupMenuItem(
-                      value: 'pin',
-                      child: Row(
-                        children: [
-                          Icon(
-                            Icons.fingerprint_rounded,
-                            size: 18,
-                            color: c.warning,
-                          ),
-                          const SizedBox(width: 10),
-                          const Text('移除信任指纹'),
-                        ],
-                      ),
-                    ),
-                  PopupMenuItem(
-                    value: 'delete',
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.delete_outline_rounded,
-                          size: 18,
-                          color: c.danger,
-                        ),
-                        const SizedBox(width: 10),
-                        Text('移除主机', style: TextStyle(color: c.danger)),
-                      ],
-                    ),
+                  if (wide) Expanded(child: filters),
+                  TextButton(
+                    onPressed: () => edit(quick: true),
+                    child: const Text('快速连接'),
                   ),
                 ],
               ),
+              if (!wide) filters,
             ],
           ),
-        ),
-      ),
+        );
+      },
     );
   }
 
-  Widget _buildEmptyState(PosternColors c) {
-    final emptyVault = vault.hosts.isEmpty;
+  Widget _emptyInventory(PosternColors c) {
+    final empty = vault.hosts.isEmpty;
     return Center(
-      child: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Card(
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 28),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Container(
-                  width: 52,
-                  height: 52,
-                  decoration: BoxDecoration(
-                    color: c.accentSoft,
-                    borderRadius: const BorderRadius.all(Radius.circular(14)),
-                    border: Border.all(color: c.accentBorder),
-                  ),
-                  child: Icon(
-                    emptyVault ? Icons.dns_outlined : Icons.search_off_rounded,
-                    size: 26,
-                    color: c.accentText,
-                  ),
-                ),
-                const SizedBox(height: 14),
-                Text(
-                  emptyVault ? '暂无主机' : '没有匹配的主机',
-                  style: TextStyle(
-                    color: c.textPrimary,
-                    fontSize: 16,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                const SizedBox(height: 6),
-                Text(
-                  emptyVault
-                      ? '添加常用 SSH 服务器，或通过加密同步从桌面端导入。'
-                      : '尝试更换搜索关键词或切换分组筛选。',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(color: c.textMuted, fontSize: 13.5),
-                ),
-                const SizedBox(height: 18),
-                if (emptyVault)
-                  FilledButton.icon(
-                    onPressed: () => edit(),
-                    icon: const Icon(Icons.add_rounded, size: 18),
-                    label: const Text('添加第一台主机'),
-                  )
-                else
-                  OutlinedButton(
-                    onPressed: () => setState(_resetFilters),
-                    child: const Text('重置筛选'),
-                  ),
-              ],
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              empty ? '暂无主机' : '没有匹配的主机',
+              style: TextStyle(
+                color: c.textSecondary,
+                fontSize: 16,
+                fontWeight: FontWeight.w600,
+              ),
             ),
-          ),
+            const SizedBox(height: 16),
+            if (empty) ...[
+              FilledButton.icon(
+                onPressed: () => edit(),
+                icon: const Icon(Icons.add_rounded, size: 18),
+                label: const Text('添加第一台主机'),
+              ),
+              TextButton(
+                onPressed: () => edit(quick: true),
+                child: const Text('快速连接'),
+              ),
+            ] else
+              TextButton(
+                onPressed: () => setState(_resetFilters),
+                child: const Text('重置筛选'),
+              ),
+          ],
         ),
       ),
     );
@@ -804,6 +716,8 @@ class _HostsPageState extends State<HostsPage> {
 
   @override
   Widget build(BuildContext context) {
+    // The outer scaffold consumes keyboard insets before laying out the panes.
+    final keyboardOpen = MediaQuery.viewInsetsOf(context).bottom > 0;
     return PopScope(
       canPop: active == 0,
       onPopInvokedWithResult: (popped, _) {
@@ -848,7 +762,10 @@ class _HostsPageState extends State<HostsPage> {
                       offstage: active != 0,
                       child: ExcludeFocus(
                         excluding: active != 0,
-                        child: inventory(context),
+                        child: inventory(
+                          context,
+                          compact: keyboardOpen && size.maxHeight < 260,
+                        ),
                       ),
                     ),
                   ),
@@ -904,7 +821,7 @@ class _HostsPageState extends State<HostsPage> {
     );
   }
 
-  Widget inventory(BuildContext context) {
+  Widget inventory(BuildContext context, {required bool compact}) {
     final c = PosternColors.of(context);
     final groups =
         vault.hosts
@@ -935,315 +852,106 @@ class _HostsPageState extends State<HostsPage> {
                 : 1,
           );
 
-    return Scaffold(
-      appBar: AppBar(
-        titleSpacing: 12,
-        title: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Container(
-              width: 26,
-              height: 26,
-              decoration: BoxDecoration(
-                color: c.accentSoft,
-                borderRadius: const BorderRadius.all(Radius.circular(8)),
-                border: Border.all(color: c.accentBorder),
-              ),
-              child: Icon(
-                Icons.terminal_rounded,
-                size: 15,
-                color: c.accentText,
-              ),
-            ),
-            const SizedBox(width: 8),
-            const Flexible(
-              child: Text(
-                'Postern',
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(fontWeight: FontWeight.w700),
-              ),
-            ),
-          ],
-        ),
-        actions: [
-          PopupMenuButton<String>(
-            tooltip: '工作区工具',
-            enabled: !busy && !failed,
-            icon: Icon(Icons.more_vert_rounded, color: c.textSecondary),
-            onSelected: (value) async {
-              if (value == 'cache') {
-                await clearCache();
-                return;
-              }
-              final before = vault.account;
-              await Navigator.push<void>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) =>
-                      value == 'team' ? TeamPage(vault) : Identities(vault),
-                ),
-              );
-              if (mounted) {
-                setState(() {
-                  if (before != null && vault.account == null) closeAll();
-                });
-              }
-            },
-            itemBuilder: (_) => [
-              if (vault.account != null)
-                PopupMenuItem(
-                  value: 'team',
-                  child: Row(
-                    children: [
-                      Icon(
-                        Icons.groups_outlined,
-                        size: 18,
-                        color: c.accentText,
-                      ),
-                      const SizedBox(width: 10),
-                      const Text('团队工作区'),
-                    ],
-                  ),
-                ),
-              PopupMenuItem(
-                value: 'identities',
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.key_rounded,
-                      size: 18,
-                      color: c.textSecondary,
-                    ),
-                    const SizedBox(width: 10),
-                    const Text('身份与密钥'),
-                  ],
-                ),
-              ),
-              PopupMenuItem(
-                value: 'cache',
-                child: Row(
-                  children: [
-                    Icon(
-                      Icons.cleaning_services_outlined,
-                      size: 18,
-                      color: c.textSecondary,
-                    ),
-                    const SizedBox(width: 10),
-                    const Text('清理传输缓存'),
-                  ],
-                ),
-              ),
-            ],
+    final account = vault.account;
+    final hasHosts = vault.hosts.isNotEmpty;
+    final syncPending = account != null && vault.pending;
+    final hostList = CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      keyboardDismissBehavior: ScrollViewKeyboardDismissBehavior.onDrag,
+      slivers: [
+        if (busy)
+          const SliverToBoxAdapter(
+            child: LinearProgressIndicator(minHeight: 2),
           ),
-          if (AppLock.of(context) case final lock?)
-            IconButton(
-              tooltip: '应用锁',
-              visualDensity: VisualDensity.compact,
-              onPressed: () => lock.settings(context),
-              icon: Icon(
-                lock.enabled ? Icons.lock_rounded : Icons.lock_open_rounded,
-                color: lock.enabled ? c.accentText : c.textSecondary,
-              ),
-            ),
-          _buildSyncAction(c),
+        if (hasHosts)
+          SliverToBoxAdapter(child: _buildSearch(c, groups, activeGroup)),
+        if (filtered.isEmpty)
+          SliverFillRemaining(
+            hasScrollBody: false,
+            child: busy ? const SizedBox.shrink() : _emptyInventory(c),
+          )
+        else
+          SliverList.separated(
+            itemCount: filtered.length,
+            itemBuilder: (_, i) => _buildHostRow(c, filtered[i]),
+            separatorBuilder: (_, _) =>
+                const Divider(indent: 16, endIndent: 16),
+          ),
+      ],
+    );
+
+    final toolbar = AppBar(
+      titleSpacing: 16,
+      title: const Text(
+        'Postern',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+      ),
+      actions: [
+        if (AppLock.of(context) case final lock?)
           IconButton(
-            tooltip: '导入加密备份',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.file_open_outlined),
-            onPressed: busy || failed ? null : import,
+            tooltip: '应用锁',
+            onPressed: () => lock.settings(context),
+            icon: Icon(
+              lock.enabled ? Icons.lock_rounded : Icons.lock_open_rounded,
+              color: lock.enabled ? c.accentText : c.textSecondary,
+            ),
           ),
+        IconButton(
+          tooltip: '加密同步',
+          onPressed: busy || failed ? null : syncSettings,
+          icon: account == null
+              ? const Icon(Icons.cloud_outlined)
+              : syncPending
+              ? Icon(
+                  Icons.cloud_upload_outlined,
+                  color: c.warning,
+                  semanticLabel: '待上传改动',
+                )
+              : Icon(
+                  Icons.cloud_done_outlined,
+                  color: c.accentText,
+                  semanticLabel: '已同步至版本 ${account.revision}',
+                ),
+        ),
+        if (hasHosts)
           IconButton(
             tooltip: '新建主机',
-            visualDensity: VisualDensity.compact,
             icon: const Icon(Icons.add_rounded),
             onPressed: busy || failed ? null : () => edit(),
           ),
-        ],
-      ),
+        PopupMenuButton<String>(
+          tooltip: '工作区工具',
+          enabled: !busy && !failed,
+          icon: const Icon(Icons.more_vert_rounded),
+          onSelected: _workspaceAction,
+          itemBuilder: (_) => [
+            if (account != null)
+              const PopupMenuItem(value: 'team', child: Text('团队工作区')),
+            const PopupMenuItem(value: 'identities', child: Text('身份与密钥')),
+            const PopupMenuItem(value: 'import', child: Text('导入加密备份')),
+            const PopupMenuItem(value: 'cache', child: Text('清理传输缓存')),
+          ],
+        ),
+      ],
+    );
+    return Scaffold(
+      appBar: compact && hasHosts ? null : toolbar,
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: failed
-                ? Padding(
-                    padding: const EdgeInsets.all(20),
-                    child: Card(
-                      child: Padding(
-                        padding: const EdgeInsets.all(24),
-                        child: Column(
-                          mainAxisSize: MainAxisSize.min,
-                          children: [
-                            Icon(
-                              Icons.lock_outline_rounded,
-                              size: 32,
-                              color: c.danger,
-                            ),
-                            const SizedBox(height: 12),
-                            TextButton(
-                              onPressed: load,
-                              child: const Text('安全存储不可用，点击重试'),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                  )
+                ? TextButton(onPressed: load, child: const Text('安全存储不可用，点击重试'))
                 : AbsorbPointer(
                     absorbing: busy,
-                    child: Column(
-                      children: [
-                        if (busy) const LinearProgressIndicator(minHeight: 2),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 12, 16, 6),
-                          child: TextField(
-                            controller: search,
-                            decoration: InputDecoration(
-                              isDense: true,
-                              hintText: '搜索主机、分组、标签或地址',
-                              prefixIcon: const Icon(
-                                Icons.search_rounded,
-                                size: 20,
-                              ),
-                              suffixIcon: query.isEmpty
-                                  ? null
-                                  : IconButton(
-                                      icon: const Icon(
-                                        Icons.clear_rounded,
-                                        size: 18,
-                                      ),
-                                      tooltip: '清除',
-                                      onPressed: () {
-                                        search.clear();
-                                        setState(() => query = '');
-                                      },
-                                    ),
-                            ),
-                            onChanged: (text) => setState(
-                              () => query = text.trim().toLowerCase(),
-                            ),
+                    child: account == null
+                        ? hostList
+                        : RefreshIndicator(
+                            color: c.accent,
+                            onRefresh: refresh,
+                            child: hostList,
                           ),
-                        ),
-                        SizedBox(
-                          height: 44,
-                          child: ListView(
-                            scrollDirection: Axis.horizontal,
-                            padding: const EdgeInsets.symmetric(horizontal: 16),
-                            children: [
-                              _buildFilterChip(
-                                c: c,
-                                label: '全部',
-                                selected: !favorites && activeGroup == null,
-                                onTap: () => setState(() {
-                                  favorites = false;
-                                  selectedGroup = null;
-                                }),
-                              ),
-                              _buildFilterChip(
-                                c: c,
-                                label: '收藏',
-                                icon: favorites
-                                    ? Icons.star_rounded
-                                    : Icons.star_outline_rounded,
-                                selected: favorites,
-                                onTap: () => setState(() {
-                                  favorites = !favorites;
-                                  if (favorites) selectedGroup = null;
-                                }),
-                              ),
-                              for (final group in groups)
-                                _buildFilterChip(
-                                  c: c,
-                                  label: group,
-                                  icon: Icons.folder_outlined,
-                                  selected: activeGroup == group,
-                                  onTap: () => setState(() {
-                                    selectedGroup = activeGroup == group
-                                        ? null
-                                        : group;
-                                    favorites = false;
-                                  }),
-                                ),
-                            ],
-                          ),
-                        ),
-                        Padding(
-                          padding: const EdgeInsets.fromLTRB(16, 6, 16, 6),
-                          child: Row(
-                            children: [
-                              Expanded(
-                                child: Text(
-                                  '主机  ${filtered.length}',
-                                  style: TextStyle(
-                                    color: c.textMuted,
-                                    fontSize: 12.5,
-                                    fontWeight: FontWeight.w600,
-                                    letterSpacing: 0.2,
-                                  ),
-                                ),
-                              ),
-                              if (vault.account != null)
-                                Text(
-                                  vault.pending
-                                      ? '待上传改动'
-                                      : 'v${vault.account!.revision}',
-                                  style: PosternTheme.monoStyle(
-                                    fontSize: 12,
-                                    color: vault.pending
-                                        ? c.warning
-                                        : c.textFaint,
-                                  ),
-                                ),
-                            ],
-                          ),
-                        ),
-                        Expanded(
-                          child: filtered.isEmpty
-                              ? _buildEmptyState(c)
-                              : RefreshIndicator(
-                                  color: c.accent,
-                                  onRefresh: refresh,
-                                  child: ListView.separated(
-                                    physics:
-                                        const AlwaysScrollableScrollPhysics(),
-                                    padding: const EdgeInsets.fromLTRB(
-                                      16,
-                                      4,
-                                      16,
-                                      16,
-                                    ),
-                                    itemCount: filtered.length,
-                                    separatorBuilder: (_, _) =>
-                                        const SizedBox(height: 10),
-                                    itemBuilder: (_, i) =>
-                                        _buildHostCard(c, filtered[i]),
-                                  ),
-                                ),
-                        ),
-                        Container(
-                          width: double.infinity,
-                          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-                          decoration: BoxDecoration(
-                            color: c.rail,
-                            border: Border(
-                              top: BorderSide(color: c.borderSubtle),
-                            ),
-                          ),
-                          child: SizedBox(
-                            width: double.infinity,
-                            height: 46,
-                            child: FilledButton.icon(
-                              icon: const Icon(
-                                Icons.terminal_rounded,
-                                size: 19,
-                              ),
-                              onPressed: () => edit(quick: true),
-                              label: const Text('快速连接'),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
                   ),
           ),
         ),

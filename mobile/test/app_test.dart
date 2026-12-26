@@ -1,4 +1,5 @@
 import 'package:flutter_test/flutter_test.dart';
+import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:postern/main.dart';
 import 'package:postern/console.dart';
@@ -16,6 +17,99 @@ class MemoryVault extends Vault {
 }
 
 void main() {
+  const phones = TargetPlatformVariant({
+    TargetPlatform.android,
+    TargetPlatform.iOS,
+  });
+
+  Future<void> inventory(
+    WidgetTester tester,
+    Size size,
+    List<Host> hosts,
+  ) async {
+    FlutterSecureStorage.setMockInitialValues({});
+    tester.view.devicePixelRatio = 1;
+    tester.view.physicalSize = size;
+    addTearDown(tester.view.reset);
+    final vault = MemoryVault()..hosts = hosts;
+    await tester.pumpWidget(Postern(vault: vault, useLock: true));
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('empty phone shows one add action and no list controls', (
+    tester,
+  ) async {
+    await inventory(tester, const Size(320, 568), []);
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('收藏'), findsNothing);
+    expect(find.byTooltip('新建主机'), findsNothing);
+    expect(find.text('添加第一台主机'), findsOneWidget);
+    expect(find.text('快速连接'), findsOneWidget);
+    expect(find.byTooltip('加密同步'), findsOneWidget);
+    expect(find.byTooltip('应用锁'), findsOneWidget);
+    await tester.tap(find.byTooltip('工作区工具'));
+    await tester.pumpAndSettle();
+    expect(find.text('导入加密备份'), findsOneWidget);
+    expect(find.text('身份与密钥'), findsOneWidget);
+  }, variant: phones);
+
+  testWidgets('long group and tags fit and remain searchable', (tester) async {
+    final group = 'a' * 60;
+    final tag = 'b' * 28 + 'tail';
+    await inventory(tester, const Size(375, 667), [
+      Host.fromMap({
+        'address': 'dev.test',
+        'username': 'dev',
+        'group': group,
+        'tags': [tag],
+      }),
+      Host.fromMap({'address': 'other.test', 'username': 'ops'}),
+    ]);
+    expect(tester.takeException(), isNull);
+    await tester.tap(find.text(group).first);
+    await tester.pumpAndSettle();
+    expect(find.text('other.test'), findsNothing);
+    await tester.tap(find.text('全部'));
+    await tester.enterText(find.byType(TextField), 'tail');
+    await tester.pumpAndSettle();
+    expect(find.text('dev.test'), findsOneWidget);
+    expect(find.text('other.test'), findsNothing);
+    await tester.tap(find.byTooltip('主机操作'));
+    await tester.pumpAndSettle();
+    expect(find.text('片段与转发'), findsOneWidget);
+  }, variant: phones);
+
+  testWidgets('landscape keyboard leaves the first search result reachable', (
+    tester,
+  ) async {
+    await inventory(tester, const Size(780, 360), [
+      Host.fromMap({
+        'address': 'dev.test',
+        'username': 'tester',
+        'group': 'Engineering/Platform/Mobile/Continuous-Integration/Staging',
+        'tags': ['ios-build-agent-long-tag-1234567', 'arm64'],
+      }),
+    ]);
+    await tester.enterText(find.byType(TextField), 'dev');
+    tester.view.viewInsets = const FakeViewPadding(bottom: 190);
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull);
+    expect(find.text('dev.test').hitTestable(), findsOneWidget);
+    expect(
+      tester.getRect(find.byType(ListTile)).bottom,
+      lessThanOrEqualTo(170),
+    );
+    expect(find.byTooltip('主机操作').hitTestable(), findsOneWidget);
+    tester.view.resetViewInsets();
+    await tester.pumpAndSettle();
+    expect(find.byTooltip('新建主机'), findsOneWidget);
+    tester.view.viewInsets = const FakeViewPadding(bottom: 190);
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('dev.test'));
+    await tester.pumpAndSettle();
+    expect(find.text('连接主机'), findsOneWidget);
+  }, variant: phones);
+
   testWidgets(
     'returning home keeps terminal widgets alive and each tab closes independently',
     (tester) async {
