@@ -273,11 +273,12 @@ const socksEcho = async localPort => {
 try {
   let page = await launch()
   const nav = page.getByRole('navigation', { name: '页面导航' })
+  const pageHeader = page.locator('.page-panel:not([hidden]) .page-heading')
   const dialog = () => page.getByRole('dialog')
 
   async function saveIdentity() {
     await nav.getByRole('link', { name: '身份管理', exact: true }).click()
-    await page.getByRole('button', { name: '新建身份', exact: true }).click()
+    await pageHeader.getByRole('button', { name: '新建身份', exact: true }).click()
     let modal = dialog()
     await modal.getByRole('button', { name: '密码', exact: true }).click()
     await modal.getByLabel('身份名称', { exact: true }).fill('Feature identity')
@@ -441,7 +442,7 @@ try {
   const shellClients = [...clients].filter(client => client.hasShell)
   assert.equal(shellClients.length, 3)
   await nav.getByRole('link', { name: '命令片段', exact: true }).click()
-  await page.getByRole('button', { name: '新建片段', exact: true }).click()
+  await pageHeader.getByRole('button', { name: '新建片段', exact: true }).click()
   await dialog().getByLabel('名称', { exact: true }).fill('Directory check')
   await dialog().getByLabel('命令', { exact: true }).fill('pwd')
   await dialog().getByRole('button', { name: '保存片段' }).click()
@@ -493,6 +494,11 @@ try {
   await page.locator('.toast').waitFor({ state: 'detached' })
   console.log('PASS: batch and broadcast reached exactly two selected terminals, leaving the group stopped broadcast')
   const sessionTab = name => page.getByRole('tab').filter({ hasText: name })
+  async function openSessionMenu(tab) {
+    // Reveal clipped tabs before the right-click. A pending tab strip scroll dismisses the menu.
+    await tab.evaluate(element => element.scrollIntoView({ block: 'nearest', inline: 'center' }))
+    await tab.click({ button: 'right' })
+  }
   const jumpSession = await sessionTab('Jump host').getAttribute('data-motion-key')
   const mfaSession = await sessionTab('MFA host').getAttribute('data-motion-key')
   const targetSession = await sessionTab('Target host').getAttribute('data-motion-key')
@@ -501,7 +507,7 @@ try {
   const secondPane = picker.getByRole('combobox', { name: '窗格 2', exact: true })
   const startSplit = picker.getByRole('button', { name: '开始分屏', exact: true })
 
-  await sessionTab('MFA host').click({ button: 'right' })
+  await openSessionMenu(sessionTab('MFA host'))
   await page.getByRole('menuitem', { name: '在分屏中打开', exact: true }).click()
   assert.equal(await firstPane.inputValue(), jumpSession)
   assert.equal(await secondPane.inputValue(), mfaSession)
@@ -1008,9 +1014,11 @@ try {
   await page.screenshot({ path: 'artifacts/features-session-restore.png', scale: 'css', animations: 'disabled' })
   await page.getByRole('button', { name: '批量重连 (4)' }).click()
   await page.getByRole('button', { name: '连接 4 个会话', exact: true }).click()
+  // Wait for the dialog to restore focus before positioning the tab strip.
+  await page.locator('dialog[open]').waitFor({ state: 'detached' })
   await page.waitForFunction(() => document.querySelectorAll('.terminal-pane .status-dot.online').length === 4)
   assert.equal(clients.size, 4)
-  await sessionTab('Jump host').nth(3).click({ button: 'right' })
+  await openSessionMenu(sessionTab('Jump host').nth(3))
   await page.getByRole('menuitem', { name: '移出分屏' }).click()
   assert.equal(await page.locator('.terminal-pane:visible').count(), 3)
   assert.equal(clients.size, 4)

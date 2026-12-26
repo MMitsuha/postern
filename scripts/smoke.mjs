@@ -173,7 +173,8 @@ try {
   console.log('PASS: sidebar background context menu opens the add-host form')
 
   await page.getByRole('link', { name: '身份管理', exact: true }).click()
-  await page.getByRole('button', { name: '新建身份', exact: true }).click()
+  const pageHeader = page.locator('.page-panel:not([hidden]) .page-heading')
+  await pageHeader.getByRole('button', { name: '新建身份', exact: true }).click()
   let modal = page.getByRole('dialog')
   await modal.getByRole('button', { name: '密码', exact: true }).click()
   await modal.getByLabel('身份名称', { exact: true }).fill('Smoke identity')
@@ -187,14 +188,14 @@ try {
   assert.ok(JSON.parse(disk).sealed.length > 0)
   console.log('PASS: save identity through UI, verify OS-encrypted persistence')
 
-  await page.getByRole('button', { name: '新建身份', exact: true }).click()
+  await pageHeader.getByRole('button', { name: '新建身份', exact: true }).click()
   modal = page.getByRole('dialog')
   await modal.getByLabel('身份名称', { exact: true }).fill('Generated Ed25519')
   await modal.getByLabel('默认用户名（可选）', { exact: true }).fill('deploy')
   await modal.getByLabel('私钥口令（可选）', { exact: true }).fill('private-key-passphrase')
   await modal.getByRole('button', { name: '生成并保存', exact: true }).click()
   await modal.waitFor({ state: 'hidden' })
-  await page.locator('.code-block').filter({ hasText: 'ssh-ed25519' }).waitFor()
+  await page.locator('.identity-folio pre').filter({ hasText: 'ssh-ed25519' }).waitFor()
   const state = await page.evaluate(() => window.postern.initialize())
   assert.ok(state.workspace.identities.find(i => i.name === 'Generated Ed25519').fingerprint.startsWith('SHA256:'))
   assert.ok(!JSON.stringify(state).includes('PRIVATE KEY'))
@@ -374,7 +375,7 @@ try {
 
 
   await page.getByRole('link', { name: '命令片段', exact: true }).click()
-  await page.getByRole('button', { name: '新建片段', exact: true }).click()
+  await pageHeader.getByRole('button', { name: '新建片段', exact: true }).click()
   modal = page.getByRole('dialog')
   await modal.getByLabel('名称', { exact: true }).fill('Smoke snippet')
   await modal.getByLabel('分组', { exact: true }).fill('Tests')

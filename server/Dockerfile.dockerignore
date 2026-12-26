@@ -13,3 +13,4 @@
 !tests/sync-server.test.ts
 !tests/sync-web.test.ts
 !tests/sync-merge.test.ts
+!tests/sync-vault-server.test.ts

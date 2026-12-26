@@ -514,6 +514,7 @@ class _HostEditorState extends State<HostEditor> {
                         children: [
                           _sectionLabel(c, '传输与代理'),
                           DropdownButtonFormField<String>(
+                            isExpanded: true,
                             initialValue: mode,
                             decoration: const InputDecoration(
                               labelText: '连接方式',

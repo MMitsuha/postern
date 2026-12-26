@@ -26,8 +26,9 @@ const emptyWorkspace = <String, dynamic>{
   'knownHosts': <String, String>{},
   'cloud': {'endpoint': '', 'username': '', 'password': '', 'lastBackup': ''},
   'settings': {
+    'appearance': 'system',
     'uiFontFamily': 'system',
-    'terminalTheme': 'paper',
+    'terminalTheme': 'obsidian',
     'terminalColors': null,
     'fontSize': 14,
     'cursorStyle': 'bar',
