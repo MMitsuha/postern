@@ -1,0 +1,328 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+  workflow_dispatch:
+    inputs:
+      create_release:
+        description: 'Build artifacts only (leave false) or publish release for an existing tag ref'
+        type: boolean
+        default: false
+
+permissions:
+  contents: write
+
+env:
+  PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD: '1'
+
+jobs:
+  verify:
+    name: Verify & Sync Server Bundle
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    outputs:
+      version: ${{ steps.meta.outputs.version }}
+      tag: ${{ steps.meta.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Check version & tag metadata
+        id: meta
+        shell: bash
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            tag="${GITHUB_REF#refs/tags/}"
+            if [[ "$tag" != "v$version" ]]; then
+              echo "::error::Tag $tag does not match package.json version v$version"
+              exit 1
+            fi
+          else
+            tag="v$version"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - name: Audit dependencies
+        run: |
+          npm audit --package-lock-only --audit-level=moderate
+          npm audit --package-lock-only --omit=dev --audit-level=moderate
+          npm audit --prefix server --package-lock-only --audit-level=moderate
+
+      - name: Install dependencies
+        run: npm run ci:install
+
+      - name: Run tests & build sync server
+        run: |
+          npm test
+          npm run build
+          npm run sync:build
+
+      - name: Prepare sync server release asset
+        shell: bash
+        run: |
+          mkdir -p release-assets
+          cp .cache/sync-server/sync.mjs "release-assets/Postern-${{ steps.meta.outputs.version }}-sync-server.mjs"
+          (cd release-assets && sha256sum "Postern-${{ steps.meta.outputs.version }}-sync-server.mjs" > SHA256SUMS-sync.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-sync
+          path: release-assets/
+          if-no-files-found: error
+
+  package-macos:
+    name: Package macOS (arm64)
+    needs: verify
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm run ci:install
+
+      - name: Run tests & build
+        run: |
+          npm test
+          npm run build
+
+      - name: Build macOS DMG & ZIP
+        shell: bash
+        env:
+          MAC_CSC_LINK: ${{ secrets.MAC_CSC_LINK }}
+          MAC_CSC_KEY_PASSWORD: ${{ secrets.MAC_CSC_KEY_PASSWORD }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_APP_SPECIFIC_PASSWORD: ${{ secrets.APPLE_APP_SPECIFIC_PASSWORD }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+        run: |
+          if [ -n "${MAC_CSC_LINK:-}" ]; then
+            export CSC_LINK="$MAC_CSC_LINK"
+            export CSC_KEY_PASSWORD="${MAC_CSC_KEY_PASSWORD:-}"
+          else
+            export CSC_IDENTITY_AUTO_DISCOVERY=false
+          fi
+
+          if [ -z "${MAC_CSC_LINK:-}" ] || [ -z "${APPLE_ID:-}" ] || [ -z "${APPLE_APP_SPECIFIC_PASSWORD:-}" ] || [ -z "${APPLE_TEAM_ID:-}" ]; then
+            unset APPLE_ID APPLE_APP_SPECIFIC_PASSWORD APPLE_TEAM_ID
+          fi
+
+          npx electron-builder --mac dmg zip --publish never
+
+          dmg=$(find release -maxdepth 1 -type f -name '*.dmg' | head -1)
+          zip=$(find release -maxdepth 1 -type f -name '*.zip' | head -1)
+          test -n "$dmg" || { echo "::error::DMG not found"; exit 1; }
+          test -n "$zip" || { echo "::error::ZIP not found"; exit 1; }
+
+          if [ -n "${APPLE_ID:-}" ] && [ -n "${MAC_CSC_LINK:-}" ]; then
+            xcrun notarytool submit "$dmg" \
+              --apple-id "$APPLE_ID" \
+              --password "$APPLE_APP_SPECIFIC_PASSWORD" \
+              --team-id "$APPLE_TEAM_ID" \
+              --wait
+            xcrun stapler staple "$dmg"
+            xcrun stapler validate "$dmg"
+            spctl --assess --type open --context context:primary-signature -vv "$dmg"
+          fi
+
+          ver="${{ needs.verify.outputs.version }}"
+          mkdir -p release-assets
+          cp "$dmg" "release-assets/Postern-${ver}-macos-arm64.dmg"
+          cp "$zip" "release-assets/Postern-${ver}-macos-arm64.zip"
+          (cd release-assets && shasum -a 256 "Postern-${ver}-macos-arm64.dmg" "Postern-${ver}-macos-arm64.zip" > SHA256SUMS-macos.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-macos
+          path: release-assets/
+          if-no-files-found: error
+
+  package-windows:
+    name: Package Windows (x64)
+    needs: verify
+    runs-on: windows-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm run ci:install
+
+      - name: Run tests & build
+        run: |
+          npm test
+          npm run build
+
+      - name: Build Windows NSIS Setup & Portable
+        shell: pwsh
+        env:
+          WIN_CSC_LINK: ${{ secrets.WIN_CSC_LINK }}
+          WIN_CSC_KEY_PASSWORD: ${{ secrets.WIN_CSC_KEY_PASSWORD }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (-not [string]::IsNullOrWhiteSpace($env:WIN_CSC_LINK)) {
+            $env:CSC_LINK = $env:WIN_CSC_LINK
+            $env:CSC_KEY_PASSWORD = $env:WIN_CSC_KEY_PASSWORD
+          } else {
+            $env:CSC_IDENTITY_AUTO_DISCOVERY = 'false'
+          }
+
+          npx electron-builder --win nsis portable --publish never
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $setup = Get-ChildItem -Path release -Filter '*-setup-*.exe' | Select-Object -First 1
+          $portable = Get-ChildItem -Path release -Filter '*-portable-*.exe' | Select-Object -First 1
+          if ($null -eq $setup -or $null -eq $portable) {
+            Write-Error 'Windows setup or portable binary not found.'
+            exit 1
+          }
+
+          $ver = '${{ needs.verify.outputs.version }}'
+          $setupOut = "Postern-$ver-windows-setup-x64.exe"
+          $portableOut = "Postern-$ver-windows-portable-x64.exe"
+          New-Item -ItemType Directory -Force -Path release-assets | Out-Null
+          Copy-Item $setup.FullName "release-assets/$setupOut" -Force
+          Copy-Item $portable.FullName "release-assets/$portableOut" -Force
+
+          $lines = foreach ($name in @($setupOut, $portableOut)) {
+            $hash = (Get-FileHash -Algorithm SHA256 -Path "release-assets/$name").Hash.ToLowerInvariant()
+            "$hash  $name"
+          }
+          $lines | Set-Content -Encoding ascii 'release-assets/SHA256SUMS-windows.txt'
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-windows
+          path: release-assets/
+          if-no-files-found: error
+
+  package-linux:
+    name: Package Linux (x64)
+    needs: verify
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm run ci:install
+
+      - name: Run tests & build
+        run: |
+          npm test
+          npm run build
+
+      - name: Build Linux AppImage & DEB
+        shell: bash
+        run: |
+          npx electron-builder --linux AppImage deb --publish never
+
+          appimage=$(find release -maxdepth 1 -type f -name '*.AppImage' | head -1)
+          deb=$(find release -maxdepth 1 -type f -name '*.deb' | head -1)
+          test -n "$appimage" || { echo "::error::AppImage not found"; exit 1; }
+          test -n "$deb" || { echo "::error::DEB not found"; exit 1; }
+
+          ver="${{ needs.verify.outputs.version }}"
+          mkdir -p release-assets
+          cp "$appimage" "release-assets/Postern-${ver}-linux-x64.AppImage"
+          cp "$deb" "release-assets/Postern-${ver}-linux-amd64.deb"
+          (cd release-assets && sha256sum "Postern-${ver}-linux-x64.AppImage" "Postern-${ver}-linux-amd64.deb" > SHA256SUMS-linux.txt)
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-linux
+          path: release-assets/
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: [verify, package-macos, package-windows, package-linux]
+    if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.create_release && startsWith(github.ref, 'refs/tags/v'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist-release
+          merge-multiple: true
+
+      - name: Combine checksums & generate release notes
+        shell: bash
+        run: |
+          set -euo pipefail
+          cd dist-release
+          cat SHA256SUMS-macos.txt SHA256SUMS-windows.txt SHA256SUMS-linux.txt SHA256SUMS-sync.txt > SHA256SUMS.txt
+          rm -f SHA256SUMS-macos.txt SHA256SUMS-windows.txt SHA256SUMS-linux.txt SHA256SUMS-sync.txt
+          sha256sum --check SHA256SUMS.txt
+          cd ..
+
+          ver="${{ needs.verify.outputs.version }}"
+          tag="${{ needs.verify.outputs.tag }}"
+          node -e '
+            const fs = require("node:fs");
+            const ver = process.argv[1];
+            const tag = process.argv[2];
+            const changelog = fs.existsSync("CHANGELOG.md") ? fs.readFileSync("CHANGELOG.md", "utf8") : "";
+            const escaped = ver.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+            const match = changelog.match(new RegExp(`^##\\s+v?${escaped}\\b[^\\n]*\\n([\\s\\S]*?)(?=^##\\s+|$)`, "m"));
+            const sections = [
+              `## Postern ${tag}`,
+              "",
+              match ? match[1].trim() : "完整变更记录见 [CHANGELOG.md](CHANGELOG.md)。",
+              "",
+              "### 资产校验",
+              "",
+              "下载后可使用 `SHA256SUMS.txt` 校验安装包与自托管同步服务产物（`Postern-" + ver + "-sync-server.mjs`）。",
+              "macOS / Windows 代码签名与公证仅在仓库配置了相应 Secrets 时启用。"
+            ];
+            fs.writeFileSync("release-notes.md", sections.join("\n") + "\n");
+          ' "$ver" "$tag"
+
+      - name: Create or update GitHub Release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          tag="${{ needs.verify.outputs.tag }}"
+          prerelease_flag=()
+          if [[ "$tag" == *-* ]]; then
+            prerelease_flag+=(--prerelease)
+          fi
+
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "Postern $tag" --notes-file release-notes.md "${prerelease_flag[@]}"
+            gh release upload "$tag" dist-release/* --clobber
+          else
+            gh release create "$tag" dist-release/* \
+              --verify-tag \
+              --title "Postern $tag" \
+              --notes-file release-notes.md \
+              --generate-notes \
+              "${prerelease_flag[@]}"
+          fi
