@@ -3,8 +3,7 @@ name: Release
 on:
   push:
     tags:
-      - 'v[0-9]+.[0-9]+.[0-9]+'
-      - 'v[0-9]+.[0-9]+.[0-9]+-*'
+      - 'v*.*.*'
   workflow_dispatch:
     inputs:
       create_release:
@@ -316,7 +315,7 @@ jobs:
           fi
 
           if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" --title "Postern $tag" --notes-file release-notes.md "${prerelease_flag[@]}"
+            gh release edit "$tag" --title "Postern $tag" --notes-file release-notes.md ${prerelease_flag[@]+"${prerelease_flag[@]}"}
             gh release upload "$tag" dist-release/* --clobber
           else
             gh release create "$tag" dist-release/* \
@@ -324,5 +323,5 @@ jobs:
               --title "Postern $tag" \
               --notes-file release-notes.md \
               --generate-notes \
-              "${prerelease_flag[@]}"
+              ${prerelease_flag[@]+"${prerelease_flag[@]}"}
           fi
