@@ -1,0 +1,372 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="banner-title banner-desc">
+  <title id="banner-title">Postern — 跨平台 SSH 工作区</title>
+  <desc id="banner-desc">Postern 是一款适用于 macOS、Windows、Linux、iOS 和 Android 的现代 SSH 工作区，支持多级分屏终端、远程开发预览、双栏 SFTP、端口转发、端到端加密同步与团队实时协作。</desc>
+
+  <defs>
+    <!-- Canvas clip & outer background -->
+    <clipPath id="card-clip">
+      <rect x="0.5" y="0.5" width="1199" height="359" rx="20"/>
+    </clipPath>
+
+    <linearGradient id="bg-canvas" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0f17"/>
+      <stop offset="48%" stop-color="#0e1420"/>
+      <stop offset="100%" stop-color="#0b1522"/>
+    </linearGradient>
+
+    <!-- Atmospheric glows echoing Postern's teal/aqua palette -->
+    <radialGradient id="glow-teal" cx="0.16" cy="0.34" r="0.48">
+      <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.22"/>
+      <stop offset="45%" stop-color="#0f766e" stop-opacity="0.08"/>
+      <stop offset="100%" stop-color="#0e1117" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glow-cyan" cx="0.82" cy="0.72" r="0.52">
+      <stop offset="0%" stop-color="#17cbd9" stop-opacity="0.20"/>
+      <stop offset="42%" stop-color="#0d5b8a" stop-opacity="0.09"/>
+      <stop offset="100%" stop-color="#0e1117" stop-opacity="0"/>
+    </radialGradient>
+
+    <radialGradient id="glow-top-right" cx="0.72" cy="0.05" r="0.35">
+      <stop offset="0%" stop-color="#2dd4bf" stop-opacity="0.11"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0"/>
+    </radialGradient>
+
+    <!-- Subtle coordinate grid pattern -->
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#94a3b8" stroke-opacity="0.055" stroke-width="1"/>
+    </pattern>
+
+    <linearGradient id="grid-fade" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="white" stop-opacity="0.75"/>
+      <stop offset="55%" stop-color="white" stop-opacity="0.3"/>
+      <stop offset="100%" stop-color="white" stop-opacity="0.06"/>
+    </linearGradient>
+    <mask id="grid-mask">
+      <rect width="1200" height="360" fill="url(#grid-fade)"/>
+    </mask>
+
+    <!-- Border & highlight gradients -->
+    <linearGradient id="card-border" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3b5374" stop-opacity="0.75"/>
+      <stop offset="35%" stop-color="#2dd4bf" stop-opacity="0.35"/>
+      <stop offset="70%" stop-color="#273145" stop-opacity="0.8"/>
+      <stop offset="100%" stop-color="#38bdf8" stop-opacity="0.38"/>
+    </linearGradient>
+
+    <linearGradient id="top-sheen" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ffffff" stop-opacity="0"/>
+      <stop offset="22%" stop-color="#99f6e4" stop-opacity="0.35"/>
+      <stop offset="55%" stop-color="#ffffff" stop-opacity="0.14"/>
+      <stop offset="100%" stop-color="#ffffff" stop-opacity="0"/>
+    </linearGradient>
+
+    <linearGradient id="wordmark-fill" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="65%" stop-color="#edf6fb"/>
+      <stop offset="100%" stop-color="#b8d8e6"/>
+    </linearGradient>
+
+    <linearGradient id="accent-line" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2dd4bf"/>
+      <stop offset="50%" stop-color="#14b8a6" stop-opacity="0.55"/>
+      <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
+    </linearGradient>
+
+    <!-- Authentic Postern app icon definitions (from src/renderer/postern.svg) -->
+    <path id="icon-tile" d="M180 40H332C434 40 472 78 472 180V332C472 434 434 472 332 472H180C78 472 40 434 40 332V180C40 78 78 40 180 40Z"/>
+    <linearGradient id="icon-edge" x2=".65" y2="1">
+      <stop stop-color="#7194b8"/>
+      <stop offset=".15" stop-color="#f5ffff"/>
+      <stop offset=".35" stop-color="#5085b0"/>
+      <stop offset=".56" stop-color="#17254b"/>
+      <stop offset=".77" stop-color="#498ed0"/>
+      <stop offset=".94" stop-color="#acfff9"/>
+      <stop offset="1" stop-color="#407caa"/>
+    </linearGradient>
+    <linearGradient id="icon-ink" x2=".47" y2="1">
+      <stop stop-color="#80d9ef"/>
+      <stop offset=".22" stop-color="#25517c"/>
+      <stop offset=".54" stop-color="#0a1633"/>
+      <stop offset=".83" stop-color="#102660"/>
+      <stop offset="1" stop-color="#2468ac"/>
+    </linearGradient>
+    <radialGradient id="icon-aqua" cx=".92" cy=".98" r=".68">
+      <stop stop-color="#abffef"/>
+      <stop offset=".29" stop-color="#17cbd9" stop-opacity=".84"/>
+      <stop offset=".68" stop-color="#008bda" stop-opacity=".32"/>
+      <stop offset="1" stop-color="#007ad9" stop-opacity="0"/>
+    </radialGradient>
+    <linearGradient id="icon-reflection" x2=".38" y2="1">
+      <stop stop-color="white" stop-opacity=".54"/>
+      <stop offset=".48" stop-color="#c3e9ff" stop-opacity=".15"/>
+      <stop offset="1" stop-color="#b1d8ff" stop-opacity="0"/>
+    </linearGradient>
+    <linearGradient id="icon-light" x2=".2" y2="1">
+      <stop stop-color="white"/>
+      <stop offset=".55" stop-color="#f4fcff"/>
+      <stop offset="1" stop-color="#b9ecff"/>
+    </linearGradient>
+    <filter id="icon-shadow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7"/>
+    </filter>
+    <path id="icon-prompt" d="M145 173L237 255L145 337M273 337H372"/>
+
+    <!-- Mock window styling -->
+    <linearGradient id="win-bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#151b28"/>
+      <stop offset="100%" stop-color="#0f141e"/>
+    </linearGradient>
+    <linearGradient id="win-border" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#3c4f6e" stop-opacity="0.85"/>
+      <stop offset="50%" stop-color="#273145" stop-opacity="0.9"/>
+      <stop offset="100%" stop-color="#2dd4bf" stop-opacity="0.38"/>
+    </linearGradient>
+    <filter id="win-shadow" x="-12%" y="-16%" width="124%" height="136%">
+      <feGaussianBlur in="SourceAlpha" stdDeviation="14"/>
+      <feOffset dy="10"/>
+      <feComponentTransfer>
+        <feFuncA type="linear" slope="0.52"/>
+      </feComponentTransfer>
+      <feMerge>
+        <feMergeNode/>
+        <feMergeNode in="SourceGraphic"/>
+      </feMerge>
+    </filter>
+    <clipPath id="win-clip">
+      <rect x="646" y="38" width="500" height="284" rx="13"/>
+    </clipPath>
+  </defs>
+
+  <!-- Main clipped banner container -->
+  <g clip-path="url(#card-clip)">
+    <!-- Base canvas & atmospheric lighting -->
+    <rect width="1200" height="360" fill="url(#bg-canvas)"/>
+    <rect width="1200" height="360" fill="url(#grid)" mask="url(#grid-mask)"/>
+    <rect width="1200" height="360" fill="url(#glow-teal)"/>
+    <rect width="1200" height="360" fill="url(#glow-cyan)"/>
+    <rect width="1200" height="360" fill="url(#glow-top-right)"/>
+
+    <!-- Subtle architectural arc lines -->
+    <circle cx="1060" cy="340" r="290" fill="none" stroke="#2dd4bf" stroke-opacity="0.06" stroke-width="1"/>
+    <circle cx="1060" cy="340" r="390" fill="none" stroke="#38bdf8" stroke-opacity="0.045" stroke-width="1" stroke-dasharray="4 8"/>
+    <line x1="60" y1="1" x2="1140" y2="1" stroke="url(#top-sheen)" stroke-width="1.5"/>
+
+    <!-- LEFT SECTION: Brand Identity -->
+    <!-- Soft halo behind icon -->
+    <circle cx="101" cy="107" r="64" fill="#14b8a6" opacity="0.10" filter="url(#icon-shadow)"/>
+
+    <!-- Authentic Postern Icon (512px source scaled to ~90px) -->
+    <g transform="translate(56 62) scale(0.176)">
+      <use xlink:href="#icon-tile" y="7" fill="#051b39" opacity=".4" filter="url(#icon-shadow)"/>
+      <use xlink:href="#icon-tile" fill="url(#icon-edge)" stroke="#183964" stroke-opacity=".4" stroke-width="2"/>
+      <g transform="translate(256 256) scale(.978) translate(-256 -256)">
+        <use xlink:href="#icon-tile" fill="url(#icon-ink)"/>
+        <use xlink:href="#icon-tile" fill="url(#icon-aqua)"/>
+        <use xlink:href="#icon-tile" fill="none" stroke="url(#icon-edge)" stroke-width="3"/>
+      </g>
+      <path d="M54 308V180Q54 54 180 54H332Q447 54 456 158C320 159 204 287 54 308Z" fill="url(#icon-reflection)"/>
+      <path d="M52 238V180Q52 52 180 52H332Q460 52 460 180V238" fill="none" stroke="url(#icon-reflection)" stroke-width="5"/>
+      <path d="M54 336Q54 458 180 458H332Q458 458 458 332" fill="none" stroke="url(#icon-aqua)" stroke-width="6"/>
+      <g fill="none" stroke-linecap="round" stroke-linejoin="round">
+        <use xlink:href="#icon-prompt" y="8" stroke="#001233" stroke-width="50" opacity=".6" filter="url(#icon-shadow)"/>
+        <use xlink:href="#icon-prompt" y="2" stroke="#71badf" stroke-width="47"/>
+        <use xlink:href="#icon-prompt" stroke="white" stroke-width="46"/>
+        <use xlink:href="#icon-prompt" y="1" stroke="url(#icon-light)" stroke-width="43"/>
+      </g>
+    </g>
+
+    <!-- Wordmark + Eyebrow Pill -->
+    <text x="164" y="114" fill="url(#wordmark-fill)"
+          font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Inter', Helvetica, Arial, sans-serif"
+          font-size="52" font-weight="700" letter-spacing="-1.4">Postern</text>
+
+    <!-- Accent Pill beside wordmark -->
+    <g transform="translate(362 82)">
+      <rect x="0" y="0" width="140" height="26" rx="13" fill="#14b8a6" fill-opacity="0.13" stroke="#2dd4bf" stroke-opacity="0.38" stroke-width="1"/>
+      <circle cx="15" cy="13" r="3.2" fill="#2dd4bf"/>
+      <text x="80" y="17" text-anchor="middle" fill="#5eead4"
+            font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace"
+            font-size="11" font-weight="600" letter-spacing="0.8">SSH WORKSPACE</text>
+    </g>
+
+    <!-- Subtitle -->
+    <text x="165" y="144" fill="#94a3b8"
+          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif"
+          font-size="16" font-weight="500" letter-spacing="0.2">A considered home for every host.</text>
+
+    <!-- Accent divider -->
+    <rect x="64" y="174" width="520" height="1.5" rx="1" fill="url(#accent-line)"/>
+
+    <!-- Primary Chinese Value Proposition -->
+    <text x="64" y="210" fill="#e6edf7"
+          font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', sans-serif"
+          font-size="20" font-weight="600" letter-spacing="0.4">跨平台 SSH 终端、SFTP 文件与加密团队工作区</text>
+
+    <text x="64" y="238" fill="#8b9ab5"
+          font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', sans-serif"
+          font-size="13.5" font-weight="400" letter-spacing="0.2">多级分屏 · 远程服务预览 · 断点续传 SFTP · 端到端加密同步 · 实时终端协作</text>
+
+    <!-- Capability / Platform Pills -->
+    <g transform="translate(64 268)"
+       font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace"
+       font-size="11.5" font-weight="500">
+      <!-- Pill 1: Desktop -->
+      <rect x="0" y="0" width="178" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
+      <circle cx="15" cy="15" r="3.5" fill="#2dd4bf"/>
+      <text x="97" y="19" text-anchor="middle" fill="#d3dff0">macOS / Win / Linux</text>
+
+      <!-- Pill 2: Mobile -->
+      <rect x="188" y="0" width="130" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
+      <circle cx="203" cy="15" r="3.5" fill="#38bdf8"/>
+      <text x="261" y="19" text-anchor="middle" fill="#d3dff0">iOS / Android</text>
+
+      <!-- Pill 3: E2E Encryption -->
+      <rect x="328" y="0" width="124" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
+      <circle cx="343" cy="15" r="3.5" fill="#22c55e"/>
+      <text x="398" y="19" text-anchor="middle" fill="#d3dff0">AES-256-GCM</text>
+
+      <!-- Pill 4: License -->
+      <rect x="462" y="0" width="68" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
+      <circle cx="477" cy="15" r="3.5" fill="#f59e0b"/>
+      <text x="504" y="19" text-anchor="middle" fill="#d3dff0">MIT</text>
+    </g>
+
+    <!-- RIGHT SECTION: Stylized Postern Workspace Window Preview -->
+    <g filter="url(#win-shadow)">
+      <rect x="646" y="38" width="500" height="284" rx="13" fill="url(#win-bg)" stroke="url(#win-border)" stroke-width="1.2"/>
+    </g>
+
+    <g clip-path="url(#win-clip)">
+      <!-- Titlebar (34px) -->
+      <rect x="646" y="38" width="500" height="34" fill="#111622"/>
+      <line x1="646" y1="72" x2="1146" y2="72" stroke="#222c40" stroke-width="1"/>
+
+      <!-- Window traffic lights -->
+      <circle cx="664" cy="55" r="4.5" fill="#f87171" fill-opacity="0.82"/>
+      <circle cx="679" cy="55" r="4.5" fill="#f59e0b" fill-opacity="0.82"/>
+      <circle cx="694" cy="55" r="4.5" fill="#22c55e" fill-opacity="0.82"/>
+
+      <!-- Session Tabs in Titlebar -->
+      <!-- Tab 1 (Active) -->
+      <rect x="714" y="44" width="126" height="22" rx="5.5" fill="#1a2233" stroke="#2dd4bf" stroke-opacity="0.4" stroke-width="0.9"/>
+      <circle cx="726" cy="55" r="3" fill="#22c55e"/>
+      <text x="735" y="58.5" fill="#e2e8f0" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">01 prod-api</text>
+
+      <!-- Tab 2 -->
+      <rect x="847" y="44" width="114" height="22" rx="5.5" fill="#141a27" stroke="#243045" stroke-width="0.8"/>
+      <circle cx="859" cy="55" r="3" fill="#38bdf8"/>
+      <text x="868" y="58.5" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5">02 bastion</text>
+
+      <!-- Tab 3: Local -->
+      <rect x="968" y="44" width="84" height="22" rx="5.5" fill="#141a27" stroke="#243045" stroke-width="0.8"/>
+      <text x="1010" y="58.5" text-anchor="middle" fill="#64748b" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5">03 zsh</text>
+
+      <!-- Sync badge on right of titlebar -->
+      <rect x="1078" y="46" width="56" height="18" rx="9" fill="#14b8a6" fill-opacity="0.16" stroke="#2dd4bf" stroke-opacity="0.35" stroke-width="0.8"/>
+      <text x="1106" y="58" text-anchor="middle" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5" font-weight="600">SYNC</text>
+
+      <!-- Mini Sidebar Rail (left side of window: x 646..762) -->
+      <rect x="646" y="72" width="116" height="224" fill="#101520"/>
+      <line x1="762" y1="72" x2="762" y2="296" stroke="#1f293b" stroke-width="1"/>
+
+      <!-- Sidebar group label -->
+      <text x="659" y="92" fill="#5e6e88" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9" font-weight="600" letter-spacing="0.8">PROD / CLUSTER</text>
+
+      <!-- Host 1 (Selected) -->
+      <rect x="654" y="100" width="100" height="24" rx="5" fill="#14b8a6" fill-opacity="0.14" stroke="#2dd4bf" stroke-opacity="0.28" stroke-width="0.8"/>
+      <circle cx="664" cy="112" r="2.8" fill="#22c55e"/>
+      <text x="673" y="115.5" fill="#e6edf7" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5" font-weight="600">prod-api</text>
+
+      <!-- Host 2 -->
+      <circle cx="664" cy="138" r="2.8" fill="#22c55e"/>
+      <text x="673" y="141.5" fill="#94a3b8" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5">db-bastion</text>
+
+      <!-- Host 3 -->
+      <circle cx="664" cy="162" r="2.8" fill="#64748b"/>
+      <text x="673" y="165.5" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5">k8s-edge</text>
+
+      <!-- Host 4 -->
+      <circle cx="664" cy="186" r="2.8" fill="#64748b"/>
+      <text x="673" y="189.5" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5">build-arm64</text>
+
+      <!-- Sidebar bottom tunnels -->
+      <line x1="658" y1="212" x2="750" y2="212" stroke="#1e2738" stroke-width="1"/>
+      <text x="659" y="230" fill="#5e6e88" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9" font-weight="600" letter-spacing="0.8">TUNNELS</text>
+      <rect x="656" y="238" width="96" height="20" rx="4" fill="#161f2e"/>
+      <circle cx="665" cy="248" r="2.5" fill="#2dd4bf"/>
+      <text x="673" y="251.5" fill="#99f6e4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">:5173 ⇄ 5173</text>
+      <rect x="656" y="264" width="96" height="20" rx="4" fill="#161f2e"/>
+      <circle cx="665" cy="274" r="2.5" fill="#38bdf8"/>
+      <text x="673" y="277.5" fill="#93c5fd" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">SOCKS :1080</text>
+
+      <!-- Main Split Workspace Canvas (x 762..1146, y 72..296) -->
+      <!-- Top Pane: Primary SSH Terminal (y 72..216) -->
+      <rect x="762" y="72" width="384" height="144" fill="#0d1118"/>
+      <!-- Mini pane header -->
+      <rect x="762" y="72" width="384" height="24" fill="#131926"/>
+      <line x1="762" y1="96" x2="1146" y2="96" stroke="#1f293b" stroke-width="1"/>
+      <text x="774" y="87.5" fill="#2dd4bf" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10" font-weight="600">ops@prod-api</text>
+      <text x="858" y="87.5" fill="#64748b" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10">~/srv/postern</text>
+      <rect x="1068" y="77" width="66" height="14" rx="4" fill="#22c55e" fill-opacity="0.16"/>
+      <text x="1101" y="87" text-anchor="middle" fill="#4ade80" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9" font-weight="600">exit 0</text>
+
+      <!-- Terminal content lines -->
+      <g font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace" font-size="11">
+        <text x="774" y="116" fill="#2dd4bf">➜</text>
+        <text x="788" y="116" fill="#e2e8f0">docker compose up -d sync</text>
+        <text x="774" y="135" fill="#4ade80">✔</text>
+        <text x="788" y="135" fill="#94a3b8">Container postern-sync-1  Healthy</text>
+
+        <text x="774" y="156" fill="#2dd4bf">➜</text>
+        <text x="788" y="156" fill="#e2e8f0">npm run dev -- --port 5173</text>
+
+        <text x="774" y="175" fill="#64748b">Local:</text>
+        <text x="820" y="175" fill="#5eead4" text-decoration="underline">http://localhost:5173/dashboard</text>
+        <rect x="1050" y="163" width="84" height="16" rx="4" fill="#14b8a6" fill-opacity="0.18" stroke="#2dd4bf" stroke-opacity="0.4" stroke-width="0.7"/>
+        <text x="1092" y="174" text-anchor="middle" fill="#5eead4" font-size="9" font-weight="600"
+              font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif">⌘ 转发预览</text>
+
+        <text x="774" y="198" fill="#2dd4bf">➜</text>
+        <rect x="788" y="187" width="2.2" height="14" rx="1" fill="#2dd4bf"/>
+      </g>
+
+      <!-- Horizontal Split Divider -->
+      <line x1="762" y1="216" x2="1146" y2="216" stroke="#263248" stroke-width="1"/>
+
+      <!-- Bottom Split: Left = SFTP Transfer Progress (186px), Right = Live Collab / Security (197px) -->
+      <rect x="762" y="217" width="186" height="79" fill="#0f141e"/>
+      <line x1="948" y1="217" x2="948" y2="296" stroke="#222d42" stroke-width="1"/>
+      <rect x="949" y="217" width="197" height="79" fill="#0f141e"/>
+
+      <!-- Bottom-Left: SFTP Pane -->
+      <text x="774" y="234" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5" font-weight="600">SFTP · /srv/releases</text>
+      <text x="774" y="253" fill="#cbd5e1" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10">app-v1.0.tar.gz</text>
+      <text x="936" y="253" text-anchor="end" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">86%</text>
+      <rect x="774" y="261" width="162" height="5" rx="2.5" fill="#1e2738"/>
+      <rect x="774" y="261" width="138" height="5" rx="2.5" fill="#14b8a6"/>
+      <text x="774" y="282" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5">加密断点续传 · 42.8 MB/s</text>
+
+      <!-- Bottom-Right: Team & Vault Pane -->
+      <text x="961" y="234" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5" font-weight="600">TEAM LIVE · E2E</text>
+      <circle cx="966" cy="252" r="3" fill="#22c55e"/>
+      <text x="975" y="255" fill="#cbd5e1" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10">2 members joined</text>
+      <rect x="961" y="266" width="80" height="17" rx="4" fill="#1a2436" stroke="#2c3b55" stroke-width="0.7"/>
+      <text x="1001" y="277.5" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9">WS /v2/live</text>
+      <rect x="1047" y="266" width="88" height="17" rx="4" fill="#14b8a6" fill-opacity="0.14" stroke="#2dd4bf" stroke-opacity="0.32" stroke-width="0.7"/>
+      <text x="1091" y="277.5" text-anchor="middle" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9">Vault Locked</text>
+
+      <!-- Bottom Status Bar (26px: y 296..322) -->
+      <rect x="646" y="296" width="500" height="26" fill="#111622"/>
+      <line x1="646" y1="296" x2="1146" y2="296" stroke="#222c40" stroke-width="1"/>
+      <circle cx="662" cy="309" r="3" fill="#22c55e"/>
+      <text x="671" y="312.5" fill="#94a3b8" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">3 Sessions Active</text>
+      <text x="794" y="312.5" fill="#64748b" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">Split Layout</text>
+      <text x="1134" y="312.5" text-anchor="end" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">SHA-256 Verified</text>
+    </g>
+  </g>
+
+  <!-- Crisp outer border -->
+  <rect x="0.75" y="0.75" width="1198.5" height="358.5" rx="20" fill="none" stroke="url(#card-border)" stroke-width="1.5"/>
+</svg>
