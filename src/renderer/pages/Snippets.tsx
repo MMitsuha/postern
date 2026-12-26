@@ -1,5 +1,5 @@
 import { memo, useState, type FormEvent } from 'react'
-import { Plus, Copy, ListChecks, TerminalSquare, Pencil, Trash2, ScrollText, ArrowUpRight, Search, Braces, FolderClosed } from 'lucide-react'
+import { Plus, Copy, ListChecks, TerminalSquare, Pencil, Trash2, ArrowUpRight, Search, Braces, FolderClosed } from 'lucide-react'
 import type { Snippet, Workspace } from '../../shared/schema'
 import { useListMotion } from '../motion'
 import type { Notify, Session } from '../types'
@@ -33,15 +33,15 @@ export const SnippetsPage = memo(function SnippetsPage({ workspace, update, noti
     ...(hasUngrouped ? [{ value: '', label: '未分组', count: workspace.snippets.filter(s => !s.group.trim()).length }] : [])
   ] : []
   return <div className="page snippets-page">
-    <PageHeader title="命令片段" subtitle="保存常用命令，插入当前终端或在多个会话中批量执行。"
+    <PageHeader title="命令片段"
       action={<Button variant="primary" onClick={() => setEditing('new')}><Plus size={15} />新建片段</Button>} />
-    <div className="snippet-tools">
+    {workspace.snippets.length > 0 && <div className="snippet-tools">
       <label className="vault-search">
         <Search size={14} />
         <input type="search" aria-label="搜索命令片段" placeholder="搜索命令或名称…" value={search} onChange={e => setSearch(e.target.value)} />
       </label>
       <span className="result-count">{snippets.length} 条命令</span>
-    </div>
+    </div>}
     {pills.length > 0 && <div className="filter-pills" role="group" aria-label="按分组筛选">
       {pills.map(pill => <button type="button" key={pill.value} aria-pressed={activeGroup === pill.value}
         className={`filter-pill ${activeGroup === pill.value ? 'active' : ''}`} onClick={() => setGroupFilter(pill.value)}>
@@ -53,7 +53,6 @@ export const SnippetsPage = memo(function SnippetsPage({ workspace, update, noti
       const lines = lineCount(s.command)
       return <article className="snippet-row" key={s.id} data-motion-key={s.id}>
         <div className="snippet-head">
-          <span className="snippet-icon" aria-hidden="true"><ScrollText size={16} /></span>
           <div className="snippet-title">
             <h3>{s.name}</h3>
             <div className="snippet-badges">
@@ -76,9 +75,7 @@ export const SnippetsPage = memo(function SnippetsPage({ workspace, update, noti
       </article>
     })}</div>
     {batch && <OperationsDialog sessions={sessions} snippet={batch} onClose={() => setBatch(null)} />}
-    {!snippets.length && <Empty icon={<ScrollText size={30} />} title={filtered ? '没有找到命令' : '暂无命令片段'}
-      description={filtered ? '试试其他关键词或分组。' : '将常用命令保存为片段，连接主机后可插入终端。'}
-      action={filtered ? undefined : <Button variant="primary" onClick={() => setEditing('new')}><Plus size={15} />新建片段</Button>} />}
+    {!snippets.length && <Empty title={filtered && workspace.snippets.length ? '没有找到命令' : '暂无命令片段'} />}
     <Presence>{editing && <SnippetForm key={editing === 'new' ? 'new' : `edit:${editing.id}`} snippet={editing === 'new' ? undefined : editing} groups={groups} onClose={() => setEditing(null)} onSave={w => { update(w); notify('命令片段已保存') }} />}</Presence>
     <Presence>{deleting && <Modal title="删除命令片段？" subtitle={`将删除“${deleting.name}”。`} onClose={() => setDeleting(null)}><div className="modal-actions"><Button onClick={() => setDeleting(null)}>取消</Button><Button variant="danger" onClick={async () => { try { update(await api.deleteSnippet(deleting.id)); setDeleting(null); notify('命令片段已删除') } catch (e) { notify(errorMessage(e), 'error') } }}>删除片段</Button></div></Modal>}</Presence>
   </div>

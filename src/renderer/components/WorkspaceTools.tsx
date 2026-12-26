@@ -12,7 +12,7 @@ import {
 import type { Workspace } from '../../shared/schema'
 import type { Forward } from '../../shared/api'
 import type { LocalProfile } from '../../shared/local-terminal'
-import type { Session } from '../types'
+import { sessionLabel, type Session } from '../types'
 import type { SplitLayout } from '../split-layout'
 import { api, errorMessage } from '../api'
 import {
@@ -123,7 +123,7 @@ export function Templates({
             const item=launch[s.id]
             if(!item)return null
             const patch=(values:Partial<LaunchConfig>)=>setLaunch(all=>({...all,[s.id]:{...item,...values}}))
-            return <section className="tool-section" key={s.id}><strong>{s.host.name}</strong>
+            return <section className="tool-section" key={s.id}><strong>{sessionLabel(s)}</strong>
               <Field label="Shell"><select value={item.shell} onChange={e=>patch({shell:e.target.value as LaunchConfig['shell']})}>
                 {['Bash','Zsh','Fish','PowerShell'].map(name=><option key={name}>{name}</option>)}
               </select></Field>

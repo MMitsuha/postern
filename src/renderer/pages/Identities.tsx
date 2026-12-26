@@ -70,8 +70,7 @@ export const Identities = memo(function Identities({ workspace, update, notify }
     } catch (e) { notify(errorMessage(e), 'error') }
   }
   return <div className="page identities-page">
-    <PageHeader title="身份管理" subtitle="SSH 密钥、登录密码与 SSH Agent，可在多台主机间共用。"
-      badge={workspace.identities.length > 0 ? <Badge>{workspace.identities.length} 个身份</Badge> : undefined}
+    <PageHeader title="身份管理"
       action={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />新建身份</Button>} />
     {identity ? <div className="identity-layout">
       <aside className="identity-index-panel">
@@ -137,8 +136,7 @@ export const Identities = memo(function Identities({ workspace, update, notify }
           <Button variant="danger" onClick={() => { setSelected(identity.id); setDeleting({ ...identity }) }}><Trash2 size={14} />删除身份</Button>
         </footer>
       </article>
-    </div> : <Empty icon={<KeyRound size={30} />} title="暂无身份" description="新建身份后，多台主机可以共用同一把密钥或登录凭据。"
-      action={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={15} />新建身份</Button>} />}
+    </div> : <Empty title="暂无身份" description="可添加 SSH 密钥、密码或 SSH Agent。" />}
     <Presence>{editing && <IdentityForm key={editing.id} original={editing} onClose={() => setEditing(null)} onSave={w => { update(w); notify('身份已更新，下次连接时生效') }} />}</Presence>
     <Presence>{adding && <IdentityForm onClose={() => setAdding(false)} onSave={w => { update(w); setSelected(w.identities.at(-1)?.id ?? ''); notify('身份已保存') }} />}</Presence>
     <Presence>{identity && renaming === identity.id && <RenameIdentityForm key={identity.id} identity={identity}

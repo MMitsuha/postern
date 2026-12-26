@@ -1,6 +1,6 @@
 import { useId, useImperativeHandle, useLayoutEffect, useState, useSyncExternalStore, type Ref } from 'react'
 import { flushSync } from 'react-dom'
-import { ChevronRight, CircleAlert, Copy, ListCollapse, Sparkles, TextCursorInput, Zap } from 'lucide-react'
+import { ChevronRight, CircleAlert, Copy, ListCollapse, MessageSquare, TextCursorInput, Zap } from 'lucide-react'
 import { maxCommandBlocks, type CommandBlock } from '../command-blocks'
 import type { ShellTracker } from '../shell-tracker'
 import type { Notify } from '../types'
@@ -74,8 +74,8 @@ function Timeline({ tracker, onInsert, onAI, onSnippet, notify, close }: Props &
   }
 
   return <Modal wide title="命令块" subtitle={`仅保留本次会话的最近 ${maxCommandBlocks} 条命令。清屏或断开连接后清除。`} onClose={close}>
-    {!history.length ? <Empty icon={<ListCollapse />} title="还没有命令块"
-      description="请先在终端工具栏启用「Shell 集成」，再输入命令。这里只显示能安全识别的命令。" /> : <>
+    {!history.length ? <Empty title="还没有命令块"
+      description="在「更多终端操作」中启用 Shell 集成，再运行单行命令。" /> : <>
       <div className="block-navigation">
         <span>{history.length} 条命令 · {failed.length} 条失败</span>
         <Button variant="ghost" disabled={!failed.length} onClick={jump} title="依次查看失败的命令">
@@ -104,7 +104,7 @@ function Timeline({ tracker, onInsert, onAI, onSnippet, notify, close }: Props &
                 : <span>{output === undefined ? 'Shell 未提供完整的输出边界。' : '无输出'}</span>}
               <div className="block-actions">
                 <Button variant="ghost" disabled={!output} onClick={() => void copy(item)}><Copy size={14} />复制输出</Button>
-                <Button variant="ghost" onClick={() => handoff(item, onAI, previewText(item))}><Sparkles size={14} />AI 预览</Button>
+                <Button variant="ghost" onClick={() => handoff(item, onAI, previewText(item))}><MessageSquare size={14} />AI 预览</Button>
                 <Button variant="ghost" onClick={() => handoff(item, onSnippet)}><Zap size={14} />保存为片段</Button>
                 <Button title="只填入命令，不自动执行" onClick={() => handoff(item, onInsert)}><TextCursorInput size={14} />重新填入</Button>
               </div>

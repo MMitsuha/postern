@@ -155,7 +155,7 @@ export const SettingsPage = memo(function SettingsPage({ workspace, update, noti
     ['页面后退 / 前进（焦点不在终端）', 'Alt + ← / →']
   ]
   return <div className="page settings-page">
-    <PageHeader title="偏好设置" subtitle="界面、终端与连接行为，以及安全、同步和更新选项。"
+    <PageHeader title="偏好设置"
       action={<Button variant="primary" disabled={!changed || syncBusy} busy={busy} onClick={() => void save()}><Check size={15} />保存设置</Button>} />
 
     <section className="settings-section">

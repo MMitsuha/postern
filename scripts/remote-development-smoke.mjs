@@ -11,16 +11,19 @@ export async function checkRemoteDevelopment({ app, page, client, echoPort, echo
   const original = page.locator(`.session-tab[data-motion-key="${sessionId}"]`)
   const closeDialog = async name => {
     await button(name, dialog).click()
-    await dialog.waitFor({ state: 'hidden' })
+    // A closing dialog becomes inert before the underlying pane can accept a drag.
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
   }
   const closeSession = async () => {
     const id = await page.locator('.session-tab.active').getAttribute('data-motion-key')
     await page.locator('.session-tab.active .icon-btn').click()
     await button('关闭连接', dialog).click()
     await page.locator(`.session-tab[data-motion-key="${id}"]`).waitFor({ state: 'detached' })
+    await page.locator('dialog[open]').waitFor({ state: 'detached' })
   }
   const shot = name => page.screenshot({ path: `artifacts/features-${name}.png`, scale: 'css', animations: 'disabled' })
   async function clickLink(text, source = pane) {
+    await source.evaluate(element => Promise.all(element.getAnimations().map(a => a.finished.catch(() => {}))))
     const row = source.locator('.xterm-rows > div').filter({ hasText: text }).first()
     await row.waitFor()
     // xterm uses a cell grid. Select a glyph inside the link, not the center of a row.
@@ -164,7 +167,8 @@ export async function checkRemoteDevelopment({ app, page, client, echoPort, echo
   await page.locator('.session-tab').last().click()
   await closeSession()
   await original.click()
-  await button('清空终端', pane).click()
+  await button('更多终端操作', pane).click()
+  await page.getByRole('menuitem', { name: '清空终端', exact: true }).click()
   await button('命令块', pane).click()
   await dialog.getByText('还没有命令块').waitFor()
   await closeDialog('关闭对话框')

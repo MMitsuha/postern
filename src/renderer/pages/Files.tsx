@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowUpFromLine, Columns2, Download, FilePenLine, FolderOpen, FolderPlus, FolderUp, HardDriveDownload, KeyRound, LocateFixed, Pencil, Server, ServerCog, SquareTerminal, Trash2, Upload } from 'lucide-react'
+import { ArrowUpFromLine, Columns2, Download, FilePenLine, FolderOpen, FolderPlus, FolderUp, KeyRound, LocateFixed, Pencil, Server, ServerCog, SquareTerminal, Trash2, Upload } from 'lucide-react'
 import { maxFileSelection } from '../../shared/schema'
 import type { ConflictPolicy, LocalFolder, LocalLocation, RemoteFile, UploadResult } from '../../shared/api'
 import { sessionEndpoint, type Notify, type Session } from '../types'
@@ -22,8 +22,8 @@ type DragSource = { local: boolean; path: string; files: RemoteFile[] }
 
 export const FilesPage = memo(function FilesPage({ session, sessions = [], notify, onConnect, ...navigation }: FilesPageProps) {
   if (!session || session.status !== 'connected' || session.host.local) return <div className="page files-page">
-    <PageHeader title="SFTP 文件" subtitle="本地与远程双栏文件管理，支持拖放传输。" />
-    <Empty icon={<FolderOpen size={30} strokeWidth={1.5} />} title="尚未连接主机" description="连接一台 SSH 主机后，即可浏览远程文件并在本机与服务器之间传输。" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} />
+    <PageHeader title="SFTP 文件" />
+    <Empty title="尚未连接主机" action={<Button variant="primary" onClick={onConnect}><Server size={15} />选择主机</Button>} />
   </div>
   const targets = sessions.filter(item => item.status === 'connected' && !item.host.local && item.id !== session.id)
   return <SessionFiles key={session.id + ':' + (session.attempt ?? 0)} session={session} targets={targets} notify={notify} {...navigation} />
@@ -304,8 +304,7 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
           <IconButton label="更换本地文件夹" onClick={() => void loadLocal()} disabled={localBusy}><FolderOpen size={16} /></IconButton>
         </>}>
         {!local ? <div className="file-authorize">
-          <span className="file-authorize-icon" aria-hidden="true"><HardDriveDownload size={22} /></span>
-          <p>授权一个本地文件夹，即可在两栏之间拖放上传或下载。</p>
+          <p>选择要授权给当前会话的文件夹。</p>
           <Button busy={localBusy} onClick={() => void loadLocal()}><FolderOpen size={15} />选择本地文件夹</Button>
         </div> : undefined}
       </FilePane>

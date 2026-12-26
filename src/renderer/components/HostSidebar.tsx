@@ -99,14 +99,11 @@ const HostDirectory = memo(function HostDirectory({
 
   const mac = platform === 'darwin'
   return <>
-      <div className="sidebar-heading">
+      {hosts.length > 0 && <div className="sidebar-heading">
         <h2>主机目录</h2>
-        <span className="sidebar-meta">
-          {onlineCount > 0 && <span className="sidebar-online" title={`${onlineCount} 台已连接`}><i className="status-dot online" aria-hidden="true" />{onlineCount}</span>}
-          <span className="sidebar-count" title={`${hosts.length} 台主机`}>{hosts.length}</span>
-        </span>
-      </div>
-      <div className="sidebar-search">
+        {onlineCount > 0 && <span className="sidebar-online">{onlineCount} 台已连接</span>}
+      </div>}
+      {hosts.length > 0 && <div className="sidebar-search">
         <Search size={14} aria-hidden="true" />
         <input ref={searchRef} aria-label="查找主机" placeholder="查找主机…" value={search}
           onChange={event => setSearch(event.target.value)}
@@ -114,7 +111,7 @@ const HostDirectory = memo(function HostDirectory({
         {search
           ? <IconButton label="清除查找" className="sidebar-search-clear" onClick={() => { setSearch(''); searchRef.current?.focus() }}><X size={13} /></IconButton>
           : <kbd aria-hidden="true">{mac ? '⌘K' : 'Ctrl⇧K'}</kbd>}
-      </div>
+      </div>}
       <div className="host-tree" ref={hostsRef}>
         {visibleGroups.map(({ name, members }) => {
           const parents = ancestors(name).slice(0, -1)
@@ -157,10 +154,7 @@ const HostDirectory = memo(function HostDirectory({
             </div>
           </section>
         })}
-        {!visibleGroups.length && <div className="sidebar-empty">
-          <Search size={15} aria-hidden="true" />
-          <span>{hosts.length ? '没有匹配的主机' : '还没有保存的主机'}</span>
-        </div>}
+        {!!hosts.length && !visibleGroups.length && <div className="sidebar-empty">没有匹配的主机</div>}
       </div>
       <div className="sidebar-bottom">
         <button className="sidebar-add" onClick={onAdd}>

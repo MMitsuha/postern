@@ -38,11 +38,10 @@
 
 .nav-group-label {
   padding: 0 10px 4px;
-  color: var(--text-faint);
-  font-size: 11px;
-  font-weight: 600;
+  color: var(--text-muted);
+  font-size: 11.5px;
+  font-weight: 550;
   line-height: 1.5;
-  letter-spacing: 0.06em;
 }
 
 .nav-link {
@@ -99,47 +98,20 @@
 }
 
 .nav-count {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  min-width: 22px;
-  height: 19px;
-  padding: 0 7px;
-  justify-content: center;
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  border: 1px solid var(--border-subtle);
   color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
+  font: 11px var(--font-mono);
   font-variant-numeric: tabular-nums;
-  line-height: 1;
 }
 
 .nav-link.active .nav-count {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
   color: var(--accent-text);
 }
 
-.nav-count.live {
-  background: var(--success-soft);
-  border-color: transparent;
+.nav-count.live,
+.sidebar-online {
   color: var(--success);
+  font-size: 11px;
 }
-
-.nav-count-dot {
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: currentColor;
-  animation: connection-pulse 1.8s ease-in-out infinite;
-}
-
-/* --------------------------------------------------------------------------
-   Host directory heading & search
-   -------------------------------------------------------------------------- */
 
 .sidebar-heading {
   display: flex;
@@ -152,38 +124,10 @@
 }
 
 .sidebar-heading h2 {
-  color: var(--text-faint);
-  font-size: 11px;
-  font-weight: 600;
-  line-height: 1.5;
-  letter-spacing: 0.06em;
-}
-
-.sidebar-meta {
-  display: inline-flex;
-  align-items: center;
-  gap: 8px;
-}
-
-.sidebar-count,
-.sidebar-online {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
   color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-variant-numeric: tabular-nums;
-}
-
-.sidebar-online {
-  color: var(--success);
-}
-
-.sidebar-online .status-dot {
-  width: 6px;
-  height: 6px;
-  box-shadow: none;
+  font-size: 11.5px;
+  font-weight: 550;
+  line-height: 1.5;
 }
 
 .sidebar-search {
@@ -198,7 +142,6 @@
   border-radius: var(--radius-md);
   background: var(--bg-surface);
   color: var(--text-faint);
-  box-shadow: var(--shadow-sm);
 }
 
 .sidebar-search:hover {
@@ -495,18 +438,14 @@
   gap: 9px;
   width: 100%;
   min-height: 36px;
-  padding: 6px 10px 6px 6px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-md);
-  background: var(--bg-surface);
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
   color: var(--text-primary);
   font-size: 13px;
   font-weight: 550;
-  box-shadow: var(--shadow-sm);
 }
 
 .sidebar-add:hover {
-  border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text);
 }
@@ -514,11 +453,7 @@
 .sidebar-add-icon {
   display: grid;
   place-items: center;
-  width: 24px;
-  height: 24px;
-  border-radius: var(--radius-sm);
-  background: var(--primary-bg);
-  color: var(--primary-fg);
+  color: var(--accent-text);
 }
 
 .sidebar-add kbd {
@@ -581,11 +516,9 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  height: 20px;
-  padding: 0 8px;
-  border: 1px solid var(--border-subtle);
-  border-radius: var(--radius-pill);
-  background: var(--bg-surface);
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-xs);
   color: var(--text-secondary);
   font-size: 11px;
   font-weight: 500;
@@ -596,19 +529,15 @@
 }
 
 .statusbar-pill:hover {
-  border-color: var(--border-strong);
   background: var(--bg-hover);
   color: var(--text-primary);
 }
 
 .statusbar-pill.live {
-  border-color: transparent;
-  background: var(--success-soft);
   color: var(--success);
 }
 
 .statusbar-pill.live:hover {
-  border-color: var(--accent-border);
   background: var(--accent-soft);
   color: var(--accent-text);
 }

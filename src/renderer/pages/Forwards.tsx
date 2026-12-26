@@ -1,13 +1,13 @@
 import { memo, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { ArrowLeftRight, ArrowRight, Globe2, Pencil, Play, Plus, Radio, RotateCw, Search, Server, Square, Star, Trash2, Waypoints } from 'lucide-react'
+import { ArrowRight, Pencil, Play, Plus, RotateCw, Search, Server, Square, Star, Trash2 } from 'lucide-react'
 import type { Forward } from '../../shared/api'
 import { sameConnectionTarget, tunnelRouteSchema, type Host, type Tunnel, type Workspace } from '../../shared/schema'
 import { sameRoute, sameTunnelTarget } from '../../shared/tunnels'
 import { useListMotion } from '../motion'
-import type { Notify, Session } from '../types'
+import { sessionLabel, type Notify, type Session } from '../types'
 import { api, errorMessage } from '../api'
 import { addForward } from '../forwards'
-import { Badge, Button, Presence, Empty, Field, IconButton, Modal, PageHeader } from '../components/ui'
+import { Button, Presence, Empty, Field, IconButton, Modal, PageHeader } from '../components/ui'
 import { PasswordDialog } from '../components/PasswordDialog'
 
 const kinds = [
@@ -65,7 +65,8 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
   const needle = query.trim().toLowerCase()
   const visible = rows.filter(({ rule, live, host, path }) => {
     if ((filter === '收藏' && !rule?.favorite) || (filter === '运行中' && !live)) return false
-    return [rule?.name, host?.name, host?.address, route(path), defaultName(path)].join(' ').toLowerCase().includes(needle)
+    const owner = live && sessions.find(s => s.id === live.sessionId)
+    return [rule?.name, host?.name, owner?.tabName, host?.address, route(path), defaultName(path)].join(' ').toLowerCase().includes(needle)
   }).sort((a, b) => Number(!!b.rule?.favorite) - Number(!!a.rule?.favorite))
   const listRef = useListMotion<HTMLDivElement>(visible.map(row => row.id).join('|'))
 
@@ -143,10 +144,8 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
   }, [sessions])
 
   const temporary = session?.host.temporary && session.status === 'connected' ? session : undefined
-  const runningCount = rows.filter(row => row.live).length
   return <div className="page forwards-page">
-    <PageHeader title="端口转发" subtitle="本地、远程与 SOCKS5 动态隧道；规则随工作区保存，可随时启动。"
-      badge={runningCount > 0 ? <Badge variant="success"><span className="status-dot online" />{runningCount} 条运行中</Badge> : undefined}
+    <PageHeader title="端口转发"
       action={<Button variant="primary" onClick={() => setEditor('new')} disabled={!hosts.size && !temporary}><Plus size={15} />新建隧道</Button>} />
     {!!rows.length && <div className="tunnel-tools">
       <div className="segmented">{filters.map(value => <button key={value} type="button" aria-pressed={filter === value}
@@ -156,13 +155,11 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
     <div className="forward-list" ref={listRef}>{visible.map(({ id, rule, live, host, path }) => {
       const owner = live && sessions.find(item => item.id === live.sessionId)
       const changed = live && rule && (!sameRoute(path, live) || rule.hostId !== owner?.host.id)
-      const Icon = path.kind === 'dynamic' ? Globe2 : path.kind === 'remote' ? Radio : ArrowLeftRight
       const disabled = !!busy[id]
       const stopError = live && stopErrors[live.id]
       const online = live && !stopError
       const state = disabled ? 'busy' : stopError ? 'warning' : live ? 'online' : 'stopped'
-      return <div className={`forward-row kind-${path.kind} ${online ? 'is-live' : ''}`} key={id} data-motion-key={id}>
-        <div className="forward-symbol" aria-hidden="true"><Icon size={20} /></div>
+      return <div className="forward-row" key={id} data-motion-key={id}>
         <div className="tunnel-info">
           <div className="tunnel-title"><strong>{rule?.name ?? defaultName(path)}</strong>
             <span className={`tunnel-state ${state}`}><span className={`status-dot ${online ? 'online' : ''}`} />{disabled ? '处理中' : stopError ? '停止未确认' : live ? '运行中' : '已停止'}</span>
@@ -170,7 +167,7 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
           <div className="forward-route"><code>{route(live ?? path)}</code></div>
           <div className="tunnel-meta">
             <span className="tunnel-kind">{kinds.find(item => item.id === path.kind)?.label}</span>
-            <span><Server size={12} />{owner?.host.name ?? host?.name}</span>
+            <span><Server size={12} />{owner ? sessionLabel(owner) : host?.name}</span>
             {!rule && <span className="tag">临时</span>}
           </div>
           {changed && <p className="form-error">规则已更改，停止后可按新配置启动。</p>}
@@ -192,8 +189,8 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
         </div>
       </div>
     })}</div>
-    {!visible.length && <Empty icon={<Waypoints size={30} strokeWidth={1.5} />} title={rows.length ? '没有匹配的隧道' : '暂无端口转发'}
-      description={!hosts.size && !temporary ? '暂无可用主机。请先添加主机或建立临时连接。' : rows.length ? '试试其他筛选条件或关键词。' : '将远端服务映射到本机、把本机服务暴露给服务器，或建立 SOCKS5 代理。'} />}
+    {!visible.length && <Empty title={rows.length ? '没有匹配的隧道' : '暂无端口转发'}
+      description={!hosts.size && !temporary ? '请先添加主机或建立临时连接。' : undefined} />}
     <Presence>{editor && <ForwardForm hosts={workspace.hosts} session={session} original={editor === 'new' ? undefined : editor}
       onClose={() => setEditor(null)} onSave={async (rule, run, temp) => {
         if (temp) {
@@ -268,7 +265,7 @@ function ForwardForm({ session, hosts, original, onClose, onSave }: FormProps) {
     <form className="form-body" onSubmit={submit}>
       <Field label="SSH 主机">
         <select value={hostId} required onChange={event => setHostId(event.target.value)}>
-          {temp && <option value={temp.host.id}>{temp.host.name} · 临时连接</option>}
+          {temp && <option value={temp.host.id}>{sessionLabel(temp)} · 临时连接</option>}
           {hosts.map(host => <option key={host.id} value={host.id}>{host.name} · {host.username}@{endpoint(host.address, host.port)}</option>)}
         </select>
       </Field>

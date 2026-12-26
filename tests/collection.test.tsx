@@ -17,6 +17,20 @@ const props = {
   onMenu: vi.fn(), select: vi.fn(), connect: vi.fn(), add: vi.fn(), edit: vi.fn(), remove: vi.fn(), favorite: vi.fn(), notify: vi.fn()
 }
 
+it('opens an empty workspace with real actions and no empty list controls', () => {
+  const add = vi.fn(), importConfig = vi.fn()
+  const { rerender } = render(<Collection {...props} workspace={createWorkspace()} add={add} importConfig={importConfig} />)
+  expect(screen.getByRole('heading', { name: '暂无主机' })).toBeTruthy()
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(screen.queryByRole('group', { name: '视图模式' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '添加主机' }))
+  fireEvent.click(screen.getByRole('button', { name: '导入 SSH 配置' }))
+  expect(add).toHaveBeenCalledOnce()
+  expect(importConfig).toHaveBeenCalledOnce()
+  rerender(<Collection {...props} />)
+  expect(screen.getByLabelText('搜索工作区主机')).toBeTruthy()
+})
+
 function hostNames() {
   return within(screen.getByRole('table')).getAllByRole('row').slice(1)
     .map(row => within(row).getAllByRole('button')[0].textContent)

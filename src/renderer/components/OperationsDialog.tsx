@@ -4,7 +4,7 @@ import type { Snippet } from '../../shared/schema'
 import type { SnippetResult } from '../../shared/api'
 import { api, errorMessage } from '../api'
 import { distinctTargets } from '../broadcast'
-import { sessionEndpoint, type Session } from '../types'
+import { sessionEndpoint, sessionLabel, type Session } from '../types'
 import { Button, Modal } from './ui'
 import './operations.css'
 
@@ -31,7 +31,7 @@ function resultTone({ result, error }: Run) {
 function Target({ session, index }: { session: Session; index: number }) {
   const gateways = session.route?.map(host => sessionEndpoint({ host })).join(' → ') ?? session.host.proxyJumpId
   return <><span className="ops-number">{String(index + 1).padStart(2, '0')}</span>
-    <span className="ops-host"><strong>{session.host.name}</strong>
+    <span className="ops-host"><strong>{sessionLabel(session)}</strong>
       <small>{sessionEndpoint(session)}</small>
       {gateways && <small>经由 {gateways}</small>}
     </span></>

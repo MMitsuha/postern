@@ -327,7 +327,14 @@ try {
   await page.getByRole('menuitem', { name: new RegExp('^' + localShell + '($|（默认）)') }).click()
   const localPane = page.locator('.terminal-pane:visible')
   await localPane.getByText('运行中', { exact: true }).waitFor()
-  assert.equal(await localPane.getByRole('button', { name: '广播输入' }).count(), 0)
+  async function chooseTerminalAction(name) {
+    await page.locator('.terminal-cell.is-active').getByRole('button', { name: '更多终端操作' }).click()
+    await page.getByRole('menu', { name: '终端操作' }).getByRole('menuitem', { name, exact: true }).click()
+  }
+  await page.getByRole('button', { name: '更多终端操作' }).click()
+  await page.getByRole('menu', { name: '终端操作' }).waitFor()
+  assert.equal(await page.getByRole('menuitem', { name: '广播输入' }).count(), 0)
+  await page.keyboard.press('Escape')
   assert.equal(await localPane.getByRole('button', { name: '浏览远程文件' }).count(), 0)
   const localInput = localPane.locator('.xterm-helper-textarea')
   await localInput.focus()
@@ -467,10 +474,18 @@ try {
   assert.equal(shellClients.filter(c => c.lastSnippet === 'pwd').length, 2)
   assert.equal(mfaConnection.lastSnippet, undefined)
   await activateSession('Jump host')
-  await page.getByRole('button', { name: '广播输入', exact: true }).click()
+  await chooseTerminalAction('广播输入')
   await dialog().getByText('Target host', { exact: true }).click()
   await dialog().getByRole('button', { name: '开启广播' }).click()
   await page.locator('.broadcast-bar').waitFor()
+  const activeTabLabel = page.locator('.session-tab.active')
+  await activeTabLabel.press('F2')
+  await page.getByLabel('标签名称', { exact: true }).fill('构建')
+  await page.getByLabel('标签名称', { exact: true }).press('Enter')
+  await page.locator('.broadcast-bar').getByText(/构建 · Jump host/).waitFor()
+  await activeTabLabel.press('F2')
+  await page.getByLabel('标签名称', { exact: true }).fill('')
+  await page.getByLabel('标签名称', { exact: true }).press('Enter')
   const broadcastInput = page.locator('.terminal-pane:not([hidden]) .xterm-helper-textarea')
   await broadcastInput.focus()
   await page.keyboard.type('group-check')
@@ -574,19 +589,23 @@ try {
   const initialClients = new Set(clients)
   const terminalEdge = { left: [0.08, 0.5], right: [0.92, 0.5], top: [0.5, 0.08], bottom: [0.5, 0.92] }
 
-  async function dragTabToEdge(name, target, edge, capture = false) {
+  async function dragTab(name, target, edge, capture = false) {
     await sessionTab(name).evaluate(tab => Promise.all(tab.getAnimations().map(a => a.finished.catch(() => {}))))
     const tab = await sessionTab(name).boundingBox()
     const pane = await target.boundingBox()
     assert.ok(tab && pane, 'The dragged tab and destination pane should be visible')
-    const [x, y] = terminalEdge[edge]
+    const [x, y] = edge ? terminalEdge[edge] : [0.5, 0.5]
     const destinationX = pane.x + pane.width * x, destinationY = pane.y + pane.height * y
-    await page.mouse.move(tab.x + tab.width / 2, tab.y + tab.height / 2)
+    const startX = tab.x + tab.width / 2, startY = tab.y + tab.height / 2
+    await page.mouse.move(startX, startY)
     await page.mouse.down()
     try {
+      // Begin the gesture inside the tab before crossing into another pane.
+      await page.mouse.move(startX + 12, startY, { steps: 3 })
+      await page.locator('.session-tab.dragging').waitFor({ state: 'attached' })
       await page.mouse.move(destinationX, destinationY, { steps: 12 })
       await page.mouse.move(destinationX + 1, destinationY)
-      await target.locator(`.split-drop-preview[data-edge="${edge}"]`).waitFor()
+      if (edge) await target.locator(`.split-drop-preview[data-edge="${edge}"]`).waitFor()
       if (capture) await page.screenshot({ path: 'artifacts/drag-split-preview.png', scale: 'css', animations: 'disabled' })
     } finally {
       await page.mouse.up()
@@ -595,7 +614,7 @@ try {
 
   for (const edge of ['left', 'right', 'top', 'bottom']) {
     await activateSession('Target host')
-    await dragTabToEdge('Jump host', panes, edge, edge === 'right')
+    await dragTab('Jump host', panes, edge, edge === 'right')
     const horizontal = edge === 'left' || edge === 'right'
     await page.locator(`.terminals.split[data-direction="${horizontal ? 'columns' : 'rows'}"]`).waitFor()
     const jumpPane = await page.getByRole('region', { name: 'Jump host 终端', exact: true }).boundingBox()
@@ -611,13 +630,14 @@ try {
   }
 
   const beforeReorder = await tabs.evaluateAll(elements => elements.map(el => el.dataset.motionKey))
-  await sessionTab('Jump host').dragTo(sessionTab('Target host'))
+  await dragTab('Jump host', sessionTab('Target host'))
+  await page.waitForFunction(id => document.querySelector('.session-tab')?.dataset.motionKey === id, jumpSession)
   const afterReorder = await tabs.evaluateAll(elements => elements.map(el => el.dataset.motionKey))
   assert.deepEqual(afterReorder, [jumpSession, ...beforeReorder.filter(id => id !== jumpSession)])
   assert.equal(await panes.count(), 1)
 
   await activateSession('Jump host')
-  await dragTabToEdge('Jump host', panes, 'bottom')
+  await dragTab('Jump host', panes, 'bottom')
   await page.locator('.terminals.split[data-direction="rows"]').waitFor()
   await page.waitForFunction(() => Array.from(document.querySelectorAll('.terminal-pane:not([hidden]) .connection-crumb [role="status"]'))
     .filter(status => status.textContent === '已连接').length === 2)
@@ -632,7 +652,7 @@ try {
   await closeActiveSession()
 
   await activateSession('MFA host')
-  await dragTabToEdge('MFA host', panes, 'right')
+  await dragTab('MFA host', panes, 'right')
   const duplicatePassword = dialog().filter({ has: page.locator('input[type="password"]') })
   await duplicatePassword.getByRole('button', { name: '取消', exact: true }).click()
   await duplicatePassword.waitFor({ state: 'detached' })
@@ -868,7 +888,7 @@ try {
 
   await activateSession('Target host')
   await app.evaluate(({ dialog: system }, file) => { system.showSaveDialog = async () => ({ canceled: false, filePath: file }) }, logFile)
-  await page.getByRole('button', { name: '记录会话日志', exact: true }).click()
+  await chooseTerminalAction('记录会话日志')
   modal = page.getByRole('dialog', { name: '开始记录会话日志？' })
   await modal.getByText('日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。', { exact: true }).waitFor()
   await modal.getByRole('button', { name: '选择保存位置', exact: true }).click()
@@ -985,7 +1005,7 @@ try {
 
   await connectHost('Jump host')
   await activateSession('Jump host')
-  await dragTabToEdge('Jump host', page.locator('.terminal-pane:not([hidden])'), 'bottom')
+  await dragTab('Jump host', page.locator('.terminal-pane:not([hidden])'), 'bottom')
   await page.waitForFunction(() => document.querySelectorAll('.terminal-pane .status-dot.online').length === 2)
   assert.equal(await sessionTab('Jump host').nth(1).getAttribute('aria-selected'), 'true')
   const originalClients = [...clients]
@@ -1006,10 +1026,15 @@ try {
   const beforeResize = await widths()
   const handle = page.getByRole('separator', { name: '调整窗格宽度' }).first()
   const grip = await handle.boundingBox()
-  await page.mouse.move(grip.x + 3, grip.y + 40)
+  const centerX = grip.x + grip.width / 2, centerY = grip.y + grip.height / 2
+  await page.mouse.move(centerX, centerY)
   await page.mouse.down()
-  await page.mouse.move(grip.x + 93, grip.y + 40, { steps: 6 })
-  await page.mouse.up()
+  try {
+    await page.mouse.move(centerX + 90, centerY, { steps: 6 })
+    await page.locator('.terminals.is-resizing').waitFor()
+  } finally {
+    await page.mouse.up()
+  }
   await page.waitForFunction(width =>
     document.querySelector('.terminals.split .terminal-pane:not([hidden])')?.clientWidth > width + 75, beforeResize[0])
   const resized = await widths()
@@ -1020,6 +1045,45 @@ try {
   assert.equal(resized[1], beforeResize[1])
   assert.ok(originalClients.every(client => clients.has(client)))
   await page.screenshot({ path: 'artifacts/features-nested.png', scale: 'css', animations: 'disabled' })
+  const source = page.locator('.session-tab.active')
+  const pane = page.locator('.terminal-cell.is-active')
+  const xterm = await pane.locator('.xterm').elementHandle()
+  const peers = [...clients]
+  await source.locator('.tab-name').dblclick()
+  const nameField = page.getByRole('textbox', { name: '标签名称' })
+  await nameField.fill('前端日志')
+  await nameField.press('Enter')
+  assert.equal(await source.locator('.tab-name').innerText(), '前端日志')
+  assert.equal(await page.locator('.session-tab').filter({ hasText: 'Jump host' }).count(), 3)
+  assert.equal(await page.locator('.tree-host').filter({ hasText: 'Jump host' }).count(), 1)
+  await openSessionMenu(source)
+  await page.getByRole('menuitem', { name: '重命名标签' }).click()
+  await nameField.fill('临时改动')
+  await nameField.press('Escape')
+  assert.equal(await source.locator('.tab-name').innerText(), '前端日志')
+  await pane.getByRole('button', { name: '放大窗格' }).click()
+  assert.equal(await page.locator('.terminal-pane:visible').count(), 1)
+  assert.equal(await page.getByRole('separator', { name: '调整窗格宽度' }).count(), 0)
+  assert.equal(await pane.locator('.connection-crumb strong').textContent(), '前端日志')
+  assert.ok((await pane.locator('.crumb-endpoint').textContent()).includes('Jump host'))
+  await page.screenshot({ path: 'artifacts/terminal-zoom.png', scale: 'css', animations: 'disabled' })
+  await pane.getByRole('button', { name: '还原分屏' }).click()
+  assert.deepEqual(await widths(), resized)
+  assert.ok(await xterm.evaluate(node => node.isConnected))
+  assert.ok(peers.every(client => clients.has(client)))
+  await pane.locator('.connection-crumb').dblclick()
+  await pane.getByRole('button', { name: '还原分屏' }).waitFor()
+  await page.locator('.session-tab').first().click()
+  assert.deepEqual(await widths(), resized)
+  await sessionTab('前端日志').click()
+  assert.ok(await page.locator('.terminal-toolbar:visible').evaluateAll(bars =>
+    bars.every(bar => bar.clientHeight <= 42 && bar.scrollWidth <= bar.clientWidth)))
+  await page.screenshot({ path: 'artifacts/terminal-panes.png', scale: 'css', animations: 'disabled' })
+  await source.locator('.tab-name').dblclick()
+  await nameField.fill('')
+  await nameField.press('Enter')
+  assert.equal(await source.locator('.tab-name').innerText(), 'Jump host')
+  console.log('PASS: per-tab names and temporary zoom preserve all four transports and split ratios')
   console.log('PASS: nested four-pane split resized an independent branch and preserved live SSH sessions')
   await app.close(); app = undefined
   await until(() => clients.size === 0)

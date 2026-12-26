@@ -8,7 +8,7 @@ import type { Forward, SessionEvent } from '../shared/api'
 import { uiFonts } from '../shared/ui-fonts'
 import posternIcon from './postern.svg'
 import { api, errorMessage, isDesktop } from './api'
-import { localHost, sessionEndpoint, type Session, type Tool, type View } from './types'
+import { localHost, sessionEndpoint, sessionLabel, type Session, type Tool, type View } from './types'
 import type { LocalProfile } from '../shared/local-terminal'
 import { Button, Field, IconButton, Modal, Presence, Toast } from './components/ui'
 import { HostSidebar, type HostMenuAnchor } from './components/HostSidebar'
@@ -104,6 +104,8 @@ export function App() {
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
   const usage = useHostUsage(sessions, workspace?.hosts, workspaceRevision)
   const [splitLayout, setSplitLayout] = useState<SplitLayout | null>(null)
+  const [zoomedId, setZoomedId] = useState<string>()
+  const [renamingId, setRenamingId] = useState<string>()
   const [rememberTabs, setRememberTabs] = useState(() => {
     try { return isDesktop && localStorage.getItem(restorePreference) !== 'off' } catch { return false }
   })
@@ -232,6 +234,7 @@ export function App() {
   useEffect(() => {
     const mac = platform === 'darwin'
     function keys(event: KeyboardEvent) {
+      if (event.target instanceof HTMLInputElement && event.target.classList.contains('tab-rename')) return
       if (document.querySelector('dialog[open], [role="menu"]:not([data-state="closed"])')) return
       if (drawerOpen && event.key === 'Escape') { event.preventDefault(); closeDrawer(); return }
       if (document.querySelector('[data-recording="true"]')) return
@@ -246,7 +249,7 @@ export function App() {
       }
       if (!event.defaultPrevented && activeTerminalRef.current && (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 's') {
         event.preventDefault(); event.stopPropagation()
-        if (!event.repeat) window.dispatchEvent(new Event('postern:terminal-snippets'))
+        if (!event.repeat) commandRef.current('terminal-snippets')
         return
       }
       const target = event.target
@@ -288,6 +291,25 @@ export function App() {
   const focusedSession = view === 'workspace' ? sessions.find(session => session.id === active) : undefined
   activeTerminalRef.current = view === 'workspace' && !!focusedSession && !focusedSession.tool
   const splitActive = view === 'workspace' && !!splitIds && splitIds.includes(active) && splitIds.every(id => sessions.some(session => session.id === id))
+  // Zoom changes what SplitSurface displays. Keep the saved split tree and live panes intact.
+  const zoomed = splitActive && zoomedId === active && !broadcasting
+  useEffect(() => {
+    if (zoomedId && !zoomed) setZoomedId(undefined)
+  }, [zoomedId, zoomed])
+  function toggleZoom(id: string) {
+    if (broadcasting || !splitIds?.includes(id)) return
+    focusSession(id)
+    setZoomedId(zoomedId === id ? undefined : id)
+  }
+  function renameTab(session: Session, input: string) {
+    setRenamingId(undefined)
+    const name = input.replace(/[\p{Cc}\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu, '').trim()
+    const tabName = name && name !== session.host.name ? name : undefined
+    if (tabName === session.tabName) return
+    const rename = (list: Session[]) => list.map(s => s.id === session.id ? { ...s, tabName } : s)
+    setSessions(rename)
+    if (group.some(s => s.id === session.id)) setGroup(rename)
+  }
   async function cycleAppearance() {
     if (!workspace || view === 'settings' || savingAppearance.current) return
     const next = appearanceOrder[(appearanceOrder.indexOf(appearance) + 1) % appearanceOrder.length]
@@ -319,7 +341,7 @@ export function App() {
   }, [back, forward])
   useEffect(() => {
     const session = sessions.find(item => item.id === active)
-    document.title = view === 'workspace' && session ? `${session.host.name} — Postern` : 'Postern'
+    document.title = view === 'workspace' && session ? `${sessionLabel(session)} — Postern` : 'Postern'
   }, [active, sessions, view])
   function pasteSnippet(command: string) {
     if (!currentSession) return
@@ -330,6 +352,7 @@ export function App() {
     setMultilineSnippet(null)
   }
   function showSplit(layout: SplitLayout, focusId: string) {
+    setZoomedId(undefined)
     if (window.innerWidth < 1200) setSidebarOpen(false)
     setSplitLayout(layout)
     navigate('workspace', focusId)
@@ -565,9 +588,9 @@ export function App() {
       case 'command-palette': setPaletteOpen(true); break
       case 'close-session': if (current) requestClose(current); break
       case 'reconnect-session': if (current && (current.status === 'error' || current.status === 'closed' || current.status === 'restored')) reconnect(current); break
-      case 'search-terminal': if (view === 'workspace' && current) window.dispatchEvent(new Event('postern:terminal-search')); break
-      case 'terminal-snippets': if (view === 'workspace' && focusedSession && !focusedSession.tool) window.dispatchEvent(new Event('postern:terminal-snippets')); break
-      case 'toggle-session-log': if (view === 'workspace' && current) window.dispatchEvent(new Event('postern:toggle-session-log')); break
+      case 'search-terminal': terminals.current.get(active)?.search(); break
+      case 'terminal-snippets': terminals.current.get(active)?.toggleSnippets(); break
+      case 'toggle-session-log': terminals.current.get(active)?.toggleLog(); break
       case 'next-session': cycleSession(1); break
       case 'previous-session': cycleSession(-1); break
       case 'toggle-split': openSplit(); break
@@ -614,6 +637,12 @@ export function App() {
   const openProfile = useEventCallback(openLocal)
   const local = useMemo(() => ({ profiles: localProfiles, open: openProfile }), [localProfiles, openProfile])
   const onConnectTunnel = useEventCallback(connectTunnel)
+  function runInTerminal(action: 'search' | 'toggleSnippets' | 'toggleLog') {
+    if (!currentSession) return
+    if (drawerOpen) closeDrawer()
+    focusSession(currentSession.id)
+    terminals.current.get(currentSession.id)?.[action]()
+  }
   const insertSnippet = useEventCallback((command: string) => {
     if (requiresMultilineConfirmation(command)) setMultilineSnippet(normalizeSnippet(command))
     else pasteSnippet(command)
@@ -637,10 +666,13 @@ export function App() {
     { id: 'delete', label: '删除主机', icon: <Trash2 size={14} />, separatorBefore: true, danger: true, onSelect: () => setDeleteHost(menuHost) }
   ] : [{ id: 'add', label: '添加主机', icon: <Plus size={15} />, onSelect: () => setHostForm('new') }]
   const tabMenuItems: ContextMenuItem[] = tabMenu ? [
+    { id: 'rename', label: '重命名标签', icon: <Pencil size={14} />, onSelect: () => setRenamingId(tabMenu.session.id) },
     ...(tabMenu.session.status === 'error' || tabMenu.session.status === 'closed' || tabMenu.session.status === 'restored' ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, onSelect: () => reconnect(tabMenu.session) }] : []),
     { id: 'duplicate', label: tabMenu.session.host.local ? '新开相同的本地终端' : '在此主机上新开会话', icon: <Plus size={14} />, onSelect: () => connect(tabMenu.session.host, undefined, tabMenu.session.tool) },
     ...(!tabMenu.session.tool && focusedSession && focusedSession.id !== tabMenu.session.id ? [{ id: 'split-with', label: '在分屏中打开', icon: <Columns2 size={14} />, onSelect: () => setSplitDraft([focusedSession.id, tabMenu.session.id]) }] : []),
     ...(splitIds?.includes(tabMenu.session.id) ? [
+      ...(tabMenu.session.status !== 'restored' && !broadcasting ? [{ id: 'zoom', label: zoomedId === tabMenu.session.id ? '还原分屏' : '放大窗格',
+        icon: <Maximize2 size={14} />, onSelect: () => toggleZoom(tabMenu.session.id) }] : []),
       { id: 'detach', label: '移出分屏', icon: <SquareTerminal size={14} />, onSelect: () => detachPane(tabMenu.session.id) },
       { id: 'exit-split', label: '退出分屏', icon: <Columns2 size={14} />, onSelect: () => setSplitLayout(null) }
     ] : []),
@@ -651,6 +683,10 @@ export function App() {
   const paletteItems: PaletteItem[] = paletteOpen ? [
     {id:'new-window',label:'新建窗口',group:'操作',icon:<PanelsTopLeft size={15}/>,run:()=>void api.newWindow()},
     { id: 'templates', label: '工作区模板', hint: '项目端口与启动配置', group: '操作', icon: <Columns2 size={15} />, run: () => setTemplates(true) },
+    ...(focusedSession ? [{ id: 'rename-tab', label: '重命名标签', group: '当前会话', icon: <Pencil size={15} />, run: () => setRenamingId(focusedSession.id) }] : []),
+    ...(splitActive && !broadcasting && focusedSession?.status !== 'restored' ? [
+      { id: 'zoom-pane', label: zoomed ? '还原分屏' : '放大窗格', group: '当前会话', icon: <Maximize2 size={15} />, run: () => toggleZoom(active) }
+    ] : []),
     ...(focusedSession && fileTerminal ? [
       { id: 'preview-ports', label: '预览端口', hint: 'Ports', group: '当前会话', icon: <ArrowLeftRight size={15} />, run: () => terminals.current.get(focusedSession.id)?.openPorts() },
       ...(focusedSession.shell?.cwd?.startsWith('/') ? [
@@ -677,10 +713,10 @@ export function App() {
     ...(focusedSession?.status === 'connected' && !focusedSession.host.local ? [{ id: 'action-broadcast', label: broadcasting ? '停止广播' : '广播输入', group: '当前会话', icon: <Radio size={15} />, run: () => toggleBroadcast(focusedSession.id) }] : []),
     ...(focusedSession ? [{ id: 'action-split', label: splitActive ? '继续分屏' : '分屏显示', group: '当前会话', icon: <Columns2 size={15} />, run: () => openSplit() }] : []),
     ...(splitActive ? [{ id: 'action-exit-split', label: '退出分屏', group: '当前会话', icon: <SquareTerminal size={15} />, run: () => setSplitLayout(null) }] : []),
-    ...(currentSession && !currentSession.tool ? [
-      { id: 'action-snippets', label: '快捷命令片段', group: '当前会话', icon: <Zap size={15} />, run: () => { if (drawerOpen) closeDrawer(); focusSession(currentSession.id); setTimeout(() => window.dispatchEvent(new Event('postern:terminal-snippets')), 80) } },
-      { id: 'action-search', label: '搜索当前终端', group: '当前会话', icon: <Search size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:terminal-search')), 80) } },
-      { id: 'action-log', label: '记录会话日志', group: '当前会话', icon: <ScrollText size={15} />, run: () => { show('workspace'); setTimeout(() => window.dispatchEvent(new Event('postern:toggle-session-log')), 80) } }
+    ...(currentSession && !currentSession.tool && currentSession.status !== 'restored' ? [
+      { id: 'action-snippets', label: '快捷命令片段', group: '当前会话', icon: <Zap size={15} />, run: () => runInTerminal('toggleSnippets') },
+      { id: 'action-search', label: '搜索当前终端', group: '当前会话', icon: <Search size={15} />, run: () => runInTerminal('search') },
+      { id: 'action-log', label: '记录会话日志', group: '当前会话', icon: <ScrollText size={15} />, run: () => runInTerminal('toggleLog') }
     ] : [])
   ] : []
   return <div className={`app-shell platform-${platform}`}>
@@ -704,7 +740,10 @@ export function App() {
       </div>
       <div className="session-tabs" ref={tabsRef} role="tablist" aria-label="工作区与会话">
         <button role="tab" aria-selected={view === 'workspace' && active === 'home'} className={`workspace-tab ${view === 'workspace' && active === 'home' ? 'active' : ''}`} onClick={() => { show('workspace') }}><PanelsTopLeft size={15} /><span>工作区</span></button>
-        {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab" title="拖到终端边缘分屏，拖到其他标签调整顺序" aria-selected={selectedTab(session)} tabIndex={0} className={`session-tab ${selectedTab(session) ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''} ${draggedSessionId === session.id ? 'dragging' : ''}`} draggable={!session.tool}
+        {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab"
+          title={`${sessionLabel(session)} · ${sessionEndpoint(session)}\n双击改名，拖动排序或分屏`} aria-selected={selectedTab(session)}
+          tabIndex={0} className={`session-tab ${selectedTab(session) ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''} ${draggedSessionId === session.id ? 'dragging' : ''}`}
+          draggable={!session.tool && renamingId !== session.id}
           onContextMenu={event => { event.preventDefault(); setTabMenu({ session, x: event.clientX, y: event.clientY, trigger: event.currentTarget }) }}
           onAuxClick={event => { if (event.button === 1) { event.preventDefault(); requestClose(session) } }}
           onDragStart={event => {
@@ -738,17 +777,39 @@ export function App() {
             next.splice(index, 0, moved)
             setSessions(next)
           }}
-          onClick={() => { focusSession(session.id) }}
-          onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') focusSession(session.id); if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) { event.preventDefault(); const bounds = event.currentTarget.getBoundingClientRect(); setTabMenu({ session, x: bounds.left + 20, y: bounds.bottom, trigger: event.currentTarget }) } }}>
+          onClick={() => focusSession(session.id)}
+          onDoubleClick={event => { if (!(event.target as Element).closest('button, input')) setRenamingId(session.id) }}
+          onKeyDown={event => {
+            if (event.target !== event.currentTarget) return
+            if (event.key === 'F2') { event.preventDefault(); setRenamingId(session.id) }
+            if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); focusSession(session.id) }
+            if (event.key === 'ContextMenu' || (event.shiftKey && event.key === 'F10')) {
+              event.preventDefault()
+              const bounds = event.currentTarget.getBoundingClientRect()
+              setTabMenu({ session, x: bounds.left + 20, y: bounds.bottom, trigger: event.currentTarget })
+            }
+          }}>
           <span className="tab-number">{String(index + 1).padStart(2, '0')}</span>
+          {renamingId === session.id ? <input className="tab-rename" aria-label="标签名称" autoFocus maxLength={48}
+            defaultValue={session.tabName ?? session.host.name} placeholder={session.host.name}
+            onClick={event => event.stopPropagation()} onContextMenu={event => event.stopPropagation()}
+            onFocus={event => event.currentTarget.select()} onBlur={event => renameTab(session, event.currentTarget.value)}
+            onKeyDown={event => {
+              if (event.nativeEvent.isComposing || !['Enter', 'Escape'].includes(event.key)) return
+              event.preventDefault()
+              if (event.key === 'Escape') event.currentTarget.value = session.tabName ?? ''
+              event.currentTarget.parentElement?.focus()
+            }} /> : <>
           {session.host.local ? <SquareTerminal size={14} aria-label="本地终端" /> : session.tool === 'files' ? <FolderOpen size={13} /> : session.tool && <ArrowLeftRight size={13} />}
-          <span className="tab-name">{session.host.name}</span>
-          {session.shell?.running?<span className="tag">运行中</span>:session.shell?.exit!==undefined&&<span className="tag" title="上一条命令退出码">{session.shell.exit===0?'✓':'✕ '+session.shell.exit}</span>}
+          <span className="tab-name">{session.tabName ?? session.host.name}</span>
+          {session.shell?.running ? <span className="tab-running">运行中</span> : !!session.shell?.exit &&
+            <span className="tab-failure" title={`上一条命令退出码 ${session.shell.exit}`}>×{session.shell.exit}</span>}
           {broadcast?.targets.some(s => s.id === session.id) && <Radio size={14} className="broadcast-mark" aria-label="正在广播" />}
           {session.status === 'restored' && <RotateCw size={12} role="img" aria-label="待连接" />}
           {splitIds?.includes(session.id) && <Columns2 size={11} className="split-mark" role="img" aria-label="分屏中" />}
           {(session.status === 'connected' || session.status === 'connecting') && <span className={`status-dot ${session.status === 'connected' ? 'online' : 'connecting'}`} />}
-          <IconButton label={`关闭 ${session.host.name} 会话`} onClick={event => { event.stopPropagation(); requestClose(session) }}><X size={12} /></IconButton>
+          <IconButton label={`关闭 ${session.tabName ?? session.host.name} 会话`} onClick={event => { event.stopPropagation(); requestClose(session) }}><X size={12} /></IconButton>
+          </>}
         </div>)}
         {isDesktop&&<IconButton label="新建窗口" className="new-tab-button" onClick={()=>void api.newWindow()}><PanelsTopLeft size={15}/></IconButton>}
         <IconButton label="工作区模板" className="new-tab-button" onClick={()=>setTemplates(true)}><Columns2 size={15}/></IconButton>
@@ -786,7 +847,7 @@ export function App() {
             selected={selected} select={setSelected} connect={connectHost} add={addHost} edit={setHostForm} remove={setDeleteHost}
             favorite={favorite} onMenu={openHostMenu} connectedHostIds={connectedHostIds} notify={notify} />
         </PagePanel>
-        <SplitSurface sessions={sessions} layout={splitActive ? splitLayout : null} onChange={setSplitLayout}
+        <SplitSurface sessions={sessions} layout={splitActive && !zoomed ? splitLayout : null} onChange={setSplitLayout}
           theme={workspace.settings.terminalTheme} active={view === 'workspace' && active !== 'home' ? active : ''}>
           {(session, visible, order) => session.status === 'restored' ? (!session.tool && <RestoredPane session={session}
             visible={visible} order={order} onFocus={() => focusSession(session.id)} onReconnect={() => reconnect(session)}
@@ -794,6 +855,8 @@ export function App() {
             : session.tool ? <ToolConnection session={session} onStatus={onStatus} /> : <TerminalPane onShell={onShell} onAI={selection => { focusSession(session.id); setAiSelection(selection ?? ''); setTools('ai') }} session={session} platform={platform}
             active={view === 'workspace' && active === session.id}
             visible={visible} splitOrder={order}
+            zoomed={zoomed && active === session.id}
+            onToggleZoom={splitActive && !broadcasting && splitIds?.includes(session.id) ? () => toggleZoom(session.id) : undefined}
             draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
             settings={{ ...workspace.settings, ...workspace.hosts.find(h => h.id === session.host.id)?.appearance }}
             workspace={workspace} update={setWorkspace} forwards={forwards} setForwards={setForwards}
@@ -808,7 +871,7 @@ export function App() {
         <PagePanel key={`snippets-${workspaceRevision}`} active={view === 'snippets'}><SnippetsPage sessions={snippetSessions} workspace={workspace} update={setWorkspace} notify={notify} hasSession={!!currentSession && !currentSession.tool && currentSession.status === 'connected'} onInsert={insertSnippet} /></PagePanel>
         <PagePanel key={`settings-${workspaceRevision}`} active={view === 'settings'}><SettingsPage rememberTabs={rememberTabs} onRememberTabs={toggleRestore} workspace={workspace} update={setWorkspace} notify={notify} secureStorage={secureStorage} version={version} platform={platform} active={view === 'settings'} /></PagePanel>
         {(['files', 'forwards'] as const).map(tool => <PagePanel key={`${tool}-${workspaceRevision}`} active={view === tool}>
-          {remoteSessions.length > 0 && <div className="context-session"><span>当前会话</span><select aria-label="选择工具使用的会话" value={remoteSession?.id || ''} onChange={event => setToolSessionId(event.target.value)}><option value="" disabled>选择一个 SSH 会话</option>{remoteSessions.map(session => <option key={session.id} value={session.id}>{session.host.name} · {session.status === 'connected' ? '已连接' : '未连接'}</option>)}</select></div>}
+          {remoteSessions.length > 0 && <div className="context-session"><span>当前会话</span><select aria-label="选择工具使用的会话" value={remoteSession?.id || ''} onChange={event => setToolSessionId(event.target.value)}><option value="" disabled>选择一个 SSH 会话</option>{remoteSessions.map(session => <option key={session.id} value={session.id}>{sessionLabel(session)} · {session.status === 'connected' ? '已连接' : '未连接'}</option>)}</select></div>}
           {remoteSession?.tool && remoteSession.status !== 'connected' && remoteSession.status !== 'restored' && <div className="context-session">
             {remoteSession.status === 'connecting' ? '正在连接…' : <><span>{remoteSession.error || '会话已结束。'}</span>
               <Button onClick={() => reconnect(remoteSession)}><RotateCw size={14} />重新连接</Button></>}
@@ -823,7 +886,7 @@ export function App() {
     </div>
     {broadcast && <div className="broadcast-bar" role="status">
       <Radio size={16} /><strong>广播中 · {group.length} 个终端</strong>
-      <span title={group.map(s => s.host.username + '@' + s.host.address + ':' + s.host.port).join('\n')}>{group.map(s => s.host.name).join('、')}</span>
+      <span title={group.map(sessionEndpoint).join('\n')}>{group.map(sessionLabel).join('、')}</span>
       <button onClick={() => setGroup([])}><X size={14} />停止广播</button>
     </div>}
     {broadcastSource && <OperationsDialog sessions={sessions} sourceId={broadcastSource}
@@ -839,7 +902,10 @@ export function App() {
       <span><span className={`status-dot ${connectedSessions.length ? 'online' : ''}`} />{connectedSessions.length} 个活动连接</span>
       {forwards.length > 0 && <button type="button" className="statusbar-pill live" onClick={() => show('forwards')} title="查看活动端口转发"><ArrowLeftRight size={11} aria-hidden="true" />{forwards.length} 条活动隧道</button>}
       {resumable.length > 1 && <span className="statusbar-split"><button onClick={() => setResumeGroup(resumable)}>批量重连 ({resumable.length})</button></span>}
-      {splitActive && <span className="statusbar-split"><Columns2 size={10} />分屏 <button onClick={() => setSplitLayout(null)}>退出</button></span>}
+      {splitActive && <span className="statusbar-split"><Columns2 size={12} />
+        {zoomed ? <button onClick={() => toggleZoom(active)}>返回 {splitIds.length} 个窗格</button>
+          : <button onClick={() => setSplitLayout(null)}>退出分屏</button>}
+      </span>}
       <div className="statusbar-end">
         {view === 'settings'
           ? <span className="statusbar-appearance" title="请在偏好设置中保存外观更改">{appearance === 'dark' ? <Moon size={12} aria-hidden="true" /> : appearance === 'light' ? <Sun size={12} aria-hidden="true" /> : <Monitor size={12} aria-hidden="true" />}{appearanceLabels[appearance]}</span>
@@ -848,7 +914,7 @@ export function App() {
       </div>
     </footer>
     <Presence>{hostMenu && (hostMenu.hostId === null || menuHost) && <ContextMenu key={hostMenu.hostId ?? 'background'} anchor={hostMenu} label={menuHost?.name ?? '主机操作'} description={menuHost ? `${menuHost.username}@${menuHost.address}:${menuHost.port}` : undefined} items={hostMenuItems} onClose={() => setHostMenu(null)} />}</Presence>
-    <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={tabMenu.session.host.name} description={sessionEndpoint(tabMenu.session)} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
+    <Presence>{tabMenu && <ContextMenu key={tabMenu.session.id} anchor={tabMenu} label={sessionLabel(tabMenu.session)} description={sessionEndpoint(tabMenu.session)} items={tabMenuItems} onClose={() => setTabMenu(null)} />}</Presence>
     <Presence>{toast && <Toast key={toast.message} message={toast.message} type={toast.type} onClose={() => setToast(null)} />}</Presence>
     {tools && <Integrations initial={tools} selection={aiSelection} close={()=>{setTools(null);setAiSelection('')}} workspace={workspace} update={setWorkspace}
       active={focusedSession?.status==='connected'&&!focusedSession.tool?focusedSession:undefined}
@@ -869,7 +935,7 @@ export function App() {
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除。远程 SSH 主机上的文件会保留。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
     <Presence>{passwordRequest && <PasswordDialog key={passwordRequest.host.id} host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={continueLogin} />}</Presence>
     {splitDraft && <SplitSessionDialog sessions={sessions.filter(s => !s.tool)} anchors={splitActive ? splitIds : undefined} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
-    <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={closeSession.host.local ? `本地 ${closeSession.host.name} 会话将结束。` : `${closeSession.host.name} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
+    <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={closeSession.host.local ? `本地 ${sessionLabel(closeSession)} 会话将结束。` : `${sessionLabel(closeSession)} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
     <Presence>{bulkClose && bulkClose.length > 0 && <Modal title="关闭这些会话？" subtitle={`${bulkClose.length} 个会话及关联隧道将断开。`} onClose={() => setBulkClose(null)}><div className="modal-actions"><Button onClick={() => setBulkClose(null)}>继续工作</Button><Button variant="danger" onClick={() => closeMany(bulkClose)}>关闭 {bulkClose.length} 个会话</Button></div></Modal>}</Presence>
     <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="多行命令在粘贴时可能立即执行，请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="form-body command-preview"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
     <Presence>{prompt && <KeyboardPromptDialog key={prompt.requestId} request={prompt} onClose={() => setPrompts(current => current.filter(item => item.requestId !== prompt.requestId))} />}</Presence>

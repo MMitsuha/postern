@@ -1,7 +1,7 @@
 import { memo, Fragment, useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import {
-  ArrowDown, ArrowDownUp, ArrowUpRight, Cable, ChartNoAxesColumn, ChevronDown, Copy, CornerDownRight, FileInput, Folder, FolderInput,
-  History, KeyRound, LayoutGrid, LayoutList, Pencil, Plus, Search, Server, Star, Terminal, TerminalSquare, Trash2, X
+  ArrowDown, ArrowDownUp, ArrowUpRight, ChevronDown, Copy, CornerDownRight, FileInput, Folder, FolderInput,
+  KeyRound, LayoutGrid, LayoutList, Pencil, Plus, Search, Star, Terminal, TerminalSquare, Trash2, X
 } from 'lucide-react'
 import { groupPaths } from '../../shared/groups'
 import { GroupEditor } from './GroupEditor'
@@ -97,10 +97,8 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
   const cardsRef = useListMotion<HTMLDivElement>(view === 'cards' ? rowKeys : '')
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const detailId = useId()
-  const filtering = Boolean(query.trim()) || filter !== 'all' || Boolean(activeGroup)
+  const hasHosts = workspace.hosts.length > 0
   const historyEmpty = (filter === 'recent' || filter === 'frequent') && !query.trim() && !activeGroup
-  const connectedCount = workspace.hosts.filter(host => connectedHostIds.has(host.id)).length
-  const groupCount = groupPaths(workspace).length
   const cardGroups = useMemo(() => {
     const map = new Map<string, Host[]>()
     for (const host of hosts) {
@@ -167,7 +165,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
 
   function hostName(host: Host, online: boolean) {
     return <button type="button" className="host-name" aria-haspopup="menu" aria-description={online ? '已连接' : '未连接'} onClick={() => select(host.id)}>
-      <span className={`host-symbol ${online ? 'online' : ''}`} aria-hidden="true"><Server size={16} /><i className={`status-dot ${online ? 'online' : ''}`} /></span>
+      <i className={`status-dot ${online ? 'online' : ''}`} title={online ? '已连接' : '未连接'} aria-hidden="true" />
       <strong>{host.name}</strong>
       {host.favorite && <Star size={11} className="star-filled" />}
     </button>
@@ -195,38 +193,14 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
   }
 
   let content: ReactNode
-  if (!hosts.length) {
-    content = filtering ? <div className="host-empty"><Empty icon={historyEmpty ? <History size={24} /> : <Search size={24} />}
-      title={historyEmpty ? '暂无成功连接记录' : '没有找到主机'} description={historyEmpty ? undefined : '试试其他名称、地址或分组。'}
-      action={<Button onClick={() => { switchFilter('all'); setQuery('') }}>清除筛选</Button>} /></div> :
-      <div className="host-welcome">
-        <div className="host-illustration" aria-hidden="true">
-          <div className="illustration-grid" />
-          <div className="illustration-terminal">
-            <div className="illustration-bar"><i /><i /><i /></div>
-            <div className="illustration-lines">
-              <span><b>$</b> ssh deploy@vault</span>
-              <span className="dim">connecting…</span>
-              <span><b>›</b><em className="illustration-cursor" /></span>
-            </div>
-          </div>
-          <div className="illustration-link"><i /></div>
-          <div className="illustration-server">
-            <div><i /><span /></div>
-            <div><i /><span /></div>
-            <div><i /><span /></div>
-          </div>
-        </div>
-        <div className="host-welcome-copy">
-          <span className="welcome-eyebrow"><Server size={13} />主机仓库</span>
-          <h2>暂无主机</h2>
-          <p>保存服务器地址和登录信息，即可从这里发起 SSH 连接。</p>
-          <div className="welcome-actions">
-            <Button variant="primary" onClick={add}><Plus size={15} />添加第一台主机</Button>
-            {importConfig && <Button onClick={importConfig}><FileInput size={15} />导入 SSH 配置</Button>}
-          </div>
-        </div>
-      </div>
+  if (!hasHosts) {
+    content = <Empty title="暂无主机" action={<>
+      <Button variant="primary" onClick={add}><Plus size={15} />添加主机</Button>
+      {importConfig && <Button onClick={importConfig}><FileInput size={15} />导入 SSH 配置</Button>}
+    </>} />
+  } else if (!hosts.length) {
+    content = <Empty title={historyEmpty ? '暂无成功连接记录' : '没有找到主机'}
+      action={<Button onClick={() => { switchFilter('all'); setQuery('') }}>清除筛选</Button>} />
   } else if (view === 'cards') {
     content = <div className="host-cards" ref={cardsRef}>
       <div className="host-cards-toolbar">
@@ -252,11 +226,10 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
                 </div>
                 <div className="host-card-endpoint mono">{host.username}@{host.address}:{host.port}</div>
                 {host.note && <p className="host-card-note">{host.note}</p>}
-                <div className="host-card-chips">
-                  <span className="group-tag"><Folder size={11} aria-hidden="true" />{groupName(host)}</span>
+                {(identity || host.proxyJumpId) && <div className="host-card-chips">
                   {identity && <span className="host-chip"><KeyRound size={11} aria-hidden="true" />{identity.name}</span>}
                   {host.proxyJumpId && <span className="host-chip"><CornerDownRight size={11} aria-hidden="true" />跳板</span>}
-                </div>
+                </div>}
                 <div className="host-card-foot">
                   <span className="host-card-usage">{record?.count ? `${lastConnection.format(record.last)} · ${record.count} 次` : '未连接过'}</span>
                   {connectButton(host)}
@@ -274,7 +247,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
       <thead><tr>
         <th scope="col" aria-sort={sortByName ? 'ascending' : 'none'}><div className="host-selection">{selectAll}{sortButton}</div></th>
         <th scope="col" className="endpoint-cell">连接地址</th><th scope="col" className="group-cell">分组</th>
-        <th scope="col" className="usage-cell">最后连接</th><th scope="col" className="state-cell">会话状态</th><th scope="col" className="actions-cell">操作</th>
+        <th scope="col" className="usage-cell">最后连接</th><th scope="col" className="actions-cell">操作</th>
       </tr></thead>
       <tbody ref={listRef}>
         {hosts.map(host => {
@@ -298,21 +271,20 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
                 <span className="mono address">{host.address}</span>
                 <span className="host-user">{host.username} · {host.port}{host.proxyJumpId ? ' · 跳板' : ''}</span>
               </td>
-              <td className="group-cell"><span className="group-tag">{groupName(host)}</span></td>
+              <td className="group-cell"><span title={groupName(host)}>{groupName(host)}</span></td>
               <td className="usage-cell">
                 {record?.count ? <>
                   <time dateTime={new Date(record.last).toISOString()}>{lastConnection.format(record.last)}</time>
                   <span>成功 {record.count} 次</span>
                 </> : <span>尚未连接</span>}
               </td>
-              <td className="state-cell"><span className={`host-state ${online ? 'connected' : ''}`}>{online ? '已连接' : '未连接'}</span></td>
               <td className="actions-cell"><div className="host-row-actions">
                 {connectButton(host)}
                 {detailsButton(host, expanded)}
               </div></td>
             </tr>
             {expanded && <tr className="host-detail-row" data-menu-host={host.id}>
-              <td colSpan={6}>{details(host, online)}</td>
+              <td colSpan={5}>{details(host, online)}</td>
             </tr>}
           </Fragment>
         })}
@@ -323,14 +295,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
   return <div className="collection-page" tabIndex={-1} onContextMenu={openMenu} onKeyDown={openMenu}>
     <div className="collection-main">
       <header className="collection-heading">
-        <div className="collection-title">
-          <h1>主机</h1>
-          <div className="collection-summary">
-            <span><Server size={13} />{workspace.hosts.length} 台主机</span>
-            <span><Folder size={13} />{groupCount} 个分组</span>
-            <span className={connectedCount ? 'live' : ''}><Cable size={13} />{connectedCount} 台已连接</span>
-          </div>
-        </div>
+        <h1>主机</h1>
         <div className="header-actions">
           {update && <IconButton label="分组设置" onClick={() => setEditingGroup(true)}><Folder size={16} /></IconButton>}
           {local && local.profiles.length > 0 && <div className="local-launcher">
@@ -346,17 +311,17 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
               }))} />}
           </div>}
           {quickConnect && <Button onClick={quickConnect}><TerminalSquare size={15} />快速连接</Button>}
-          {(workspace.hosts.length > 0 || filtering) && <Button variant="primary" onClick={add}><Plus size={15} />添加主机</Button>}
+          {hasHosts && <Button variant="primary" onClick={add}><Plus size={15} />添加主机</Button>}
         </div>
       </header>
       {editingGroup && update && <GroupEditor workspace={workspace} initial={activeGroup === '未分组' ? '' : activeGroup} update={update} close={() => setEditingGroup(false)} />}
-      <div className={`host-inventory view-${view}`}>
-        <div className="collection-tools">
+      <div className="host-inventory">
+        {hasHosts && <div className="collection-tools">
           <div className="host-filters">
             <button type="button" aria-pressed={filter === 'all'} onClick={() => switchFilter('all')}>全部主机</button>
-            <button type="button" aria-pressed={filter === 'favorites'} onClick={() => switchFilter('favorites')}><Star size={13} />收藏</button>
-            <button type="button" aria-pressed={filter === 'recent'} onClick={() => switchFilter('recent')}><History size={13} />最近连接</button>
-            <button type="button" aria-pressed={filter === 'frequent'} onClick={() => switchFilter('frequent')} title="按成功连接次数排序"><ChartNoAxesColumn size={13} />常用主机</button>
+            <button type="button" aria-pressed={filter === 'favorites'} onClick={() => switchFilter('favorites')}>收藏</button>
+            <button type="button" aria-pressed={filter === 'recent'} onClick={() => switchFilter('recent')}>最近连接</button>
+            <button type="button" aria-pressed={filter === 'frequent'} onClick={() => switchFilter('frequent')} title="按成功连接次数排序">常用主机</button>
           </div>
           <div className="collection-query">
             <div className="collection-group-filter">
@@ -377,7 +342,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
               <button type="button" aria-pressed={view === 'cards'} aria-label="卡片视图" title="卡片视图" onClick={() => switchView('cards')}><LayoutGrid size={15} /></button>
             </div>
           </div>
-        </div>
+        </div>}
         {onBatch && checkedHosts.length > 0 && <div className="host-batch-tools" role="group" aria-label="批量操作">
           <span role="status">已选 {checkedHosts.length} 台</span>
           <Button variant="primary" onClick={() => setBatch({ mode: 'connect', hosts: checkedHosts })}><TerminalSquare size={14} />批量连接</Button>
@@ -386,7 +351,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
           <Button variant="danger" onClick={() => setBatch({ mode: 'delete', hosts: checkedHosts })}><Trash2 size={14} />批量删除</Button>
           <IconButton label="取消选择" onClick={() => setChecked(new Set())}><X size={15} /></IconButton>
         </div>}
-        <div className="host-table-wrapper">{content}</div>
+        {content}
       </div>
     </div>
     <Presence>{batch && onBatch && <HostBatchDialog {...batch} workspace={workspace} onBatch={onBatch}

@@ -11,7 +11,7 @@ export type ContextMenuItem = {
   danger?: boolean
   disabled?: boolean
 }
-export type ContextMenuAnchor = { x: number; y: number; trigger: HTMLElement }
+export type ContextMenuAnchor = { x: number; y: number; trigger: HTMLElement; placement?: 'bottom-end' }
 
 export function ContextMenu({ anchor, label, description, items, onClose }: {
   anchor: ContextMenuAnchor
@@ -30,17 +30,22 @@ export function ContextMenu({ anchor, label, description, items, onClose }: {
     if (!present) return
     const menu = ref.current!
     const bounds = { width: menu.offsetWidth, height: menu.offsetHeight }
+    const x = anchor.placement === 'bottom-end' ? anchor.x - bounds.width : anchor.x
     setPosition({
-      x: Math.max(8, Math.min(anchor.x, window.innerWidth - bounds.width - 8)),
+      x: Math.max(8, Math.min(x, window.innerWidth - bounds.width - 8)),
       y: Math.max(8, Math.min(anchor.y, window.innerHeight - bounds.height - 8))
     })
     menu.querySelector<HTMLButtonElement>('[role="menuitem"]:not(:disabled)')?.focus({ preventScroll: true })
-  }, [anchor.x, anchor.y, anchor.trigger, present])
+  }, [anchor.x, anchor.y, anchor.trigger, anchor.placement, present])
 
   useEffect(() => {
     if (!present) return
     const close = () => closeRef.current()
-    const outside = (event: PointerEvent) => { if (!ref.current?.contains(event.target as Node)) close() }
+    const outside = (event: PointerEvent) => {
+      const target = event.target as Node
+      if (anchor.placement && anchor.trigger.contains(target)) return
+      if (!ref.current?.contains(target)) close()
+    }
     const scroll = (event: Event) => { if (!ref.current?.contains(event.target as Node)) close() }
     document.addEventListener('pointerdown', outside, true)
     document.addEventListener('scroll', scroll, true)
@@ -52,7 +57,7 @@ export function ContextMenu({ anchor, label, description, items, onClose }: {
       window.removeEventListener('resize', close)
       window.removeEventListener('blur', close)
     }
-  }, [present])
+  }, [present, anchor.trigger, anchor.placement])
 
   function dismiss() {
     if (anchor.trigger.isConnected) anchor.trigger.focus({ preventScroll: true })

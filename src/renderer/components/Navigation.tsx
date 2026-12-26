@@ -33,7 +33,7 @@ export function Navigation({ view, navigate, counts }: { view: View; navigate: (
             <Icon size={16} strokeWidth={1.8} aria-hidden="true" />
             <span className="nav-label">{label}</span>
             {count !== undefined && count > 0 && <span className={`nav-count ${live ? 'live' : ''}`} aria-hidden="true">
-              {live && <i className="nav-count-dot" />}{count > 999 ? '999+' : count}
+              {count > 999 ? '999+' : count}
             </span>}
           </a>
         })}

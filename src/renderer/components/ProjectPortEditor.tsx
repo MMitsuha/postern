@@ -4,7 +4,7 @@ import type { Tunnel } from '../../shared/schema'
 import { sameRoute } from '../../shared/tunnels'
 import { endpoint } from '../preview'
 import type { ProjectPort } from '../session-layout'
-import type { Session } from '../types'
+import { sessionLabel, type Session } from '../types'
 import { Button, Field, IconButton } from './ui'
 import './project-ports.css'
 
@@ -39,7 +39,7 @@ export function ProjectPortEditor({
   onChange: (ports: ProjectPort[]) => void
 }) {
   const live = liveTargets(session, forwards, ports, tunnels)
-  const title = `标签 ${tab} · ${session.host.name}`
+  const title = `标签 ${tab} · ${sessionLabel(session)}`
   return (
     <section className="tool-section project-port-editor" aria-label={title}>
       <strong>{title}</strong>

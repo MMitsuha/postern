@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Columns2, Rows2 } from 'lucide-react'
 import type { SplitEdge } from '../split-drop'
-import { sessionEndpoint, type Session } from '../types'
+import { sessionEndpoint, sessionLabel, type Session } from '../types'
 import { Button, Field, Modal } from './ui'
 import './operations.css'
 
@@ -28,7 +28,7 @@ export function SplitSessionDialog({ sessions, anchors, pair, onChange, onConfir
   const selected = pair.map(id => sessions.find(session => session.id === id))
   const [edge, setEdge] = useState<SplitEdge>('right')
   const ready = selected[0] && (selected[1] || pair[1] === duplicatePane) && pair[0] !== pair[1]
-  const names = [selected[0]?.host.name ?? '窗格 1', pair[1] === duplicatePane ? '新会话' : selected[1]?.host.name ?? '窗格 2']
+  const names = [selected[0] ? sessionLabel(selected[0]) : '窗格 1', pair[1] === duplicatePane ? '新会话' : selected[1] ? sessionLabel(selected[1]) : '窗格 2']
 
   function choose(pane: 0 | 1, id: string) {
     const other = pane === 0 ? 1 : 0
@@ -50,7 +50,7 @@ export function SplitSessionDialog({ sessions, anchors, pair, onChange, onConfir
               <option value="">选择会话…</option>
               {pane === 1 && <option value={duplicatePane}>{selected[0]?.host.local ? '新开相同的本地终端' : '在同一主机新开会话'}</option>}
               {sessions.map((item, index) => <option key={item.id} value={item.id} disabled={pane === 0 && anchors && !anchors.includes(item.id)}>
-                {String(index + 1).padStart(2, '0')} · {item.host.name} · {statusLabel[item.status]}
+                {String(index + 1).padStart(2, '0')} · {sessionLabel(item)} · {statusLabel[item.status]}
               </option>)}
             </select>
           </Field>

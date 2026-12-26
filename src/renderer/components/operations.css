@@ -1,33 +1,10 @@
-/* ==========================================================================
-   Terminal Workbench, Snippets Drawer, Split Surface & Operations Dialogs
-   Postern Vault semantic tokens only (see src/renderer/styles.css).
-   ========================================================================== */
-
-/* --------------------------------------------------------------------------
-   Terminal toolbar
-   -------------------------------------------------------------------------- */
-
-.terminal-pane .connection-crumb .crumb-endpoint {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 12px;
-}
-
-.terminals.split .connection-crumb .crumb-divider {
-  display: none;
-}
-
 .shell-directory {
   display: inline-flex;
   align-items: center;
   min-width: 0;
   gap: 6px;
   padding: 0;
-  color: var(--accent-text);
+  color: var(--bar-text);
   font: inherit;
   text-align: left;
 }
@@ -41,30 +18,6 @@
   text-underline-offset: 2px;
 }
 
-.terminals:not(.split) .terminal-pane {
-  container-type: inline-size;
-}
-
-@container (max-width: 560px) {
-  .terminals .terminal-pane .terminal-toolbar {
-    height: auto;
-    flex-direction: column;
-    align-items: stretch;
-    gap: 3px;
-    padding: 5px 8px;
-  }
-
-  .terminals .terminal-pane .toolbar-actions {
-    gap: 1px;
-    flex-wrap: wrap;
-  }
-
-  .terminals .terminal-pane .toolbar-actions > .icon-btn:not(.preview-toggle.active) {
-    width: 27px;
-    height: 27px;
-  }
-}
-
 .terminals.is-resizing {
   user-select: none;
 }
@@ -73,55 +26,8 @@
   pointer-events: none;
 }
 
-.terminal-pane .connection-crumb .tag {
-  flex: none;
-}
-
-.terminal-pane .connection-crumb .crumb-status.is-online {
-  background: var(--success-soft);
-  border-color: transparent;
-  color: var(--success);
-}
-
-.terminal-pane .connection-crumb .crumb-status.is-connecting {
-  background: var(--accent-soft);
-  border-color: var(--accent-border);
-  color: var(--accent-text);
-}
-
-.terminal-pane .connection-crumb .crumb-status.is-offline {
-  background: var(--danger-soft);
-  border-color: var(--danger-border);
+.session-tab .broadcast-mark {
   color: var(--danger);
-}
-
-.terminal-pane .connection-crumb .crumb-broadcast {
-  background: var(--danger-soft);
-  border-color: var(--danger-border);
-  color: var(--danger);
-}
-
-.toolbar-divider {
-  width: 1px;
-  height: 18px;
-  margin: 0 4px;
-  background: var(--border-default);
-  flex: none;
-}
-
-.toolbar-actions .icon-btn[aria-pressed="true"] {
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.session-tab .broadcast-mark,
-.toolbar-actions .broadcast-mark,
-.toolbar-actions .icon-btn.broadcast-mark[aria-pressed="true"] {
-  color: var(--danger);
-}
-
-.toolbar-actions .icon-btn.broadcast-mark[aria-pressed="true"] {
-  background: var(--danger-soft);
 }
 
 /* --------------------------------------------------------------------------
@@ -617,134 +523,6 @@
   gap: 8px;
   margin-top: auto;
   padding-top: 4px;
-}
-
-/* --------------------------------------------------------------------------
-   Restored (pending) pane
-   -------------------------------------------------------------------------- */
-
-.terminal-pane.restored-pane {
-  background:
-    radial-gradient(circle at 50% 38%, var(--accent-soft), transparent 58%),
-    var(--bg-canvas);
-}
-
-.restored-pane .restore-content {
-  width: 100%;
-  max-width: 440px;
-  padding: 24px;
-}
-
-.restore-card {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 10px;
-  padding: 28px 26px 22px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-xl);
-  background: var(--bg-surface);
-  box-shadow: var(--shadow-md);
-  text-align: center;
-}
-
-.restore-icon {
-  display: grid;
-  place-items: center;
-  width: 52px;
-  height: 52px;
-  margin-bottom: 2px;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-lg);
-  background: var(--accent-soft);
-  color: var(--accent-text);
-}
-
-.restore-meta {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  flex-wrap: wrap;
-  gap: 6px;
-}
-
-.restore-mode,
-.restore-state {
-  display: inline-flex;
-  align-items: center;
-  gap: 6px;
-  padding: 1px 9px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  color: var(--text-secondary);
-  font-size: 11px;
-  font-weight: 550;
-  line-height: 1.6;
-}
-
-.restore-mode {
-  font-family: var(--font-mono);
-}
-
-.restore-state {
-  border-color: transparent;
-  background: var(--warning-soft);
-  color: var(--warning);
-}
-
-.restore-state .status-dot {
-  width: 6px;
-  height: 6px;
-  background: var(--warning);
-}
-
-.restored-pane .restore-card h3 {
-  margin-top: 2px;
-  font-size: 17px;
-  font-weight: 650;
-  overflow-wrap: anywhere;
-}
-
-.restored-pane .restore-card p {
-  margin: 0;
-}
-
-.restored-pane .restore-card .restore-endpoint {
-  color: var(--text-muted);
-  font-size: 12px;
-  overflow-wrap: anywhere;
-}
-
-.restored-pane .restore-card .restore-warning {
-  width: 100%;
-  max-height: 96px;
-  overflow: auto;
-  padding: 8px 11px;
-  border: 1px solid transparent;
-  border-left: 3px solid var(--warning);
-  border-radius: var(--radius-md);
-  background: var(--warning-soft);
-  color: var(--text-secondary);
-  font-size: 12px;
-  line-height: 1.6;
-  text-align: left;
-  white-space: pre-wrap;
-}
-
-.restored-pane .restore-card .restore-warning code {
-  color: var(--warning);
-  font-size: 11.5px;
-}
-
-.restore-card .btn {
-  min-width: 140px;
-  margin-top: 6px;
-}
-
-.restored-pane .restore-card .restore-hint {
-  color: var(--text-faint);
-  font-size: 11.5px;
 }
 
 /* --------------------------------------------------------------------------
@@ -1273,16 +1051,6 @@ p.ops-warning {
 
   .restored-pane .restore-content {
     padding: 12px;
-  }
-
-  .restore-card {
-    gap: 8px;
-    padding: 18px 16px 14px;
-  }
-
-  .restore-icon {
-    width: 42px;
-    height: 42px;
   }
 }
 

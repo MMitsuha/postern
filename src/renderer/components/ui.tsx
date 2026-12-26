@@ -94,32 +94,26 @@ export function Field({ label, hint, children, className = '' }: {
   </div>
 }
 
-export function Empty({ icon, title, description, action }: {
-  icon: ReactNode
+export function Empty({ title, description, action }: {
   title: string
   description?: string
   action?: ReactNode
 }) {
   return <div className="empty">
-    <div className="empty-icon">{icon}</div>
     <h3>{title}</h3>
     {description && <p>{description}</p>}
-    {action}
+    {action && <div className="empty-actions">{action}</div>}
   </div>
 }
 
-export function PageHeader({ title, subtitle, badge, action }: {
+export function PageHeader({ title, subtitle, action }: {
   title: string
   subtitle?: string
-  badge?: ReactNode
   action?: ReactNode
 }) {
   return <header className="page-heading">
     <div className="page-heading-copy">
-      <div className="page-heading-title">
-        <h1>{title}</h1>
-        {badge}
-      </div>
+      <h1>{title}</h1>
       {subtitle && <p className="page-subtitle">{subtitle}</p>}
     </div>
     {action}

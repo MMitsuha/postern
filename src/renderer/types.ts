@@ -6,6 +6,7 @@ import type { LaunchConfig, ProjectPort } from './session-layout'
 export type View = 'workspace' | 'identities' | 'snippets' | 'files' | 'forwards' | 'backup' | 'settings'
 export type Tool = 'files' | 'forwards'
 export type Session = {
+  tabName?: string
   shell?: import('../shared/shell').ShellStatus
   launch?: LaunchConfig
   projectPorts?: ProjectPort[]
@@ -17,6 +18,9 @@ export type Session = {
   password?: string
   status: 'restored' | 'connecting' | 'connected' | 'closed' | 'error'
   error?: string
+}
+export function sessionLabel({ tabName, host }: Session) {
+  return tabName ? `${tabName} · ${host.name}` : host.name
 }
 export function localHost(profile: LocalProfile): Session['host'] {
   return {

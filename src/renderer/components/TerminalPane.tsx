@@ -6,11 +6,11 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { ShellTracker } from '../shell-tracker'
 import { directoryCommand, argumentHints, pathRequest, pathHints, shellHooks, type ShellName, type ShellStatus } from '../../shared/shell'
 import { echoedCommand, safeCommand, suggestions } from '../../shared/commands'
-import { TerminalSquare, Sparkles, History, Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2, Zap } from 'lucide-react'
+import { TerminalSquare, Ellipsis, History, Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2, Zap, Maximize2, Minimize2, MessageSquare } from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
 import { isUserInput, type Broadcast, type Paste } from '../broadcast'
-import { sessionEndpoint, type Notify, type Session } from '../types'
+import { sessionEndpoint, sessionLabel, type Notify, type Session } from '../types'
 import type { Settings, Workspace } from '../../shared/schema'
 import type { Forward } from '../../shared/api'
 import { terminalFonts } from '../../shared/terminal-fonts'
@@ -35,6 +35,9 @@ export type TerminalActions = {
   writable: boolean
   openPorts: () => void
   openBlocks: () => void
+  search: () => void
+  toggleSnippets: () => void
+  toggleLog: () => void
 }
 
 type SearchToggle = 'caseSensitive' | 'wholeWord' | 'regex'
@@ -54,7 +57,7 @@ function beep(): void {
 
 export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, platform, active, visible, settings,
   workspace, update, forwards, setForwards, notify, onStatus, onReconnect, onFiles, registerActions, onFocus,
-  onToggleSplit, splitOrder, draggedSessionId, onSplitDrop }: {
+  onToggleSplit, splitOrder, zoomed, onToggleZoom, draggedSessionId, onSplitDrop }: {
   onShell: (id: string, status: ShellStatus) => void
   onAI: (selection?: string) => void
   broadcast: Broadcast | null; onBroadcast: () => void
@@ -65,6 +68,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
   onReconnect: (session: Session) => void; onFiles: (target?: FileTarget) => void
   registerActions: (id: string, actions: TerminalActions | null) => void
   onFocus: () => void; onToggleSplit: () => void; splitOrder?: number
+  zoomed: boolean; onToggleZoom?: () => void
   draggedSessionId: string | null; onSplitDrop: (edge: SplitEdge) => void
 }) {
   const { snippets } = workspace
@@ -94,7 +98,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     shellCallback.current.onShell(session.id,state)
     if(completed && shellCallback.current.sendNotifications && (state.elapsed??0)>=5000){
       const label=state.exit===undefined?'任务已完成':'任务结束，退出码 '+state.exit
-      if(!document.body.classList.contains('device-locked'))notify(session.host.name+' · '+label)
+      if(!document.body.classList.contains('device-locked'))notify(sessionLabel(linkContext.current.session)+' · '+label)
       if(!document.hasFocus()||!input.current.active)void api.taskDone(session.id,state.exit).catch(()=>{})
     }
   }))
@@ -197,10 +201,11 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
   useLayoutEffect(() => {
     registerActions(session.id, {
       paste: insert, shell: shellKind, writable: session.status === 'connected' && access?.writable !== false,
-      openPorts: () => ports.current?.open(), openBlocks: () => blocks.current?.open()
+      openPorts: () => ports.current?.open(), openBlocks: () => blocks.current?.open(),
+      search: () => setSearchOpen(true), toggleSnippets, toggleLog
     })
     return () => registerActions(session.id, null)
-  }, [registerActions, session.id, session.status, shellKind, access?.writable])
+  }, [registerActions, session.id, session.status, shellKind, access?.writable, logPath])
   function clearScreen() {
     terminal.current?.clear()
     tracker.blocks.clear()
@@ -441,7 +446,12 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
 
   useEffect(() => {
     if (!visible || !terminal.current) return
-    const frame = requestAnimationFrame(() => { if(!guest) fit.current?.fit(); if (active) terminal.current?.focus() })
+    const frame = requestAnimationFrame(() => {
+      if (!guest) fit.current?.fit()
+      if (active && !document.querySelector('dialog[open], [role="menu"]:not([data-state="closed"]), .tab-rename:focus')) {
+        terminal.current?.focus()
+      }
+    })
     return () => cancelAnimationFrame(frame)
   }, [active, visible, splitOrder, broadcast?.targets])
   useEffect(() => {
@@ -485,57 +495,59 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     const frame = requestAnimationFrame(() => searchInput.current?.focus())
     return () => cancelAnimationFrame(frame)
   }, [active, searchOpen])
-  useEffect(() => {
-    const search = () => { if (active) setSearchOpen(true) }
-    const log = () => { if (active) void toggleLog() }
-    const snippets = () => { if (active) toggleSnippets() }
-    window.addEventListener('postern:terminal-search', search)
-    window.addEventListener('postern:toggle-session-log', log)
-    window.addEventListener('postern:terminal-snippets', snippets)
-    return () => {
-      window.removeEventListener('postern:terminal-search', search)
-      window.removeEventListener('postern:toggle-session-log', log)
-      window.removeEventListener('postern:terminal-snippets', snippets)
-    }
-  }, [active, logPath])
   function closeSearch() { searchAddon.current?.clearDecorations(); setSearchMiss(false); setSearchOpen(false); terminal.current?.focus() }
   const connected = session.status === 'connected'
   const local = !!session.host.local
   const retryLabel = local ? '重新启动' : '重新连接'
   const statusTone = connected ? 'is-online' : session.status === 'connecting' ? 'is-connecting' : 'is-offline'
   const statusText = local ? (connected ? '运行中' : session.status === 'connecting' ? '启动中' : '已退出') : connected ? '已连接' : session.status === 'connecting' ? '连接中' : '已断开'
-  const snippetShortcut = platform === 'darwin' ? '⌘⇧S' : 'Ctrl+Shift+S'
-  const menuItems: ContextMenuItem[] = [
-    { id: 'copy', label: '复制选区', icon: <Copy size={14} />, disabled: !hasSelection, onSelect: () => void copySelection() },
-    { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={14} />, onSelect: () => void pasteFromClipboard() },
-    {id:'ai',label:'AI 生成命令',icon:<Sparkles size={14}/>,onSelect:()=>onAI()},
-    {id:'explain',label:'AI 分析选区',disabled:!hasSelection,icon:<Sparkles size={14}/>,onSelect:()=>onAI(terminal.current?.getSelection())},
-    { id: 'select-all', label: '全选', icon: <TextSelect size={14} />, onSelect: () => { terminal.current?.selectAll(); terminal.current?.focus() } },
-    { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: true, onSelect: () => setSearchOpen(true) },
-    { id: 'snippets', label: '快捷命令片段', icon: <Zap size={14} />, onSelect: () => setSnippetsOpen(true) },
-    { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: clearScreen },
+  const zoomLabel = zoomed ? '还原分屏' : '放大窗格'
+  const toolbarMenu = menu?.placement === 'bottom-end'
+  const menuItems: ContextMenuItem[] = !menu ? [] : [
+    ...(toolbarMenu ? [] : [
+      { id: 'copy', label: '复制选区', icon: <Copy size={14} />, disabled: !hasSelection, onSelect: () => void copySelection() },
+      { id: 'paste', label: '粘贴', icon: <ClipboardPaste size={14} />, onSelect: () => void pasteFromClipboard() },
+      { id: 'select-all', label: '全选', icon: <TextSelect size={14} />, onSelect: () => { terminal.current?.selectAll(); terminal.current?.focus() } }
+    ]),
+    { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: !toolbarMenu, onSelect: () => setSearchOpen(true) },
+    { id: 'snippets', label: '快捷命令片段', icon: <Zap size={14} />, onSelect: toggleSnippets },
+    { id: 'history', label: '命令历史与补全', icon: <History size={14} />, disabled: !connected, onSelect: () => { setFilter(''); showHistory(true) } },
+    ...(!guest && !session.host.peripheral ? [
+      { id: 'shell', label: 'Shell 集成', icon: <TerminalSquare size={14} />, onSelect: () => showHooks(true) }
+    ] : []),
+    { id: 'ai', label: 'AI 生成命令', icon: <MessageSquare size={14} />, onSelect: () => onAI() },
+    ...(hasSelection ? [{ id: 'explain', label: 'AI 分析选区', icon: <TextSelect size={14} />, onSelect: () => onAI(terminal.current?.getSelection()) }] : []),
+    ...(!local && !guest && !session.host.peripheral ? [
+      { id: 'broadcast', label: broadcast ? '停止输入广播' : '广播输入', icon: <Radio size={14} />, disabled: !connected, separatorBefore: true, onSelect: onBroadcast }
+    ] : []),
     { id: 'log', label: logPath ? '停止记录会话日志' : '记录会话日志', icon: <ScrollText size={14} />, onSelect: () => void toggleLog() },
-    ...(remote ? [{ id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: () => onFiles() }] : []),
+    { id: 'clear', label: '清空终端', icon: <Eraser size={14} />, onSelect: clearScreen },
+    ...(remote && !toolbarMenu ? [{ id: 'files', label: '浏览远程文件', icon: <FolderOpen size={14} />, separatorBefore: true, onSelect: () => onFiles() }] : []),
     ...(!connected && session.status !== 'connecting' ? [{ id: 'reconnect', label: retryLabel, icon: <RotateCw size={14} />, separatorBefore: true, onSelect: () => onReconnect(session) }] : [])
   ]
   const historyMatches = historyOpen ? suggestions(filter, history, snippetCommands, true) : []
-  return <section className={`terminal-pane theme-${settings.terminalTheme}${visible && splitOrder ? ' split-pane' : ''}${snippetsOpen ? ' snippets-open' : ''}${searchOpen ? ' search-open' : ''}`} hidden={!visible} aria-label={`${session.host.name} 终端`} style={splitOrder ? { order: splitOrder } : undefined} onFocusCapture={onFocus} onPointerDown={onFocus}>
+  return <section className={`terminal-pane theme-${settings.terminalTheme}${visible && splitOrder ? ' split-pane' : ''}${snippetsOpen ? ' snippets-open' : ''}${searchOpen ? ' search-open' : ''}`}
+    hidden={!visible} data-tone={isLightTerminalTheme(settings) ? 'light' : 'dark'} aria-label={`${sessionLabel(session)} 终端`} style={{ order: splitOrder, backgroundColor: theme.background }}
+    onFocusCapture={onFocus} onPointerDown={onFocus}>
     {(access?.sharing || guest) && connected && <div className="live-strip">
       <strong>{guest ? '协作终端' : '正在共享终端输出'}</strong>
       <span>{access?.writable ? '可输入' : guest ? '只读' : '输入权已交给成员'}</span>
       <Button onClick={() => void api.stopSharing(session.id)}>{guest ? '离开' : '停止共享'}</Button>
     </div>}
     <div className="terminal-toolbar">
-      <div className="connection-crumb">
+      <div className="connection-crumb" onDoubleClick={onToggleZoom}
+        title={`${sessionLabel(session)} · ${sessionEndpoint(session)}${onToggleZoom ? ' · 双击' + zoomLabel : ''}`}>
         <span className={`status-dot ${connected ? 'online' : session.status === 'connecting' ? 'connecting' : ''}`} />
-        <strong title={session.host.name}>{session.host.name}</strong>
-        <span className="crumb-divider">/</span>
-        <span className="crumb-endpoint" title={sessionEndpoint(session)}>{sessionEndpoint(session)}</span>
-        <span className={`tag crumb-status ${statusTone}`} role="status">{statusText}</span>
-        {logPath && <span className="tag log-active" title={logPath}><ScrollText size={11} />记录中</span>}
-        {broadcast && <span className="tag crumb-broadcast"><Radio size={11} />广播中</span>}
+        <strong>{session.tabName ?? session.host.name}</strong>
+        <span className="crumb-endpoint">{session.tabName ? session.host.name + ' · ' : ''}{sessionEndpoint(session)}</span>
+        <span className={`crumb-status ${statusTone}`} role="status">{statusText}</span>
       </div>
       <div className="toolbar-actions">
+        {logPath && <IconButton label="停止记录会话日志" className="log-active" onClick={() => void toggleLog()}>
+          <ScrollText size={15} /><span>记录中</span>
+        </IconButton>}
+        {broadcast && <IconButton label="停止输入广播" className="broadcast-mark" onClick={onBroadcast}><Radio size={15} /></IconButton>}
+        {remote && <IconButton label="浏览远程文件" onClick={() => onFiles()}><FolderOpen size={16} /></IconButton>}
         {remote && <PreviewPorts ref={ports} session={session} workspace={workspace} update={update}
           forwards={forwards} setForwards={setForwards} notify={notify} />}
         {!guest && !session.host.peripheral && <CommandBlocks ref={blocks} tracker={tracker}
@@ -547,18 +559,16 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
             }
             paste(text)
           }} />}
-        <IconButton label="终端 AI（Ctrl / ⌘ + Shift + I）" onClick={() => onAI(terminal.current?.getSelection() || undefined)}><Sparkles size={15} /></IconButton>
-        {!guest && !session.host.peripheral && <IconButton label="Shell 集成" onClick={() => showHooks(true)}><TerminalSquare size={15} /></IconButton>}
-        {!local && !session.host.peripheral && !guest && <IconButton label={broadcast ? '停止输入广播' : '广播输入'} disabled={!connected} aria-pressed={!!broadcast}
-          className={broadcast ? 'broadcast-mark' : ''} onClick={onBroadcast}><Radio size={16} /></IconButton>}
-        <IconButton label={splitOrder ? '继续分屏' : '分屏显示'} onClick={onToggleSplit}><Columns2 size={15} /></IconButton>
+        <IconButton label={`搜索终端 (${platform === 'darwin' ? '⌘F' : 'Ctrl+Shift+F'})`} aria-pressed={searchOpen} className="terminal-search-toggle" onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton>
         <span className="toolbar-divider" aria-hidden="true" />
-        <IconButton label={`搜索终端 (${platform === 'darwin' ? '⌘F' : 'Ctrl+Shift+F'})`} aria-pressed={searchOpen} className={searchOpen ? 'active' : ''} onClick={() => { if (searchOpen) closeSearch(); else setSearchOpen(true) }}><Search size={15} /></IconButton>
-        <IconButton label={`快捷命令 (${snippetShortcut})`} aria-pressed={snippetsOpen} className={snippetsOpen ? 'active' : ''} onClick={toggleSnippets}><Zap size={15} /></IconButton>
-        <IconButton label="命令历史与补全" disabled={!connected} onClick={() => { setFilter(''); showHistory(true) }}><History size={15} /></IconButton>
-        <IconButton label={logPath ? '停止记录会话日志' : '记录会话日志'} aria-pressed={!!logPath} className={logPath ? 'active' : ''} onClick={() => void toggleLog()}><ScrollText size={15} /></IconButton>
-        <IconButton label="清空终端" onClick={clearScreen}><Eraser size={15} /></IconButton>
-        {remote && <IconButton label="浏览远程文件" onClick={() => onFiles()}><FolderOpen size={16} /></IconButton>}
+        <IconButton label={splitOrder || zoomed ? '继续分屏' : '分屏显示'} onClick={onToggleSplit}><Columns2 size={15} /></IconButton>
+        {onToggleZoom && <IconButton label={zoomLabel} onClick={onToggleZoom} aria-pressed={zoomed}>
+          {zoomed ? <Minimize2 size={15} /> : <Maximize2 size={15} />}
+        </IconButton>}
+        <IconButton label="更多终端操作" aria-haspopup="menu" aria-expanded={toolbarMenu} onClick={event => {
+          const trigger = event.currentTarget, box = trigger.getBoundingClientRect()
+          setMenu(toolbarMenu ? null : { trigger, placement: 'bottom-end', x: box.right, y: box.bottom + 4 })
+        }}><Ellipsis size={16} /></IconButton>
       </div>
     </div>
     {launch && connected && <div className="tool-section launch-review">
@@ -613,7 +623,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       <IconButton label="下一个结果" onClick={() => find('next')}><ChevronDown size={14} /></IconButton>
       <IconButton label="关闭搜索" onClick={closeSearch}><X size={14} /></IconButton>
     </MotionSurface>}</Presence>
-    <div className="terminal-body" style={{ display: 'flex', flexDirection: 'column', flex: 1, minHeight: 0, backgroundColor: theme.background }}>
+    <div className="terminal-body">
       <div ref={container} className="terminal-container" onContextMenu={event => {
         event.preventDefault()
         if (settings.rightClickAction === 'paste') { void pasteFromClipboard(); return }
