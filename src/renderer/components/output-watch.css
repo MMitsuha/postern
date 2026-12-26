@@ -1,0 +1,16 @@
+.output-watch .watch-pattern {
+  font-family: var(--font-mono);
+}
+
+.output-watch input[type="number"] {
+  font-variant-numeric: tabular-nums;
+}
+
+.output-watch .watch-stop {
+  margin-inline-end: auto;
+  color: var(--text-secondary);
+}
+
+.output-watch .form-error {
+  color: var(--text-primary);
+}

@@ -443,6 +443,7 @@
 
 .file-authorize p {
   max-width: 280px;
+  overflow-wrap: anywhere;
   font-size: 12.5px;
   line-height: 1.6;
 }
@@ -825,6 +826,128 @@
   gap: 2px;
 }
 
+/* Paired browsing and transfer review */
+.file-actions .directory-linked {
+  color: var(--accent);
+  background: var(--accent-soft);
+}
+
+.directory-config {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+}
+
+.directory-verify,
+.directory-review-tools,
+.directory-job,
+.directory-item {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: var(--text-secondary);
+  font-size: 12.5px;
+}
+
+.directory-verify {
+  margin-bottom: 6px;
+  font-weight: 550;
+}
+
+.directory-job > div,
+.directory-item > span:first-of-type {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.directory-job p {
+  margin-block: 5px;
+  color: var(--text-muted);
+  font-family: var(--font-mono);
+}
+
+.directory-job + .directory-job {
+  border-top: 1px solid var(--border-subtle);
+  padding-top: 14px;
+}
+
+.directory-save {
+  margin-right: auto;
+}
+
+.directory-review-tools {
+  flex-wrap: wrap;
+  gap: 6px;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.directory-review-tools select {
+  width: auto;
+  height: 30px;
+  margin-right: 4px;
+  font-size: 12px;
+}
+
+.directory-review-tools .btn {
+  padding: 4px 7px;
+  font-size: 12px;
+  min-height: 28px;
+}
+
+.directory-review-tools .btn:first-of-type {
+  margin-left: auto;
+}
+
+.directory-rows {
+  max-height: min(42dvh, 410px);
+  overflow: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.directory-item {
+  padding: 10px 12px;
+  font-size: 12px;
+}
+
+.directory-item + .directory-item {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.directory-item:hover {
+  background: var(--bg-hover);
+}
+
+.directory-item strong {
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 550;
+  color: var(--text-primary);
+}
+
+.directory-item small {
+  display: block;
+  margin-top: 4px;
+  color: var(--text-muted);
+  font-size: 11px;
+  line-height: 1.55;
+}
+
+.directory-item b {
+  font-weight: 550;
+  color: var(--accent);
+}
+
+.directory-item[data-action="skip"] b {
+  color: var(--text-muted);
+}
+
+.directory-item[data-action="overwrite"] b {
+  color: var(--warning);
+}
+
 /* ==========================================================================
    Container & Viewport Responsive Queries
    ========================================================================== */
@@ -896,5 +1019,18 @@
 
   .file-permissions > div {
     grid-template-columns: 1fr repeat(3, auto);
+  }
+
+  .directory-config {
+    grid-template-columns: 1fr;
+  }
+
+  .directory-item {
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+
+  .directory-item span:first-of-type {
+    min-width: 70%;
   }
 }

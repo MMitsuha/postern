@@ -24,9 +24,10 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
       stream.on('data', data => stream.write(data))
       return
     }
-    if (destIP !== 'behind.test' || destPort !== 22) return reject()
+    const preview = destIP === '127.0.0.1' && destPort === Number(process.env.TEST_PREVIEW_PORT)
+    if (!preview && (destIP !== 'behind.test' || destPort !== 22)) return reject()
     const stream = accept()
-    const target = connect(server.address().port, '127.0.0.1')
+    const target = connect(preview ? destPort : server.address().port, '127.0.0.1')
     stream.on('error', () => target.destroy())
     target.on('error', () => stream.destroy())
     stream.pipe(target).pipe(stream)

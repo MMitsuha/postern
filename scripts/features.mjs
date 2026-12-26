@@ -590,8 +590,11 @@ try {
   const terminalEdge = { left: [0.08, 0.5], right: [0.92, 0.5], top: [0.5, 0.08], bottom: [0.5, 0.92] }
 
   async function dragTab(name, target, edge, capture = false) {
-    await sessionTab(name).evaluate(tab => Promise.all(tab.getAnimations().map(a => a.finished.catch(() => {}))))
-    const tab = await sessionTab(name).boundingBox()
+    const source = sessionTab(name)
+    // Wait for a stable, hit-testable tab after the previous split collapses.
+    await source.hover()
+    await source.evaluate(tab => Promise.all(tab.getAnimations().map(a => a.finished.catch(() => {}))))
+    const tab = await source.boundingBox()
     const pane = await target.boundingBox()
     assert.ok(tab && pane, 'The dragged tab and destination pane should be visible')
     const [x, y] = edge ? terminalEdge[edge] : [0.5, 0.5]
@@ -601,8 +604,8 @@ try {
     await page.mouse.down()
     try {
       // Begin the gesture inside the tab before crossing into another pane.
-      await page.mouse.move(startX + 12, startY, { steps: 3 })
-      await page.locator('.session-tab.dragging').waitFor({ state: 'attached' })
+      await page.mouse.move(startX + Math.min(24, tab.width / 3), startY, { steps: 6 })
+      await source.and(page.locator('.session-tab.dragging')).waitFor({ state: 'attached' })
       await page.mouse.move(destinationX, destinationY, { steps: 12 })
       await page.mouse.move(destinationX + 1, destinationY)
       if (edge) await target.locator(`.split-drop-preview[data-edge="${edge}"]`).waitFor()
@@ -796,6 +799,23 @@ try {
   await localFiles.getByRole('button', { name: '选择本地文件夹', exact: true }).click()
   await localFiles.getByRole('button', { name: 'local-only.txt', exact: true }).waitFor()
   await assert.rejects(listGranted('nested'), /重新选择本地文件夹/)
+  const directoryMenu = async name => {
+    await page.getByRole('button', { name: '目录工具', exact: true }).click()
+    await page.getByRole('menuitem', { name, exact: true }).click()
+  }
+  await directoryMenu('配对当前目录')
+  await page.locator('.directory-linked').waitFor()
+  await directoryMenu('比较目录与增量传输')
+  const comparison = page.getByRole('dialog')
+  await comparison.getByLabel('校验同大小文件的内容').check()
+  await comparison.getByRole('button', { name: '开始比较' }).click()
+  assert.equal(await comparison.getByRole('checkbox', { name: '选择 local-only.txt' }).isChecked(), true)
+  assert.equal(fileSystem.has('/ops/local-only.txt'), false)
+  await comparison.getByRole('button', { name: '关闭对话框' }).click()
+  await page.locator('dialog[open]').waitFor({ state: 'detached' })
+  await directoryMenu('解除目录配对')
+  await page.locator('.directory-linked').waitFor({ state: 'detached' })
+  console.log('PASS: verified directory review stays read-only before confirmation')
   await localFiles.getByRole('button', { name: '上传 local-only.txt', exact: true }).click()
   await remoteFiles.getByRole('button', { name: 'local-only.txt', exact: true }).waitFor()
   assert.equal(fileSystem.get('/ops/local-only.txt').toString(), 'authorized local file')
@@ -1086,6 +1106,9 @@ try {
   console.log('PASS: per-tab names and temporary zoom preserve all four transports and split ratios')
   console.log('PASS: nested four-pane split resized an independent branch and preserved live SSH sessions')
   await app.close(); app = undefined
+  const savedBounds = JSON.parse(await readFile(windowStateFile, 'utf8'))
+  assert.equal(savedBounds.width, bounds.width)
+  assert.equal(savedBounds.height, bounds.height)
   await until(() => clients.size === 0)
   page = await launch(true)
   assert.equal(await page.locator('.terminals.split[data-direction="rows"] .restored-pane:visible').count(), 4)

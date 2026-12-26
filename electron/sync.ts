@@ -41,6 +41,7 @@ async function request(endpoint: string, path: string, { body, token, signal, de
   } catch { throw new Error('无法连接同步服务器，请检查地址、证书和网络连接。') }
   if (!response.ok) {
     await response.body?.cancel()
+    if (path === '/v2/previews' && [404, 405].includes(response.status)) throw new Error('请升级同步服务以发送预览邀请。')
     if ((path.endsWith('/changes') || path === '/v2/info') && (response.status === 404 || response.status === 405)) throw new Unsupported()
     if (response.status === 429) throw new Error('请求过于频繁，请稍后再试。')
     if (path === '/v1/register') {
@@ -72,6 +73,11 @@ async function request(endpoint: string, path: string, { body, token, signal, de
     return JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch { throw new Error('同步服务器响应不完整、过大或格式无效。') }
   finally { await reader.cancel().catch(() => {}) }
+}
+
+export async function publishPreview(endpoint: string, token: string, invitation: { id: string; box: string; expiresAt: number }) {
+  const result = await request(endpoint, '/v2/previews', { body: { ...invitation, op: 'send' }, token })
+  if (!z.object({ id: z.literal(invitation.id) }).safeParse(result).success) throw new Error('同步服务没有确认预览邀请。')
 }
 
 export async function inspectSyncServer(endpoint: string): Promise<SyncServerInfo> {

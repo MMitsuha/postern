@@ -80,6 +80,23 @@ function mount(owner = session, initial: Forward[] = [], tunnels: Tunnel[] = [],
 const button = (name: string) => screen.getByRole('button', { name })
 
 describe('SSH preview controls', () => {
+  it('only sends an explicitly confirmed endpoint and duration, without opening a local listener', async () => {
+    const send = vi.spyOn(api, 'sendPreview').mockResolvedValue(Date.now() + 300_000)
+    const { ref, start, open, switchTo } = mount()
+    act(() => ref.current!.observe([link]))
+    fireEvent.click(button('预览端口'))
+    fireEvent.click(button('发送到手机'))
+    expect(send).not.toHaveBeenCalled()
+    fireEvent.change(screen.getByLabelText('邀请有效期'), { target: { value: '5' } })
+    fireEvent.click(button('发送邀请'))
+    await screen.findByText(/邀请已发送/)
+    expect(send).toHaveBeenCalledWith({ sessionId: 'a', host: '127.0.0.1', port: 5173, protocol: 'http', minutes: 5 })
+    expect(start).not.toHaveBeenCalled()
+    expect(open).not.toHaveBeenCalled()
+    switchTo({ ...session, host: { ...session.host, temporary: true } })
+    expect(screen.queryByRole('button', { name: '发送到手机' })).toBeNull()
+  })
+
   it('keeps discovery passive, bounded, deduplicated and free of credentials and URL suffixes', () => {
     const { ref, start, open } = mount()
     act(() => ref.current!.observe([link, 'http://127.0.0.1:5173/other', 'http://user@localhost:8111',

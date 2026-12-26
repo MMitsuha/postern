@@ -16,6 +16,7 @@ import {
   sendHtml
 } from './http'
 import { SyncNotifications } from './notifications'
+import { PreviewInbox } from './previews'
 import { SyncStore } from './store'
 import { errorView } from './views'
 import { createWebConsole } from './web'
@@ -41,6 +42,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
     auditMaxRows: config.auditMaxRows
   })
   const { accounts } = store
+  const previews = new PreviewInbox()
   const limiter = new AccountLimiter({ trustProxy: config.trustProxy })
   const notifications = new SyncNotifications(user => store.revision(user), {
     maxSubscribers: config.maxSubscribers,
@@ -70,6 +72,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
     if (closing) return
     try {
       const expiredSessions = accounts.pruneExpiredSessions()
+      previews.sweep()
       const sweptBuckets = limiter.sweep()
       if (expiredSessions > 0 || sweptBuckets > 0) {
         logger.debug('maintenance.sweep', { expiredSessions, sweptBuckets })
@@ -103,6 +106,12 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
     if (request.method !== 'POST') throw new RequestError(path.startsWith('/v') ? 405 : 404, '接口或请求方式无效。')
 
     switch (path) {
+      case '/v2/previews': {
+        authenticate()
+        const body = await readJson(request, 8192)
+        const actor = authenticate()
+        return send(response, 200, previews.run(actor, body, id => accounts.deviceActive(actor.user, id)))
+      }
       // Negotiate at the existing sign-in endpoint, without retrying passwords or registrations.
       case '/v2/team': {
         authenticate()

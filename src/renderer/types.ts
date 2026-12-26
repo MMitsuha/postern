@@ -1,4 +1,5 @@
 import type { Peripheral } from '../shared/integrations'
+import type { DirectoryPair } from '../shared/directory'
 import type { TeamTarget } from '../shared/team'
 import type { Host } from '../shared/schema'
 import type { LocalProfile } from '../shared/local-terminal'
@@ -10,6 +11,7 @@ export type Session = {
   shell?: import('../shared/shell').ShellStatus
   launch?: LaunchConfig
   projectPorts?: ProjectPort[]
+  directoryPair?: DirectoryPair
   id: string
   route?: Host[]
   tool?: Tool

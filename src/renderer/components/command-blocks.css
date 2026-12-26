@@ -108,3 +108,48 @@
 .block-actions .btn:last-child {
   margin-inline-start: auto;
 }
+
+.block-comparison {
+  gap: 16px;
+  padding-block: 18px;
+}
+
+.block-picker {
+  display: grid;
+  align-content: start;
+  gap: 10px;
+  min-width: 0;
+}
+
+.block-picker select {
+  text-overflow: ellipsis;
+}
+
+.block-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.block-comparison pre {
+  max-height: min(42dvh, 420px);
+}
+
+.block-comparison pre > span {
+  display: block;
+  padding-inline: 8px;
+  margin-inline: -8px;
+  border-inline-start: 2px solid transparent;
+  unicode-bidi: plaintext;
+}
+
+.block-comparison pre > .block-add {
+  background: var(--success-soft);
+  border-inline-start-color: var(--success);
+}
+
+.block-comparison pre > .block-remove {
+  background: var(--danger-soft);
+  border-inline-start-color: var(--danger);
+}

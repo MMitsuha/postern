@@ -1,4 +1,7 @@
 import { TeamClient } from './team-client'
+import { sendPreviewInvite } from './preview-invite'
+import { allowsMobilePreview, previewInviteRequest } from '../src/shared/preview-invite'
+import { matchesRoute } from '../src/shared/connection-route'
 import { Collaboration } from './collaboration'
 import { clientOp,teamOpen } from '../src/shared/team'
 import { AutoImport } from './auto-import'
@@ -15,7 +18,8 @@ import { AsyncLocalStorage } from 'node:async_hooks'
 import { join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { homedir, userInfo } from 'node:os'
-import { readFile, stat, writeFile } from 'node:fs/promises'
+import { renameSync, unlinkSync, writeFileSync } from 'node:fs'
+import { readFile, stat } from 'node:fs/promises'
 import { randomUUID } from 'node:crypto'
 import { z } from 'zod'
 import { atomicWriteFile } from './file-transfer'
@@ -44,7 +48,7 @@ import { editGroup } from '../src/shared/groups'
 import { groupSchema, tunnelSchema } from '../src/shared/schema'
 import { terminalInputLimit } from '../src/shared/terminal-input'
 import { hostSchema, snippetSchema, identitySchema, identityInputSchema, settingsSchema, connectSchema, forwardSchema } from '../src/shared/schema'
-import type { KnownHost, SessionEvent } from '../src/shared/api'
+import { outputAlerts, type KnownHost, type SessionEvent } from '../src/shared/api'
 
 declare const __POSTERN_UPDATE_URL__: string
 declare const __POSTERN_UPDATE_PUBLIC_KEY__: string
@@ -356,9 +360,21 @@ async function readWindowState(): Promise<WindowState> {
   } catch { return normalizeWindowState(undefined, displays, defaults) }
 }
 function saveWindowState(): void {
+  if (windowStateTimer) clearTimeout(windowStateTimer)
+  windowStateTimer = null
   if (!win || win.isDestroyed()) return
-  const bounds = win.getNormalBounds()
-  void writeFile(join(app.getPath('userData'), 'window-state.json'), JSON.stringify({ ...bounds, maximized: win.isMaximized() })).catch(error => logError('window state', error))
+  // Electron can quit immediately after the close handler. Publish the complete
+  // snapshot synchronously so a restart can never read a truncated JSON file.
+  const path = join(app.getPath('userData'), 'window-state.json')
+  const temporary = path + '.' + randomUUID() + '.tmp'
+  try {
+    const state = { ...win.getNormalBounds(), maximized: win.isMaximized() }
+    writeFileSync(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600 })
+    renameSync(temporary, path)
+  } catch (error) {
+    try { unlinkSync(temporary) } catch { /* The write may not have created a file. */ }
+    logError('window state', error)
+  }
 }
 function scheduleWindowStateSave(): void {
   if (windowStateTimer) clearTimeout(windowStateTimer)
@@ -416,13 +432,26 @@ function registerIpc(): void {
     }
     return schedule.configure(action)
   })
-  handle('terminal:done',z.object({id:idSchema,exit:z.number().int().optional()}),({id,exit})=>{
+  function terminalNotification(id: string, body: string) {
     const label=ssh.describe(id)?.name??local.describe(id)
     if(!label||!Notification.isSupported())return
-    const message=new Notification({title:'Postern · '+label,body:exit===undefined?'任务已完成':'任务已完成，退出码 '+exit})
+    const message=new Notification({title:'Postern · '+label,body})
     const target=requestingWindow()
     message.on('click',()=>{if(target&&!target.isDestroyed()){target.show();target.focus();target.webContents.send('app:command','focus:'+id)}})
     message.show()
+  }
+  handle('terminal:done',z.object({id:idSchema,exit:z.number().int().optional()}),({id,exit})=>{
+    terminalNotification(id, exit === undefined ? '任务已完成' : '任务已完成，退出码 ' + exit)
+  })
+  handle('terminal:alert', z.strictObject({sessionId: idSchema, kind: z.enum(['keyword','regex','quiet','resume'])}), ({sessionId,kind})=>{
+    terminalNotification(sessionId, outputAlerts[kind])
+  })
+  handle('preview:send', previewInviteRequest, input => {
+    const host = ssh.describe(input.sessionId)
+    if (!host || !ssh.canShare(input.sessionId) || !allowsMobilePreview(host) || !matchesRoute(host, [], store.workspace.hosts)) {
+      throw new Error('请连接已保存的个人直连主机后再发送预览。')
+    }
+    return sendPreviewInvite(store.teamSession(), host, input)
   })
   handle('tools:model',modelSchema,generateCommand)
   handle('tools:cloud',providerSchema,provider=>schedule.preview(provider))
@@ -577,7 +606,7 @@ function registerIpc(): void {
   })
   handle('edit:read',z.object({sessionId:idSchema,id:z.string().uuid()}),({sessionId,id})=>drafts.read(sessionId,id))
   handle('edit:close',z.string().uuid(),id=>drafts.close(id))
-  registerSftp(handle, requestingWindow, ssh, transfers)
+  registerSftp(handle, requestingWindow, ssh, transfers, privateKey)
   handle('forward:start', forwardSchema, input => ssh.startForward(input))
   handle('forward:preview', z.strictObject({
     sessionId: idSchema, remoteHost: z.enum(['127.0.0.1', '::1']), remotePort: z.number().int().min(1).max(65535)

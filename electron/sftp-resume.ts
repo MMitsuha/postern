@@ -126,7 +126,8 @@ export class DownloadCache {
     for (const key of this.pending.keys()) this.discard(key)
   }
 
-  async download(scope: string, sftp: SFTPWrapper, source: string, target: string, overwrite: boolean, options: TransferOptions) {
+  async download(scope: string, sftp: SFTPWrapper, source: string, target: string, overwrite: boolean, options: TransferOptions,
+    beforePublish?: () => Promise<void>) {
     const generation = this.generation
     const key = JSON.stringify([scope, source, target])
     const info = await remoteInfo(sftp, source)
@@ -159,6 +160,7 @@ export class DownloadCache {
       await downloadFile(sftp, source, target, {
         ...options, overwrite,
         stage: { path: active.path, file, offset: active.bytes, verify: async () => {
+          await beforePublish?.()
           if (revision(await remoteInfo(sftp, source)) !== active.revision) throw new Error('远程文件已变化，下载未保存。')
           await checkLocalDirectory(dirname(target))
           const local = await lstat(active.path)

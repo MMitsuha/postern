@@ -75,11 +75,11 @@ async function destinationInfo(to: SFTPWrapper | null, path: string) {
   }
 }
 
-type TreeOptions = TransferOptions & { transfers: Transfers; sessionId: string }
+type TreeOptions = TransferOptions & { transfers: Transfers; sessionId: string; verifyReview?: () => Promise<void> }
 
 async function copyFile(route: Route, source: string, path: string, existing: boolean, options: TreeOptions): Promise<void> {
   if (!route.to) {
-    await options.transfers.downloads.download(route.endpoint ?? options.sessionId, route.from, source, path, existing, options)
+    await options.transfers.downloads.download(route.endpoint ?? options.sessionId, route.from, source, path, existing, options, options.verifyReview)
     return
   }
   const write = async (target: string) => {
@@ -88,7 +88,8 @@ async function copyFile(route: Route, source: string, path: string, existing: bo
     } else {
       await checkLocalDirectory(dirname(source))
       if ((options.total ?? 0) >= 256 * 1024) {
-        await options.transfers.uploads.upload(route.endpoint ?? options.sessionId,route.to,source,path,target,options)
+        await options.transfers.uploads.upload(route.endpoint ?? options.sessionId, route.to, source, path, target, options,
+          existing ? undefined : options.verifyReview)
       } else await uploadFile(route.to, source, target, options)
     }
   }
@@ -97,11 +98,26 @@ async function copyFile(route: Route, source: string, path: string, existing: bo
   const original = await remoteInfo(to, path)
   await replaceRemote(to, path, original, write, async () => {
     await options.checkpoint?.()
+    await options.verifyReview?.()
     const current = await remoteInfo(to, path)
     if (current.mode !== original.mode || current.mtime !== original.mtime || current.size !== original.size ||
       current.uid !== original.uid || current.gid !== original.gid) {
       throw new Error('目标文件已变化，未覆盖。')
     }
+  })
+}
+
+// A reviewed selection is a fixed list of individual files. Never rescan a
+// selected directory here: a retry must not include new or excluded children.
+export async function transferReviewedFile(transfers: Transfers, sessionId: string, route: Exclude<Route, { direction: 'copy' }>,
+  file: { name: string; source: string; target: string; bytes: number; overwrite: boolean },
+  verify: (signal?: AbortSignal) => Promise<void>) {
+  await transfers.run(route.direction, sessionId, file.name, file.bytes, async options => {
+    await options.checkpoint?.()
+    const verifyReview = () => verify(options.signal)
+    await verifyReview()
+    options.signal?.throwIfAborted()
+    await copyFile(route, file.source, file.target, file.overwrite, { ...options, transfers, sessionId, verifyReview })
   })
 }
 

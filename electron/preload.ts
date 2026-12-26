@@ -1,8 +1,13 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { terminalInputLimit } from '../src/shared/terminal-input'
+import { directoryBridge } from './directory-bridge'
 import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
+  ...directoryBridge,
+  readRemoteChunk: (sessionId, path, offset) => ipcRenderer.invoke('sftp:read-chunk', { sessionId, path, offset }),
+  outputAlert: (sessionId, kind) => ipcRenderer.invoke('terminal:alert', { sessionId, kind }),
+  sendPreview: input => ipcRenderer.invoke('preview:send', input),
   taskDone:(id,exit)=>ipcRenderer.invoke('terminal:done',{id,exit}),
   team:action=>ipcRenderer.invoke('team:action',action),
   openTeam:input=>ipcRenderer.invoke('team:open',input),

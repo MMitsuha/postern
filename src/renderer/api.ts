@@ -23,6 +23,11 @@ let preview = initial()
 function save() { localStorage.setItem(storageKey, JSON.stringify(preview)); return structuredClone(preview) }
 function desktop(): never { throw new Error('请在 Postern 桌面应用中使用此功能。') }
 const browserAPI: PosternAPI = {
+  outputAlert: async () => desktop(), sendPreview: async () => desktop(), readRemoteChunk: async () => desktop(),
+  pairDirectories: async () => desktop(), authorizeDirectory: async () => desktop(),
+  compareDirectories: async () => desktop(), cancelDirectoryScan: async () => desktop(),
+  transferDirectory: async () => desktop(), directoryJobs: async () => desktop(),
+  saveDirectoryJob: async () => desktop(), removeDirectoryJob: async () => desktop(),
   taskDone:async()=>{},
   team:async()=>desktop(),openTeam:async()=>desktop(),stopSharing:async()=>desktop(),
   schedule:async()=>desktop(),readArchive:async()=>desktop(),applyCloud:async()=>desktop(),generateCommand:async()=>desktop(),inventory:async()=>desktop(),importCloud:async()=>desktop(),serialPorts:async()=>desktop(),openPeripheral:async()=>desktop(),

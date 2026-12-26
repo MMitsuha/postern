@@ -5,6 +5,7 @@ import 'package:local_auth/local_auth.dart';
 import 'package:material_ui/material_ui.dart';
 
 import 'dialogs.dart';
+import 'preview_session.dart';
 import 'team.dart';
 
 class AppLock extends StatefulWidget {
@@ -69,6 +70,7 @@ class AppLockState extends State<AppLock> with WidgetsBindingObserver {
 
   void lock() {
     if (!enabled || locked) return;
+    PreviewSession.stopAll();
     LiveLink.stopAll();
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
@@ -81,6 +83,7 @@ class AppLockState extends State<AppLock> with WidgetsBindingObserver {
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      PreviewSession.stopAll();
       LiveLink.stopAll();
     }
     if (!prompting &&

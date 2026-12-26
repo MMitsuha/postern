@@ -5,6 +5,9 @@ import 'package:material_ui/material_ui.dart';
 import 'connection.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
+import 'preview_inbox.dart';
+import 'snippet.dart';
+import 'snippet_form.dart';
 import 'tunnels.dart';
 import 'vault.dart';
 import 'workspace.dart';
@@ -13,7 +16,16 @@ class SessionTools extends StatefulWidget {
   final Vault vault;
   final Connection? connection;
   final Host host;
-  const SessionTools(this.connection, this.vault, this.host, {super.key});
+  final bool personal;
+  final bool Function()? bracketedPaste;
+  const SessionTools(
+    this.connection,
+    this.vault,
+    this.host, {
+    this.personal = false,
+    this.bracketedPaste,
+    super.key,
+  });
   @override
   State<SessionTools> createState() => _SessionToolsState();
 }
@@ -123,18 +135,33 @@ class _SessionToolsState extends State<SessionTools> {
   Future<void> use(Rule row) async {
     final route = row['route'];
     if (route == null) {
-      final text = (row['command'] as String).trimRight();
-      if (text.isEmpty ||
-          RegExp(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]').hasMatch(text)) {
-        setState(() => error = '命令为空或含控制字符。');
+      final command = row['command'] as String;
+      final template = hasSnippetVariables(command);
+      final text = template
+          ? await Navigator.push<String>(
+              context,
+              MaterialPageRoute(
+                builder: (_) => SnippetForm(
+                  name: row['name'],
+                  command: command,
+                  host: widget.host,
+                  canInsert: widget.connection != null,
+                  bracketedPaste: widget.bracketedPaste,
+                ),
+              ),
+            )
+          : normalizeSnippet(command);
+      if (text == null || !mounted || widget.connection == null) return;
+      final issue = snippetIssue(
+        text,
+        bracketedPaste: widget.bracketedPaste?.call() ?? false,
+      );
+      if (issue != null) {
+        setState(() => error = issue);
         return;
       }
-      if (await confirm(
-            context,
-            '插入到 ${widget.host.name}？',
-            '${widget.host.endpoint}\n\n$text\n\n多行命令可能被 Shell 立即执行。',
-            '插入',
-          ) &&
+      // SnippetForm confirms before returning so Cancel keeps the inputs.
+      if ((template || await confirmSnippet(context, widget.host, text)) &&
           mounted) {
         Navigator.pop(context, text);
       }
@@ -152,6 +179,14 @@ class _SessionToolsState extends State<SessionTools> {
   }
 
   Widget page(bool snippet) {
+    final inbox = snippet
+        ? null
+        : PreviewInbox.forSession(
+            widget.vault,
+            widget.host,
+            widget.connection,
+            personal: widget.personal,
+          );
     final doc = widget.vault.working?.document;
     final synced = List<Rule>.from(
       doc?[snippet ? 'snippets' : 'tunnels'] ?? [],
@@ -172,6 +207,12 @@ class _SessionToolsState extends State<SessionTools> {
     return ListView(
       padding: const EdgeInsets.all(12),
       children: [
+        if (inbox != null)
+          OutlinedButton.icon(
+            onPressed: busy ? null : () => run(() => inbox.open(context)),
+            icon: const Icon(Icons.devices),
+            label: const Text('接收电脑预览'),
+          ),
         if (!snippet)
           for (final t in widget.connection?.tunnels ?? const <Tunnel>[])
             ListTile(
@@ -212,8 +253,17 @@ class _SessionToolsState extends State<SessionTools> {
         for (final row in rows)
           ListTile(
             title: Text(row['name']),
-            leading: row['favorite'] == true ? const Icon(Icons.star) : null,
-            onTap: busy || widget.connection == null ? null : () => use(row),
+            leading: snippet && hasSnippetVariables(row['command'])
+                ? const Tooltip(message: '含参数', child: Icon(Icons.data_object))
+                : row['favorite'] == true
+                ? const Icon(Icons.star)
+                : null,
+            onTap:
+                busy ||
+                    (widget.connection == null &&
+                        !(snippet && hasSnippetVariables(row['command'])))
+                ? null
+                : () => use(row),
             subtitle: Text(
               '${local.contains(row) ? "本机" : "同步"} · ${snippet ? row["command"] : describeRoute(row["route"])}',
               maxLines: 3,
@@ -260,7 +310,8 @@ class _SessionToolsState extends State<SessionTools> {
           children: [
             if (widget.connection == null)
               const Text('可离线管理。请在已连接的终端中插入片段或启动转发。'),
-            if (busy) const LinearProgressIndicator(),
+            if (busy && ModalRoute.of(context)?.isCurrent == true)
+              const LinearProgressIndicator(),
             if (error.isNotEmpty) Text(error),
             Expanded(child: TabBarView(children: [page(true), page(false)])),
           ],
@@ -299,6 +350,8 @@ class _ToolEditorState extends State<ToolEditor> {
       decoration: InputDecoration(labelText: label),
       maxLines: lines,
       autocorrect: false,
+      smartDashesType: SmartDashesType.disabled,
+      smartQuotesType: SmartQuotesType.disabled,
       enableSuggestions: false,
       keyboardType: number ? TextInputType.number : TextInputType.multiline,
       onChanged: (v) => map[key] = number ? int.tryParse(v) : v,
@@ -361,6 +414,8 @@ class _ToolEditorState extends State<ToolEditor> {
         if (widget.snippet) ...[
           field(data, 'group', '分组（可选）'),
           field(data, 'command', '命令', lines: 6),
+          const Text('用 {{name}} 添加参数，或用 {{port:8080}} 设置默认值。同名参数只填写一次。'),
+          const SizedBox(height: 16),
         ] else ...[
           SwitchListTile(
             title: const Text('收藏规则'),

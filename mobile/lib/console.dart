@@ -13,8 +13,13 @@ import 'dialogs.dart';
 import 'files.dart';
 import 'hosts.dart';
 import 'session_tools.dart';
+import 'shortcut_editor.dart';
+import 'shortcut_layout.dart';
+import 'snippet.dart';
 import 'team.dart';
 import 'team_page.dart';
+import 'terminal_gestures.dart';
+import 'terminal_shortcuts.dart';
 import 'terminal_tools.dart';
 import 'theme.dart';
 import 'vault.dart';
@@ -46,21 +51,6 @@ const _obsidianTerminalTheme = TerminalTheme(
   searchHitBackgroundCurrent: Color(0xCCF59E0B),
   searchHitForeground: Color(0xFF0E1117),
 );
-
-const _devSymbols = <String>[
-  '|',
-  '~',
-  '/',
-  '-',
-  '_',
-  '&',
-  '>',
-  '<',
-  r'$',
-  '*',
-  "'",
-  '"',
-];
 
 class _StickyModifierHandler implements TerminalInputHandler {
   final VoidCallback onChanged;
@@ -110,10 +100,7 @@ class _StickyModifierHandler implements TerminalInputHandler {
       } else if (useCtrl) {
         result = String.fromCharCode(offset + 1);
       } else if (useAlt) {
-        result = String.fromCharCodes([
-          0x1b,
-          (event.shift ? 65 : 97) + offset,
-        ]);
+        result = String.fromCharCodes([0x1b, (event.shift ? 65 : 97) + offset]);
       }
     }
 
@@ -133,7 +120,9 @@ class _StickyModifierHandler implements TerminalInputHandler {
 class Console extends StatefulWidget {
   final List<Hop> route;
   final Vault vault;
-  final bool active, teamSession;
+  final bool active, teamSession, visible;
+  final String? alias;
+  final ShortcutPreferences? shortcuts;
   final VoidCallback home, close;
   const Console(
     this.route,
@@ -141,6 +130,9 @@ class Console extends StatefulWidget {
     super.key,
     required this.active,
     this.teamSession = false,
+    this.visible = true,
+    this.alias,
+    this.shortcuts,
     required this.home,
     required this.close,
   });
@@ -168,6 +160,19 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   List<Json> participants = [];
   List<String> history = [], hints = [];
   bool remember = false;
+  bool _skipHistory = false;
+  bool _toolsCollapsed = false;
+  double _pinchStart = 13;
+  late final shortcuts =
+      widget.shortcuts ??
+      ShortcutPreferences(
+        widget.vault,
+        ShortcutPreferences.keyFor(
+          widget.vault,
+          host,
+          team: widget.teamSession,
+        ),
+      );
   String prefix = '';
   String? cwd;
   bool pathsEnabled = false;
@@ -205,9 +210,8 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         (reason) {
           if (mounted && sharing != null) {
             setState(() => sharing = null);
-            ScaffoldMessenger.of(
-              context,
-            ).showSnackBar(SnackBar(content: Text(reason)));
+            ScaffoldMessenger.of(context)
+                .showSnackBar(SnackBar(content: Text(reason)));
           }
         },
       );
@@ -215,18 +219,17 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         link.stop();
         return;
       }
-      participants = List<Json>.from(
-        selection.group['members'],
-      ).where((m) => selection.guests.contains(m['key'])).toList();
+      participants = List<Json>.from(selection.group['members'])
+          .where((m) => selection.guests.contains(m['key']))
+          .toList();
       setState(() => sharing = link);
       link.cols = terminal.viewWidth;
       link.rows = terminal.viewHeight;
       await link.connect();
     } catch (_) {
       if (mounted) {
-        ScaffoldMessenger.of(
-          context,
-        ).showSnackBar(const SnackBar(content: Text('共享失败，请刷新团队或重新登录。')));
+        ScaffoldMessenger.of(context)
+            .showSnackBar(const SnackBar(content: Text('共享失败，请刷新团队或重新登录。')));
       }
     }
   }
@@ -253,7 +256,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     if (mounted && selected != null) await assistant(selected);
   }
 
-  String get historyKey =>
+  late final historyKey =
       'postern.history.${base64Url.encode(utf8.encode(jsonEncode([widget.vault.account?.workspaceId, host.key])))}';
 
   Future<void> readHistory() async {
@@ -261,7 +264,9 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
       final cached = await widget.vault.storage.read(key: historyKey);
       if (cached != null && mounted) {
         setState(() {
-          history = List<String>.from(jsonDecode(cached));
+          history = List<String>.from(jsonDecode(cached))
+              .where((command) => !hasSnippetVariables(command))
+              .toList();
           remember = true;
         });
       }
@@ -282,7 +287,8 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     prefix = text;
     final entries = widget.vault
         .items('snippets')
-        .map((s) => s['command'] as String);
+        .map((s) => s['command'] as String)
+        .where((command) => !hasSnippetVariables(command));
     final next = text.isEmpty ? <String>[] : complete(text, history, entries);
     if (next.isNotEmpty || hints.isNotEmpty) setState(() => hints = next);
     final current = connection;
@@ -306,7 +312,10 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   void record(String data) {
     if (data != '\r' && data != '\n') return;
     final cmd = line();
-    if (remember && cmd.isNotEmpty) {
+    if (!_skipHistory &&
+        remember &&
+        cmd.isNotEmpty &&
+        !hasSnippetVariables(cmd)) {
       history = {cmd, ...history}.take(300).toList();
       unawaited(
         widget.vault.storage
@@ -314,6 +323,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
             .catchError((_) {}),
       );
     }
+    _skipHistory = false;
     remotePaths.cancel();
     prefix = '';
     if (hints.isNotEmpty) setState(() => hints = []);
@@ -370,6 +380,8 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         remotePaths.cancel();
       }
     };
+    shortcuts.addListener(_modifiers.clear);
+    unawaited(shortcuts.load().catchError((_) {}));
     readHistory();
     connect();
   }
@@ -380,28 +392,55 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     if (widget.active && !oldWidget.active && connected) focus.requestFocus();
   }
 
+  Future<void> _editShortcuts() async {
+    final current = connection;
+    final refocus = focus.hasFocus;
+    await Navigator.push<void>(
+      context,
+      MaterialPageRoute(builder: (_) => ShortcutEditor(shortcuts, host.name)),
+    );
+    if (!mounted) return;
+    if (refocus && current == connection && widget.visible && connected) {
+      focus.requestFocus();
+    }
+  }
+
+  void _toggleTools() {
+    setState(() {
+      _toolsCollapsed = !_toolsCollapsed;
+      if (_toolsCollapsed) _modifiers.reset();
+    });
+  }
+
+  void _press(ShortcutKey shortcut) {
+    if (!connected || !widget.visible || sharing?.writable == false) return;
+    if (shortcut == ShortcutKey.ctrl) {
+      _modifiers.toggleCtrl();
+    } else if (shortcut == ShortcutKey.alt) {
+      _modifiers.toggleAlt();
+    } else if (shortcut.key case final key?) {
+      if (shortcut.control) _modifiers.clear();
+      terminal.keyInput(key, ctrl: shortcut.control);
+    } else {
+      _sendSymbol(shortcut.label);
+    }
+    if (widget.active) focus.requestFocus();
+  }
+
   void _adjustFontSize(double delta) {
     final next = (fontSize + delta).clamp(_minFontSize, _maxFontSize);
     if (next == fontSize) return;
     setState(() => fontSize = next);
   }
 
-  void _sendKey(TerminalKey key, {bool ctrl = false}) {
-    if (sharing?.writable == false) return;
-    if (ctrl) {
-      _modifiers.clear();
-      terminal.keyInput(key, ctrl: true);
-    } else {
-      terminal.keyInput(key);
-    }
-    if (widget.active) focus.requestFocus();
-  }
-
   void _sendSymbol(String symbol) {
-    if (sharing?.writable == false) return;
     if (_modifiers.ctrl) {
       if (symbol == '_' || symbol == '/') {
         terminal.textInput('\x1f');
+      } else if (RegExp(r'^[a-zA-Z]$').hasMatch(symbol)) {
+        terminal.textInput(
+          String.fromCharCode(symbol.toUpperCase().codeUnitAt(0) - 64),
+        );
       } else {
         terminal.textInput(symbol);
       }
@@ -412,7 +451,6 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     } else {
       terminal.textInput(symbol);
     }
-    if (widget.active) focus.requestFocus();
   }
 
   Future<bool> trust(Host host, String fingerprint) async {
@@ -499,6 +537,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
       terminal.onOutput = null;
       terminal.onResize = null;
       _modifiers.reset();
+      _skipHistory = false;
       current.close();
       setState(() {
         connected = false;
@@ -637,8 +676,15 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
       false;
 
   Future<void> paste() async {
+    final current = connection;
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
-    if (!mounted || text == null || text.isEmpty || !connected) return;
+    if (!mounted ||
+        text == null ||
+        text.isEmpty ||
+        !connected ||
+        current != connection) {
+      return;
+    }
     final c = PosternColors.of(context);
     final allowed = await showDialog<bool>(
       context: context,
@@ -673,7 +719,9 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (mounted && connected && allowed == true) terminal.paste(text);
+    if (mounted && connected && current == connection && allowed == true) {
+      terminal.paste(text);
+    }
   }
 
   @override
@@ -687,56 +735,10 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     remotePaths.cancel();
     terminalController.clearSelection();
     terminalController.dispose();
+    shortcuts.removeListener(_modifiers.clear);
+    if (widget.shortcuts == null) shortcuts.dispose();
     focus.dispose();
     super.dispose();
-  }
-
-  Widget _keyCap({
-    required String label,
-    required VoidCallback onTap,
-    bool active = false,
-    bool mono = false,
-    double minWidth = 42,
-    double height = 34,
-  }) {
-    const dark = PosternColors.dark;
-    return Padding(
-      padding: const EdgeInsets.only(right: 6),
-      child: Material(
-        color: active ? dark.accent : dark.elevated,
-        shape: RoundedRectangleBorder(
-          borderRadius: const BorderRadius.all(Radius.circular(7)),
-          side: BorderSide(color: active ? dark.accentHover : dark.border),
-        ),
-        child: InkWell(
-          onTap: onTap,
-          borderRadius: const BorderRadius.all(Radius.circular(7)),
-          splashColor: dark.accentSoft,
-          child: ConstrainedBox(
-            constraints: BoxConstraints(minWidth: minWidth, minHeight: height),
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 10),
-              child: Center(
-                child: Text(
-                  label,
-                  style: mono
-                      ? PosternTheme.monoStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w600,
-                          color: active ? dark.primaryFg : dark.textPrimary,
-                        )
-                      : TextStyle(
-                          fontSize: 12.5,
-                          fontWeight: FontWeight.w600,
-                          color: active ? dark.primaryFg : dark.textPrimary,
-                        ),
-                ),
-              ),
-            ),
-          ),
-        ),
-      ),
-    );
   }
 
   Widget _buildHintsBar() {
@@ -790,94 +792,16 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   }
 
   Widget _buildVirtualKeyboard() {
-    const dark = PosternColors.dark;
-    return Container(
-      decoration: BoxDecoration(
-        color: dark.rail,
-        border: Border(top: BorderSide(color: dark.border)),
-      ),
-      padding: const EdgeInsets.fromLTRB(8, 7, 8, 7),
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox(
-            height: 36,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                _keyCap(
-                  label: 'Ctrl',
-                  active: _modifiers.ctrl,
-                  onTap: () {
-                    _modifiers.toggleCtrl();
-                    if (widget.active) focus.requestFocus();
-                  },
-                ),
-                _keyCap(
-                  label: 'Alt',
-                  active: _modifiers.alt,
-                  onTap: () {
-                    _modifiers.toggleAlt();
-                    if (widget.active) focus.requestFocus();
-                  },
-                ),
-                _keyCap(
-                  label: 'Esc',
-                  onTap: () => _sendKey(TerminalKey.escape),
-                ),
-                _keyCap(
-                  label: 'Tab',
-                  onTap: () => _sendKey(TerminalKey.tab),
-                ),
-                _keyCap(
-                  label: 'Ctrl+C',
-                  onTap: () => _sendKey(TerminalKey.keyC, ctrl: true),
-                ),
-                _keyCap(
-                  label: '↑',
-                  minWidth: 38,
-                  onTap: () => _sendKey(TerminalKey.arrowUp),
-                ),
-                _keyCap(
-                  label: '↓',
-                  minWidth: 38,
-                  onTap: () => _sendKey(TerminalKey.arrowDown),
-                ),
-                _keyCap(
-                  label: '←',
-                  minWidth: 38,
-                  onTap: () => _sendKey(TerminalKey.arrowLeft),
-                ),
-                _keyCap(
-                  label: '→',
-                  minWidth: 38,
-                  onTap: () => _sendKey(TerminalKey.arrowRight),
-                ),
-                _keyCap(
-                  label: 'Enter',
-                  onTap: () => _sendKey(TerminalKey.enter),
-                ),
-              ],
-            ),
-          ),
-          const SizedBox(height: 6),
-          SizedBox(
-            height: 32,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              children: [
-                for (final symbol in _devSymbols)
-                  _keyCap(
-                    label: symbol,
-                    mono: true,
-                    minWidth: 34,
-                    height: 30,
-                    onTap: () => _sendSymbol(symbol),
-                  ),
-              ],
-            ),
-          ),
-        ],
+    return ValueListenableBuilder(
+      valueListenable: shortcuts,
+      builder: (_, layouts, _) => TerminalShortcuts(
+        key: ObjectKey(connection),
+        layouts: layouts,
+        ctrl: _modifiers.ctrl,
+        alt: _modifiers.alt,
+        enabled: widget.visible && connected && sharing?.writable != false,
+        onPress: _press,
+        onEdit: _editShortcuts,
       ),
     );
   }
@@ -995,86 +919,93 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
           icon: const Icon(Icons.arrow_back_rounded),
           onPressed: widget.home,
         ),
-        title: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(
-              children: [
-                Container(
-                  width: 7,
-                  height: 7,
-                  decoration: BoxDecoration(
-                    color: stateColor,
-                    shape: BoxShape.circle,
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Flexible(
-                  child: Text(
-                    host.name,
-                    maxLines: 1,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: dark.textPrimary,
-                      fontSize: 15,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 6),
-                Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 6,
-                    vertical: 1.5,
-                  ),
-                  decoration: BoxDecoration(
-                    color: stateBg,
-                    borderRadius: const BorderRadius.all(Radius.circular(999)),
-                  ),
-                  child: Text(
-                    stateLabel,
-                    style: TextStyle(
+        title: GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onDoubleTap: _toggleTools,
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(
+                children: [
+                  Container(
+                    width: 7,
+                    height: 7,
+                    decoration: BoxDecoration(
                       color: stateColor,
-                      fontSize: 10.5,
-                      fontWeight: FontWeight.w600,
+                      shape: BoxShape.circle,
                     ),
                   ),
-                ),
-              ],
-            ),
-            const SizedBox(height: 1),
-            Text(
-              host.endpoint,
-              maxLines: 1,
-              overflow: TextOverflow.ellipsis,
-              style: PosternTheme.monoStyle(
-                fontSize: 11.5,
-                color: dark.textMuted,
+                  const SizedBox(width: 6),
+                  Flexible(
+                    child: Text(
+                      widget.alias ?? host.name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: dark.textPrimary,
+                        fontSize: 15,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 6),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 6,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: stateBg,
+                      borderRadius: const BorderRadius.all(
+                        Radius.circular(999),
+                      ),
+                    ),
+                    child: Text(
+                      stateLabel,
+                      style: TextStyle(
+                        color: stateColor,
+                        fontSize: 10.5,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
               ),
-            ),
-          ],
+              const SizedBox(height: 1),
+              Text(
+                host.endpoint,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: PosternTheme.monoStyle(
+                  fontSize: 11.5,
+                  color: dark.textMuted,
+                ),
+              ),
+            ],
+          ),
         ),
         actions: [
-          IconButton(
-            tooltip: 'SFTP 文件',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.folder_open_rounded),
-            onPressed: !connected
-                ? null
-                : () {
-                    final client = connection!;
-                    Navigator.push(
-                      context,
-                      MaterialPageRoute<void>(
-                        builder: (_) => RemoteFiles(
-                          client,
-                          host.name,
-                          widget.vault.storage,
+          if (!_toolsCollapsed)
+            IconButton(
+              tooltip: 'SFTP 文件',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.folder_open_rounded),
+              onPressed: !connected
+                  ? null
+                  : () {
+                      final client = connection!;
+                      Navigator.push(
+                        context,
+                        MaterialPageRoute<void>(
+                          builder: (_) => RemoteFiles(
+                            client,
+                            host.name,
+                            widget.vault.storage,
+                          ),
                         ),
-                      ),
-                    );
-                  },
-          ),
+                      );
+                    },
+            ),
           PopupMenuButton<String>(
             tooltip: '会话操作',
             itemBuilder: (_) => [
@@ -1084,6 +1015,11 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                 child: const Text('命令片段与端口转发'),
               ),
               const PopupMenuItem(value: 'search', child: Text('搜索终端输出')),
+              const PopupMenuItem(value: 'shortcuts', child: Text('快捷键布局')),
+              PopupMenuItem(
+                value: 'toggle',
+                child: Text(_toolsCollapsed ? '展开工具栏' : '收起工具栏'),
+              ),
               if (!host.mosh)
                 PopupMenuItem(
                   value: 'paths',
@@ -1131,6 +1067,14 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                 widget.close();
                 return;
               }
+              if (value == 'shortcuts') {
+                await _editShortcuts();
+                return;
+              }
+              if (value == 'toggle') {
+                _toggleTools();
+                return;
+              }
               if (value == 'font_up') {
                 _adjustFontSize(1);
                 return;
@@ -1160,6 +1104,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                 return;
               }
               if (value == 'commands') {
+                final current = connection;
                 final cmd = await showDialog<String>(
                   context: context,
                   builder: (ctx) => SimpleDialog(
@@ -1184,7 +1129,12 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                     ],
                   ),
                 );
-                if (mounted && connected && cmd != null) terminal.paste(cmd);
+                if (mounted &&
+                    connected &&
+                    current == connection &&
+                    cmd != null) {
+                  terminal.paste(cmd);
+                }
                 return;
               }
               if (value == 'roam') {
@@ -1221,23 +1171,43 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
               final text = await Navigator.push<String>(
                 context,
                 MaterialPageRoute(
-                  builder: (_) => SessionTools(current, widget.vault, host),
+                  builder: (_) => SessionTools(
+                    current,
+                    widget.vault,
+                    host,
+                    personal: !widget.teamSession && sharing == null,
+                    bracketedPaste: () =>
+                        connected &&
+                        connection == current &&
+                        terminal.bracketedPasteMode,
+                  ),
                 ),
               );
-              if (mounted &&
+              if (context.mounted &&
                   connected &&
                   connection == current &&
+                  sharing?.writable != false &&
                   text != null) {
+                if (requiresMultilineConfirmation(text) &&
+                    !terminal.bracketedPasteMode) {
+                  ScaffoldMessenger.of(context).showSnackBar(
+                    const SnackBar(content: Text('终端已退出括号粘贴模式，未插入多行命令。')),
+                  );
+                  return;
+                }
+                // A rendered snippet may contain private parameter values.
+                _skipHistory = true;
                 terminal.paste(text);
               }
             },
           ),
-          IconButton(
-            tooltip: '粘贴',
-            visualDensity: VisualDensity.compact,
-            icon: const Icon(Icons.content_paste_rounded),
-            onPressed: connected ? paste : null,
-          ),
+          if (!_toolsCollapsed)
+            IconButton(
+              tooltip: '粘贴',
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.content_paste_rounded),
+              onPressed: connected ? paste : null,
+            ),
         ],
       ),
       body: SafeArea(
@@ -1253,13 +1223,27 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
             Expanded(
               child: Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
-                child: TerminalView(
-                  terminal,
-                  controller: terminalController,
-                  focusNode: focus,
-                  readOnly: !connected || sharing?.writable == false,
-                  theme: _obsidianTerminalTheme,
-                  textStyle: TerminalStyle(fontSize: fontSize),
+                child: RawGestureDetector(
+                  gestures: {
+                    TerminalPinch:
+                        GestureRecognizerFactoryWithHandlers<TerminalPinch>(
+                          TerminalPinch.new,
+                          (pinch) {
+                            pinch.onStart = () => _pinchStart = fontSize;
+                            pinch.onScale = (scale) => _adjustFontSize(
+                              (_pinchStart * scale).roundToDouble() - fontSize,
+                            );
+                          },
+                        ),
+                  },
+                  child: TerminalView(
+                    terminal,
+                    controller: terminalController,
+                    focusNode: focus,
+                    readOnly: !connected || sharing?.writable == false,
+                    theme: _obsidianTerminalTheme,
+                    textStyle: TerminalStyle(fontSize: fontSize),
+                  ),
                 ),
               ),
             ),
@@ -1315,8 +1299,10 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-            if (connected && hints.isNotEmpty) _buildHintsBar(),
-            if (connected) _buildVirtualKeyboard(),
+            if (connected && !_toolsCollapsed) ...[
+              if (hints.isNotEmpty) _buildHintsBar(),
+              _buildVirtualKeyboard(),
+            ],
           ],
         ),
       ),

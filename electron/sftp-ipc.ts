@@ -1,14 +1,19 @@
-import { dialog, type BrowserWindow } from 'electron'
+import { app, dialog, type BrowserWindow } from 'electron'
 import { realpath } from 'node:fs/promises'
 import { basename, dirname, isAbsolute, join, posix } from 'node:path'
 import { z } from 'zod'
 import { maxFileSelection } from '../src/shared/schema'
+import { directoryJobName, directoryOptionsSchema, directoryPairSchema, directoryPathSchema, maxDirectoryEntries } from '../src/shared/directory'
 import type { SSHService } from './ssh'
 import type { Transfers } from './transfers'
 import { safeDownloadName } from './download-paths'
 import { LocalFolders, localChild } from './sftp-local'
 import { chmod, maxTextBytes, readRemoteText, remoteInfo, saveRemoteText } from './sftp-remote'
 import { transferFiles, validRemoteName } from './sftp-transfer'
+import { DirectoryPlans, makeDirectoryPair } from './directory-plans'
+import { DirectoryJobs, directoryScope } from './directory-jobs'
+import { assertRemoteDirectory } from './directory-scan'
+import { registerRemotePreview } from './remote-preview'
 
 const idSchema = z.string().min(1).max(100)
 const remotePath = z.string().min(1).max(4096).refine(value => value.startsWith('/') && !value.includes('\0'))
@@ -24,8 +29,49 @@ async function canonicalParent(path: string) {
 
 type Register = <T>(channel: string, schema: z.ZodType<T>, action: (input: T) => unknown) => void
 
-export function registerSftp(handle: Register, window: () => BrowserWindow, ssh: SSHService, transfers: Transfers) {
+export function registerSftp(handle: Register, window: () => BrowserWindow, ssh: SSHService, transfers: Transfers, privateKey?: Buffer) {
   const folders = new LocalFolders()
+  registerRemotePreview(handle, ssh)
+  const plans = new DirectoryPlans(folders, transfers)
+  const jobs = new DirectoryJobs(join(app.getPath('userData'), 'directory-jobs.bin'), privateKey)
+  const pairInput = z.strictObject({ sessionId: idSchema, local, remote: directoryPathSchema })
+  const jobInput = pairInput.extend({ options: directoryOptionsSchema })
+  function scope(sessionId: string, requireSaved = false) {
+    const host = ssh.describe(sessionId)
+    if (!host) throw new Error('连接已关闭。')
+    if (requireSaved && 'temporary' in host) throw new Error('请连接已保存的主机后再使用传输任务。')
+    return directoryScope(host, ssh.transferScope(sessionId))
+  }
+  handle('sftp:pair', pairInput, async input =>
+    makeDirectoryPair(folders, await ssh.getSftp(input.sessionId), input.local, input.remote, scope(input.sessionId)))
+  handle('sftp:authorize-pair', z.strictObject({ sessionId: idSchema, pair: directoryPairSchema }), async ({ sessionId, pair }) => {
+    const sftp = await ssh.getSftp(sessionId)
+    if (scope(sessionId) !== pair.scope) throw new Error('主机、登录身份或连接线路已变化，请重新配对。')
+    await assertRemoteDirectory(sftp, pair.remote)
+    const result = await dialog.showOpenDialog(window(), {
+      title: '重新授权原文件夹 · ' + pair.local, properties: ['openDirectory']
+    })
+    if (result.canceled || !result.filePaths[0]) return null
+    if (await ssh.getSftp(sessionId) !== sftp || scope(sessionId) !== pair.scope) throw new Error('连接已变化，请重试。')
+    await assertRemoteDirectory(sftp, pair.remote)
+    return folders.choose(sftp, result.filePaths[0], pair.identity)
+  })
+  handle('sftp:compare', jobInput.extend({ scanId: idSchema }), async input => plans.compare(await ssh.getSftp(input.sessionId), input))
+  handle('sftp:cancel-scan', z.strictObject({ sessionId: idSchema, scanId: idSchema }), async input =>
+    plans.cancel(await ssh.getSftp(input.sessionId), input.scanId))
+  handle('sftp:transfer-directory', z.strictObject({
+    sessionId: idSchema, id: idSchema, overwrite: z.boolean(),
+    rows: z.array(z.number().int().min(0).max(maxDirectoryEntries - 1)).min(1).max(maxDirectoryEntries)
+  }), async input => plans.transfer(await ssh.getSftp(input.sessionId), ssh.transferScope(input.sessionId), input))
+  handle('sftp:jobs', z.strictObject({ sessionId: idSchema }), input => jobs.list(scope(input.sessionId, true)))
+  handle('sftp:save-job', jobInput.extend({ name: directoryJobName, id: idSchema.optional() }), async input => {
+    const sftp = await ssh.getSftp(input.sessionId)
+    const pair = await makeDirectoryPair(folders, sftp, input.local, input.remote, scope(input.sessionId, true))
+    if (await ssh.getSftp(input.sessionId) !== sftp || scope(input.sessionId, true) !== pair.scope) throw new Error('连接已变化，请重试。')
+    return jobs.save(input.name, pair, input.options, input.id)
+  })
+  handle('sftp:remove-job', z.strictObject({ sessionId: idSchema, id: idSchema }), input =>
+    jobs.remove(scope(input.sessionId, true), input.id))
   handle('sftp:home', idSchema, id => ssh.homeDirectory(id))
   handle('sftp:list', pathInput, async input => {
     const files = await ssh.listFiles(input.sessionId, input.path)

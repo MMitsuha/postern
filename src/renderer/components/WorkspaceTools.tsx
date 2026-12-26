@@ -16,7 +16,7 @@ import { sessionLabel, type Session } from '../types'
 import type { SplitLayout } from '../split-layout'
 import { api, errorMessage } from '../api'
 import {
-  captureLayout, maxLayoutLength, projectPortCount, restoreLayout, supportsProjectPorts,
+  captureLayout, maxLayoutLength, projectPortCount, restoreLayout, supportsProjectPorts, supportsDirectoryPair,
   type LaunchConfig, type ProjectPort
 } from '../session-layout'
 import { ProjectPortEditor } from './ProjectPortEditor'
@@ -59,6 +59,8 @@ export function Templates({
     [name, setName] = useState(''),
     [error, setError] = useState('')
   const portTabs = sessions.filter(supportsProjectPorts)
+  const paired = sessions.filter(s => s.directoryPair && supportsDirectoryPair(s))
+  const [included, setIncluded] = useState<string[]>([])
   const [ports, setPorts] = useState<Record<string, ProjectPort[]>>(() =>
     Object.fromEntries(portTabs.map(s => [s.id, s.projectPorts ?? []]))
   )
@@ -75,7 +77,8 @@ export function Templates({
     }
   }
   async function save() {
-    const layout = await captureLayout(sessions, workspace.hosts, active, split, launch, ports)
+    const pairs = Object.fromEntries(paired.filter(s => included.includes(s.id)).map(s => [s.id, s.directoryPair!]))
+    const layout = await captureLayout(sessions, workspace.hosts, active, split, launch, ports, pairs)
     if (!layout) {
       setError('请先打开已保存的主机或本地终端。')
       return
@@ -131,6 +134,17 @@ export function Templates({
               <Field label="启动命令"><input value={item.command} maxLength={2000} onChange={e=>patch({command:e.target.value})}/></Field>
             </section>
           })}
+        </details>}
+        {!!paired.length && <details>
+          <summary>目录配对 · {included.length}/{paired.length}</summary>
+          <p className="field-hint">只记住选中的目录。再次打开模板时，需重新选择原本地文件夹。</p>
+          {paired.map(s => <label key={s.id} className="check-label" style={{ overflowWrap: 'anywhere' }}>
+            <input type="checkbox" checked={included.includes(s.id)} onChange={e => {
+              const checked = e.target.checked
+              setIncluded(ids => checked ? [...ids, s.id] : ids.filter(id => id !== s.id))
+            }} />
+            标签 {sessions.indexOf(s) + 1} · {sessionLabel(s)} · {s.directoryPair!.local} ↔ {s.directoryPair!.remote}
+          </label>)}
         </details>}
         {portTabs.length > 0 && (
           <details>

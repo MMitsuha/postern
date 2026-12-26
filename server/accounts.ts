@@ -151,6 +151,11 @@ export class Accounts {
     }
   }
 
+  deviceActive(user: number, sessionId: string) {
+    return !!this.db.prepare(`SELECT 1 FROM sessions s JOIN session_details d USING (hash)
+      WHERE s.user = ? AND d.public_id = ? AND d.kind = 'desktop' AND s.expires > ?`).get(user, sessionId, Date.now())
+  }
+
   sessions(user: number, offset: number): SessionRow[] {
     return this.db.prepare(`SELECT public_id AS id, label, kind, expires, created, last_seen AS lastSeen, ip
       FROM sessions JOIN session_details USING (hash) WHERE user = ? AND expires > ?

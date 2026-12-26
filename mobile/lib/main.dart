@@ -10,7 +10,10 @@ import 'console.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
 import 'identities.dart';
+import 'preview_session.dart';
 import 'session_tools.dart';
+import 'shortcut_editor.dart';
+import 'shortcut_layout.dart';
 import 'sync_page.dart';
 import 'team.dart';
 import 'team_page.dart';
@@ -61,6 +64,105 @@ class _HostsPageState extends State<HostsPage> {
   final sessions = <List<Hop>>[];
   int active = 0;
   int pinned = 0;
+  final _aliases = <List<Hop>, String>{};
+  final _keyboards = <String, ShortcutPreferences>{};
+  final _tabScroll = ScrollController();
+  double? _barWidth;
+  PointerDownEvent? _swipe;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final width = MediaQuery.sizeOf(context).width;
+    if (width != _barWidth && active != 0) _revealActive();
+    _barWidth = width;
+  }
+
+  ShortcutPreferences _keyboard(Host host) {
+    final key = ShortcutPreferences.keyFor(vault, host);
+    return _keyboards.putIfAbsent(key, () => ShortcutPreferences(vault, key));
+  }
+
+  void _revealActive() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || active == 0) return;
+      final tab = GlobalObjectKey(sessions[active - 1]).currentContext;
+      if (tab != null) {
+        Scrollable.ensureVisible(tab, alignment: .5);
+      }
+    });
+  }
+
+  void _swipeEnd(PointerUpEvent event) {
+    final down = _swipe;
+    _swipe = null;
+    if (down == null ||
+        event.pointer != down.pointer ||
+        sessions.isEmpty ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    final delta = event.position - down.position;
+    if (delta.dx.abs() < 42 || delta.dx.abs() < delta.dy.abs() * 1.5) return;
+    // Leave deliberate, slow drags available to scroll through a long strip.
+    if (_tabScroll.hasClients &&
+        _tabScroll.position.maxScrollExtent > 0 &&
+        event.timeStamp - down.timeStamp > const Duration(milliseconds: 350)) {
+      return;
+    }
+    final direction = delta.dx < 0 ? 1 : -1;
+    if (active == 0) {
+      select(direction > 0 ? 1 : sessions.length);
+    } else {
+      select((active - 1 + direction) % sessions.length + 1);
+    }
+  }
+
+  Future<void> _rename(List<Hop> route) async {
+    var name = _aliases[route] ?? '';
+    final result = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        scrollable: true,
+        title: const Text('重命名会话'),
+        content: TextFormField(
+          initialValue: name,
+          autofocus: true,
+          maxLength: 48,
+          autocorrect: false,
+          inputFormatters: [
+            FilteringTextInputFormatter.deny(RegExp(r'[\x00-\x1f\x7f-\x9f]')),
+          ],
+          decoration: InputDecoration(
+            hintText: route.last.host.name,
+            helperText: '留空恢复主机名，仅本次会话有效',
+            helperMaxLines: 2,
+          ),
+          onChanged: (value) => name = value,
+          onFieldSubmitted: (value) => Navigator.pop(ctx, value.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(ctx),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.pop(ctx, name.trim()),
+            child: const Text('保存'),
+          ),
+        ],
+      ),
+    );
+    if (result == null || !mounted || !sessions.contains(route)) return;
+    setState(() {
+      if (result.isEmpty) {
+        _aliases.remove(route);
+      } else {
+        _aliases[route] = result;
+      }
+    });
+    _revealActive();
+  }
 
   void split() {
     if (sessions.length < 2 || active == 0) return;
@@ -70,12 +172,17 @@ class _HostsPageState extends State<HostsPage> {
   }
 
   void select(int index) {
+    if (index == active && active != 0) {
+      _revealActive();
+      return;
+    }
     FocusManager.instance.primaryFocus?.unfocus();
     setState(() {
       if (index == pinned) pinned = active;
       if (index == 0) pinned = 0;
       active = index;
     });
+    _revealActive();
   }
 
   Future<void> closeSession(List<Hop> route) async {
@@ -93,13 +200,30 @@ class _HostsPageState extends State<HostsPage> {
       final index = sessions.indexOf(route);
       if (index < 0) return;
       sessions.removeAt(index);
-      pinned = 0;
-      if (active > index) active--;
+      _aliases.remove(route);
+      final removed = index + 1;
+      if (pinned == removed) pinned = 0;
+      if (pinned > removed) pinned--;
+      if (active > removed || active > sessions.length) active--;
+      if (pinned == active) {
+        if (sessions.length < 2 || active == 0) {
+          pinned = 0;
+        } else {
+          active = active == 1 ? 2 : active - 1;
+        }
+      }
     });
+    _revealActive();
   }
 
   void closeAll() {
+    PreviewSession.stopAll();
     sessions.clear();
+    _aliases.clear();
+    for (final keyboard in _keyboards.values) {
+      keyboard.dispose();
+    }
+    _keyboards.clear();
     pinned = 0;
     active = 0;
   }
@@ -117,6 +241,8 @@ class _HostsPageState extends State<HostsPage> {
   @override
   void dispose() {
     vault.onAccountClosed = null;
+    closeAll();
+    _tabScroll.dispose();
     search.dispose();
     super.dispose();
   }
@@ -173,7 +299,8 @@ class _HostsPageState extends State<HostsPage> {
     if (!mounted) return;
     setState(() {
       if (before?.username != vault.account?.username ||
-          before?.endpoint != vault.account?.endpoint) {
+          before?.endpoint != vault.account?.endpoint ||
+          before?.workspaceId != vault.account?.workspaceId) {
         closeAll();
       }
       _resetFilters();
@@ -329,6 +456,13 @@ class _HostsPageState extends State<HostsPage> {
 
   Future<void> action(String action, Host h) async {
     switch (action) {
+      case 'shortcuts':
+        await Navigator.push<void>(
+          context,
+          MaterialPageRoute(
+            builder: (_) => ShortcutEditor(_keyboard(h), h.name),
+          ),
+        );
       case 'tools':
         await Navigator.push<void>(
           context,
@@ -469,6 +603,7 @@ class _HostsPageState extends State<HostsPage> {
           ),
           const PopupMenuItem(value: 'edit', child: Text('编辑')),
           const PopupMenuItem(value: 'tools', child: Text('片段与转发')),
+          const PopupMenuItem(value: 'shortcuts', child: Text('快捷键布局')),
           if (vault.pins.containsKey(h.pinKey))
             const PopupMenuItem(value: 'pin', child: Text('移除信任指纹')),
           PopupMenuItem(
@@ -652,61 +787,80 @@ class _HostsPageState extends State<HostsPage> {
           top: false,
           child: SizedBox(
             height: 54,
-            child: ListView(
-              scrollDirection: Axis.horizontal,
-              padding: const EdgeInsets.symmetric(horizontal: 8),
-              children: [
-                IconButton(
-                  tooltip: '主机列表',
-                  onPressed: () => select(0),
-                  icon: Icon(
-                    Icons.dns_outlined,
-                    color: active == 0
-                        ? barColors.accentText
-                        : barColors.textSecondary,
-                  ),
-                ),
-                if (MediaQuery.sizeOf(context).width >= 800 &&
-                    sessions.length >= 2 &&
-                    active > 0)
+            child: Listener(
+              behavior: HitTestBehavior.opaque,
+              onPointerDown: (event) => _swipe = _swipe == null ? event : null,
+              onPointerCancel: (_) => _swipe = null,
+              onPointerUp: _swipeEnd,
+              child: Row(
+                children: [
                   IconButton(
-                    tooltip: pinned == 0 ? '左右分屏' : '结束分屏',
-                    onPressed: split,
+                    tooltip: '主机列表',
+                    onPressed: () => select(0),
                     icon: Icon(
-                      pinned == 0
-                          ? Icons.vertical_split
-                          : Icons.close_fullscreen,
-                      color: pinned != 0
+                      Icons.dns_outlined,
+                      color: active == 0
                           ? barColors.accentText
                           : barColors.textSecondary,
                     ),
                   ),
-                for (final (index, route) in sessions.indexed)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Center(
-                      child: InputChip(
-                        selected: active == index + 1,
-                        showCheckmark: false,
-                        side: BorderSide(
-                          color: active == index + 1
-                              ? barColors.accentBorder
-                              : barColors.border,
-                        ),
-                        label: ConstrainedBox(
-                          constraints: const BoxConstraints(maxWidth: 140),
-                          child: Text(
-                            '${index + 1} · ${route.last.host.name}',
-                            overflow: TextOverflow.ellipsis,
-                          ),
-                        ),
-                        onSelected: (_) => select(index + 1),
-                        onDeleted: () => closeSession(route),
-                        deleteButtonTooltipMessage: '关闭会话',
+                  if (MediaQuery.sizeOf(context).width >= 800 &&
+                      sessions.length >= 2 &&
+                      active > 0)
+                    IconButton(
+                      tooltip: pinned == 0 ? '左右分屏' : '结束分屏',
+                      onPressed: split,
+                      icon: Icon(
+                        pinned == 0
+                            ? Icons.vertical_split
+                            : Icons.close_fullscreen,
+                        color: pinned != 0
+                            ? barColors.accentText
+                            : barColors.textSecondary,
+                      ),
+                    ),
+                  Expanded(
+                    child: SingleChildScrollView(
+                      controller: _tabScroll,
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 6),
+                      child: Row(
+                        children: [
+                          for (final (index, route) in sessions.indexed)
+                            Padding(
+                              key: GlobalObjectKey(route),
+                              padding: const EdgeInsets.only(right: 6),
+                              child: GestureDetector(
+                                onLongPress: () => _rename(route),
+                                child: InputChip(
+                                  selected: active == index + 1,
+                                  showCheckmark: false,
+                                  side: BorderSide(
+                                    color: active == index + 1
+                                        ? barColors.accentBorder
+                                        : barColors.border,
+                                  ),
+                                  label: ConstrainedBox(
+                                    constraints: const BoxConstraints(
+                                      maxWidth: 140,
+                                    ),
+                                    child: Text(
+                                      '${index + 1} · ${_aliases[route] ?? route.last.host.name}',
+                                      overflow: TextOverflow.ellipsis,
+                                    ),
+                                  ),
+                                  onSelected: (_) => select(index + 1),
+                                  onDeleted: () => closeSession(route),
+                                  deleteButtonTooltipMessage: '关闭会话',
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
                     ),
                   ),
-              ],
+                ],
+              ),
             ),
           ),
         ),
@@ -802,6 +956,11 @@ class _HostsPageState extends State<HostsPage> {
                               route,
                               vault,
                               active: active == index + 1,
+                              visible:
+                                  active == index + 1 ||
+                                  dual && pinned == index + 1,
+                              alias: _aliases[route],
+                              shortcuts: _keyboard(route.last.host),
                               home: () => select(0),
                               close: () => closeSession(route),
                             ),

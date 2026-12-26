@@ -7,6 +7,7 @@ import 'package:dart_mosh/dart_mosh.dart';
 
 import 'proxy.dart';
 import 'hosts.dart';
+import 'preview_session.dart';
 import 'tunnels.dart';
 
 class PinMismatch implements Exception {}
@@ -18,6 +19,8 @@ typedef Hop = ({Host host, String secret, String? privateKey});
 class Connection {
   final List<SSHClient> _clients = [];
   final List<SSHSocket> _sockets = [];
+  final _previews = <PreviewSession>{};
+  Host? _directHost;
   bool _closed = false;
   final _verified = <String>[];
   String get transferScope => jsonEncode(_verified);
@@ -89,9 +92,13 @@ class Connection {
       for (final hop in route) {
         await _connect(hop, pin(hop.host), allowed, confirm);
       }
-      return await _clients.last
+      final session = await _clients.last
           .shell(pty: const SSHPtyConfig(type: 'xterm-256color'))
           .timeout(const Duration(seconds: 15));
+      if (route.length == 1 && route.single.host.proxy == null) {
+        _directHost = route.single.host;
+      }
+      return session;
     } catch (_) {
       close();
       rethrow;
@@ -167,6 +174,39 @@ class Connection {
   }
 
   final tunnels = <Tunnel>[];
+  bool directSession(Host host) =>
+      !_closed &&
+      _clients.length == 1 &&
+      mosh == null &&
+      !host.mosh &&
+      host.proxy == null &&
+      host.proxyJumpId.isEmpty &&
+      _directHost?.id == host.id &&
+      _directHost?.key == host.key;
+
+  Future<PreviewSession> startPreview(
+    Host host,
+    Uri service,
+    DateTime expiresAt,
+    bool Function() current,
+  ) async {
+    bool valid() => directSession(host) && current();
+    if (!valid()) throw const FormatException('预览需要当前主机的 SSH 直连会话。');
+    final session = await PreviewSession.start(
+      _clients.single,
+      service,
+      expiresAt,
+      valid,
+    );
+    if (!session.active) {
+      session.stop();
+      throw const FormatException('预览已失效，请重新接收。');
+    }
+    _previews.add(session);
+    unawaited(session.done.then((_) => _previews.remove(session)));
+    return session;
+  }
+
   Future<void> startTunnel(String name, Rule route) async {
     if (_closed || _clients.isEmpty) throw StateError('会话已关闭');
     final tunnel = Tunnel(name, route);
@@ -190,6 +230,10 @@ class Connection {
   void close() {
     if (_closed) return;
     _closed = true;
+    for (final session in _previews) {
+      session.stop();
+    }
+    _previews.clear();
     unawaited(mosh?.close().catchError((_) {}));
     for (final t in tunnels) {
       unawaited(t.stop().catchError((_) {}));

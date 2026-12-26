@@ -1,0 +1,117 @@
+.modal-wide[open]:has(> .remote-preview) {
+  display: flex;
+  flex-direction: column;
+  width: 940px;
+}
+
+.modal-wide:has(> .remote-preview) .modal-head,
+.remote-preview > :not(pre) {
+  flex: none;
+}
+
+.modal-wide:has(> .remote-preview) .modal-head p {
+  max-height: 4.8em;
+  overflow: auto;
+}
+
+.remote-preview {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  gap: 12px;
+  padding: 16px 20px;
+  color: var(--text-muted);
+  font-size: 12px;
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-preview-toolbar,
+.remote-preview-footer,
+.remote-preview [role="search"],
+.remote-preview [role="group"],
+.remote-preview form,
+.remote-preview label,
+.remote-preview .form-error {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  min-width: 0;
+}
+
+.remote-preview-toolbar,
+.remote-preview-footer,
+.remote-preview .form-error {
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.remote-preview .btn,
+.remote-preview input,
+.remote-preview select {
+  width: auto;
+  min-height: 30px;
+  padding: 5px 9px;
+  font-size: 12px;
+}
+
+.remote-preview [aria-pressed="true"] {
+  border-color: var(--accent-border);
+  background: var(--accent-soft);
+  color: var(--accent-text);
+}
+
+.remote-preview form input {
+  width: 19ch;
+  font-family: var(--font-mono);
+}
+
+.remote-preview pre {
+  position: relative;
+  height: clamp(150px, 100dvh - 330px, 600px);
+  min-height: 104px;
+  margin: 0;
+  padding: 12px 14px;
+  overflow: auto;
+  overscroll-behavior: contain;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+  color: var(--text-primary);
+  font: 13px/1.65 var(--font-mono);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+  user-select: text;
+}
+
+.remote-preview mark {
+  color: var(--primary-fg);
+  background: var(--primary-bg);
+  border-radius: 2px;
+}
+
+.remote-preview-query {
+  position: relative;
+  flex: 1 1 144px;
+}
+
+.remote-preview-query svg {
+  position: absolute;
+  left: 10px;
+  pointer-events: none;
+}
+
+.remote-preview-query input {
+  width: 100%;
+  padding-left: 30px;
+}
+
+.remote-preview-range {
+  overflow-wrap: anywhere;
+}
+
+.remote-preview .form-error span {
+  min-width: 0;
+  flex: 1;
+}

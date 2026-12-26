@@ -103,6 +103,7 @@ Future<dynamic> _request(
       case 403:
         throw SyncError(path == '/v1/register' ? '服务器未开放注册。' : '无权执行此操作。');
       case 404:
+        if (path == '/v2/previews') throw const SyncError('请先升级同步服务以接收电脑预览。');
         if (path == '/v2/team') throw const SyncError('团队条目或版本已失效，请刷新。');
         throw const SyncError('找不到同步服务接口。');
       case 409:
@@ -139,6 +140,69 @@ Future<dynamic> _request(
 }
 
 typedef SyncResult = ({SyncAccount account, int conflicts});
+
+class PreviewInvite {
+  final String id, hostId, address, username, host, protocol;
+  final int sshPort, port;
+  final DateTime expiresAt;
+
+  const PreviewInvite({
+    required this.id,
+    required this.hostId,
+    required this.address,
+    required this.username,
+    required this.sshPort,
+    required this.host,
+    required this.port,
+    required this.protocol,
+    required this.expiresAt,
+  });
+
+  bool matches(Host target) =>
+      target.id == hostId &&
+      target.address == address &&
+      target.port == sshPort &&
+      target.username == username &&
+      target.proxyJumpId.isEmpty &&
+      target.proxy == null &&
+      !target.mosh;
+
+  static PreviewInvite? _read(Json envelope, Uint8List key, DateTime now) {
+    final payload = envelope['box'];
+    if (payload is! String || payload.length > 4096) return null;
+    final bytes = base64Decode(payload);
+    final data = _crypt(false, key, bytes.sublist(0, 12), bytes.sublist(12));
+    final doc = jsonDecode(utf8.decode(data)) as Json;
+    if (doc['version'] != 1 ||
+        doc['id'] != envelope['id'] ||
+        doc['expiresAt'] != envelope['expiresAt'] ||
+        !['127.0.0.1', '::1'].contains(doc['host']) ||
+        !['http', 'https'].contains(doc['protocol'])) {
+      return null;
+    }
+    final invite = PreviewInvite(
+      id: doc['id'],
+      hostId: doc['hostId'],
+      address: doc['address'],
+      username: doc['username'],
+      sshPort: doc['sshPort'],
+      host: doc['host'],
+      port: doc['port'],
+      protocol: doc['protocol'],
+      expiresAt: DateTime.fromMillisecondsSinceEpoch(
+        doc['expiresAt'],
+        isUtc: true,
+      ),
+    );
+    if (invite.port < 1 ||
+        invite.port > 65535 ||
+        !invite.expiresAt.isAfter(now) ||
+        invite.expiresAt.isAfter(now.add(const Duration(minutes: 31)))) {
+      return null;
+    }
+    return invite;
+  }
+}
 
 class SyncAccount {
   final String endpoint, username, device, _token;
@@ -253,6 +317,39 @@ class SyncAccount {
     } catch (_) {
       throw const SyncError('离线文件损坏或属于其他账号。');
     }
+  }
+
+  Future<List<PreviewInvite>> previewInvites() async {
+    if (workspaceId.isEmpty) throw const SyncError('请先登录加密工作区。');
+    final response = await _request(endpoint, '/v2/previews', {
+      'op': 'list',
+    }, token: _token);
+    if (response is! Json ||
+        response['items'] is! List ||
+        response['items'].length > 16) {
+      throw const SyncError('无法读取预览邀请，请升级同步服务。');
+    }
+    final key = Uint8List.fromList(
+      hash.Hmac(
+        hash.sha256,
+        _key,
+      ).convert(utf8.encode('postern/preview/v1/$workspaceId')).bytes,
+    );
+    final result = <PreviewInvite>[];
+    final now = DateTime.now().toUtc();
+    try {
+      for (final entry in response['items']) {
+        try {
+          final invite = PreviewInvite._read(entry, key, now);
+          if (invite != null) result.add(invite);
+        } catch (_) {
+          // A damaged or superseded invitation must not obscure other valid ones.
+        }
+      }
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+    return result;
   }
 
   Future<void> logout() async {

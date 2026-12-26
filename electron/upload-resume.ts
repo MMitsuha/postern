@@ -56,7 +56,8 @@ export class UploadCache {
     source: string,
     destination: string,
     publish: string,
-    options: TransferOptions
+    options: TransferOptions,
+    beforePublish?: () => Promise<void>
   ) {
     const file = await open(source, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK)
     try {
@@ -124,6 +125,7 @@ export class UploadCache {
           staged.size !== info.size
         )
           throw new Error('上传过程中源文件或临时文件发生变化。')
+        await beforePublish?.()
         options.signal?.throwIfAborted()
         await remoteAction((cb) => sftp.rename(path, publish, cb))
         this.index?.drop(key, path)

@@ -3,6 +3,7 @@ import { webcrypto } from 'node:crypto'
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { Templates } from '../src/renderer/components/WorkspaceTools'
+import { captureLayout, restoreLayout } from '../src/renderer/session-layout'
 import { localHost, type Session } from '../src/renderer/types'
 import type { Forward } from '../src/shared/api'
 import { createWorkspace } from '../src/shared/defaults'
@@ -35,6 +36,34 @@ function editor(sessions: Session[], forwards: Forward[] = [], tunnels: Tunnel[]
     return opened
   }
 }
+
+const pair = { local: 'web', remote: '/srv/dev', identity: 'a'.repeat(64), scope: 'b'.repeat(64) }
+
+it('only saves explicitly selected pairs with a named template and restores without a folder grant', async () => {
+  const open = editor([{ ...first, directoryPair: pair }, { ...second, directoryPair: pair, tool: 'files' }])
+  fireEvent.click(screen.getByText(/目录配对/))
+  const options = screen.getAllByRole('checkbox', { name: /web.*\/srv\/dev/ })
+  expect(options).toHaveLength(2)
+  fireEvent.click(options[1])
+  const sessions = await open()
+  expect(sessions[0].directoryPair).toBeUndefined()
+  expect(sessions[1].directoryPair).toEqual(pair)
+  const restart = await captureLayout(sessions, [host], sessions[1].id, null)
+  expect(restart).not.toMatch(/directoryPair|srv|rootId/)
+  const template = JSON.parse(localStorage.getItem('postern.templates.v1')!)[0].layout
+  expect((await restoreLayout(template, [{ ...host, address: 'changed.test' }])).sessions).toEqual([])
+  const invalid = JSON.parse(template)
+  invalid.tabs[1].directoryPair.rootId = 'stale'
+  expect((await restoreLayout(JSON.stringify(invalid), [host])).sessions).toEqual([])
+})
+
+it('rejects a directory pair for an unsupported or changed connection', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  for (const session of [{ ...first, host: localHost(local) }, { ...first, tool: 'forwards' as const },
+    { ...first, host: { ...host, username: 'other' } }, { ...first, host: { ...host, temporary: true as const } }]) {
+    await expect(captureLayout([session], [host], first.id, null, {}, {}, { first: pair })).rejects.toThrow()
+  }
+})
 
 it('allows per-tab named ports while preserving existing launches and excluding local and tool tabs', async () => {
   const launch = { cwd: '/srv/api', shell: 'Zsh' as const, command: 'npm run dev' }

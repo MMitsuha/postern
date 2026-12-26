@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Monitor, Moon, Pencil, Plus,
-  Radio, Search, Server, Settings2, SquareTerminal, Star, Sun, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey, Zap
+  Radio, Search, Server, Settings2, SquareTerminal, Star, Sun, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey, Zap, Bookmark, Bell
 } from 'lucide-react'
 import type { Workspace, Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
@@ -21,6 +21,9 @@ import { gatewayRoute, matchesRoute } from '../shared/connection-route'
 import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
 import { TerminalPane, type TerminalActions } from './components/TerminalPane'
+import { TerminalNavigation } from './components/TerminalNavigation'
+import type { NavigationRequest } from './terminal-navigation'
+import type { DirectoryPair } from '../shared/directory'
 import { quoteRemotePaths, remoteDragType, takeRemoteDrag, type FileTarget } from './terminal-files'
 import { duplicatePane, SplitSessionDialog, type SplitPair } from './components/SplitSessionDialog'
 import { canBroadcast, type Broadcast } from './broadcast'
@@ -145,6 +148,17 @@ export function App() {
   const [paletteOpen, setPaletteOpen] = useState(false), [notice, setNotice] = useState<Notice | null>(null)
   const searchRef = useRef<HTMLInputElement>(null), toastTimer = useRef<ReturnType<typeof setTimeout> | null>(null)
   const terminals = useRef(new Map<string, TerminalActions>())
+  const [navigation, setNavigation] = useState<NavigationRequest>()
+  const getNavigator = useCallback((id: string) => terminals.current.get(id)?.getNavigator(), [])
+  const closeNavigation = useCallback(() => setNavigation(undefined), [])
+  const commandPeers = useCallback(() => sessions.flatMap(s => {
+    const tracker = terminals.current.get(s.id)?.tracker
+    return tracker && s.status === 'connected' && !s.host.peripheral && s.host.team?.kind !== 'room'
+      ? [{ id: s.id, label: sessionLabel(s), tracker }] : []
+  }), [sessions])
+  useEffect(() => {
+    if (navigation && !sessions.some(s => s.id === navigation.sessionId)) closeNavigation()
+  }, [sessions, navigation, closeNavigation])
   const activeTerminalRef = useRef(false), savingAppearance = useRef(false)
   const notify = useCallback((message: string, type: 'success' | 'error' = 'success') => { setToast({ message, type }); if (toastTimer.current) clearTimeout(toastTimer.current); toastTimer.current = setTimeout(() => setToast(null), type === 'error' ? 9000 : 4000) }, [])
   useEffect(() => {
@@ -613,6 +627,10 @@ export function App() {
   const remoteSessions = useMemo(() => snippetSessions.filter(s => !s.host.local), [snippetSessions])
   const remoteSession = currentSession?.host.local || currentSession?.host.transport || currentSession?.host.peripheral || currentSession?.host.team?.kind==='room' ? undefined : currentSession
   const fileTerminal = remoteSession?.status === 'connected' && !remoteSession.tool ? remoteSession : undefined
+  const pairChanged = useCallback((pair: DirectoryPair | null) => {
+    setSessions(list => list.map(s => s.id === remoteSession?.id && s.attempt === remoteSession.attempt
+      ? { ...s, directoryPair: pair ?? undefined } : s))
+  }, [remoteSession?.id, remoteSession?.attempt])
   const target = fileRequest && fileTerminal?.id === fileRequest.id && fileTerminal.attempt === fileRequest.attempt
     ? fileRequest.target : undefined
   useEffect(() => {
@@ -680,10 +698,17 @@ export function App() {
     ...(sessions.length > 1 ? [{ id: 'close-others', label: '关闭其他会话', icon: <X size={14} />, onSelect: () => setBulkClose(sessions.filter(session => session.id !== tabMenu.session.id)) }] : []),
     { id: 'close-all', label: '关闭全部会话', icon: <X size={14} />, danger: true, onSelect: () => setBulkClose([...sessions]) }
   ] : []
+  const searchable = paletteOpen && sessions.find(s => getNavigator(s.id))
   const paletteItems: PaletteItem[] = paletteOpen ? [
     {id:'new-window',label:'新建窗口',group:'操作',icon:<PanelsTopLeft size={15}/>,run:()=>void api.newWindow()},
     { id: 'templates', label: '工作区模板', hint: '项目端口与启动配置', group: '操作', icon: <Columns2 size={15} />, run: () => setTemplates(true) },
     ...(focusedSession ? [{ id: 'rename-tab', label: '重命名标签', group: '当前会话', icon: <Pencil size={15} />, run: () => setRenamingId(focusedSession.id) }] : []),
+    ...(searchable ? [{ id: 'search-all', label: '搜索所有终端', hint: 'Search all terminals', group: '操作',
+      icon: <Search size={15} />, run: () => setNavigation({ mode: 'search', sessionId: searchable.id }) }] : []),
+    ...(focusedSession?.status === 'connected' && !focusedSession.tool ? [
+      { id: 'marks', label: '终端标记', hint: 'Bookmarks', group: '当前会话', icon: <Bookmark size={15} />, run: () => setNavigation({ mode: 'marks', sessionId: focusedSession.id }) },
+      { id: 'watch', label: '输出提醒', hint: 'Watch output', group: '当前会话', icon: <Bell size={15} />, run: () => terminals.current.get(focusedSession.id)?.openWatch() }
+    ] : []),
     ...(splitActive && !broadcasting && focusedSession?.status !== 'restored' ? [
       { id: 'zoom-pane', label: zoomed ? '还原分屏' : '放大窗格', group: '当前会话', icon: <Maximize2 size={15} />, run: () => toggleZoom(active) }
     ] : []),
@@ -860,7 +885,7 @@ export function App() {
             draggedSessionId={draggedSessionId} onSplitDrop={edge => dropOnTerminal(session, edge)}
             settings={{ ...workspace.settings, ...workspace.hosts.find(h => h.id === session.host.id)?.appearance }}
             workspace={workspace} update={setWorkspace} forwards={forwards} setForwards={setForwards}
-            notify={notify} onStatus={onStatus} registerActions={registerActions}
+            notify={notify} onStatus={onStatus} registerActions={registerActions} peers={commandPeers} onNavigate={setNavigation}
             broadcast={broadcast?.targets.some(s => s.id === session.id) ? broadcast : null}
             onBroadcast={() => toggleBroadcast(session.id)}
             onFocus={() => focusSession(session.id)} onToggleSplit={() => openSplit(session)}
@@ -878,6 +903,7 @@ export function App() {
           </div>}
           {tool === 'files' && remoteSession?.status === 'restored' ? <RestoredPane session={remoteSession} visible onReconnect={() => reconnect(remoteSession)} />
             : tool === 'files' ? <FilesPage sessions={remoteSessions} session={remoteSession} notify={notify} onConnect={showHosts}
+              pair={remoteSession?.directoryPair} onPairChange={pairChanged}
               target={target} onTargetHandled={fileHandled} onInsertPaths={fileTerminal ? insertPaths : undefined}
               onSplitDirectory={fileTerminal ? splitDirectory : undefined} />
               : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={onConnectTunnel} session={remoteSession} sessions={remoteSessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
@@ -940,6 +966,8 @@ export function App() {
     <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="多行命令在粘贴时可能立即执行，请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="form-body command-preview"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
     <Presence>{prompt && <KeyboardPromptDialog key={prompt.requestId} request={prompt} onClose={() => setPrompts(current => current.filter(item => item.requestId !== prompt.requestId))} />}</Presence>
     {paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
+    {navigation && <TerminalNavigation request={navigation} sessions={sessions} getNavigator={getNavigator}
+      focusSession={focusSession} notify={notify} onClose={closeNavigation} />}
     <Presence>{resumeGroup && <Modal title="批量重新连接" subtitle="仅连接已有身份、未使用跳板机、启动命令或 Agent 转发的会话。" onClose={() => setResumeGroup(null)}>
       <div className="form-body">
         <ul className="report-list">{resumeGroup.map(({ id, host }) => <li key={id}>{host.name} · {host.username}@{host.address}:{host.port}</li>)}</ul>

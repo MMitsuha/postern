@@ -1,4 +1,7 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react'
+import { OutputWatcher } from '../output-watch'
+import { OutputWatch } from './OutputWatch'
+import { navigationLocked, TerminalNavigator, type NavigationRequest } from '../terminal-navigation'
 import { Terminal } from '@xterm/xterm'
 import type { IDisposable } from '@xterm/xterm'
 import { FitAddon } from '@xterm/addon-fit'
@@ -6,13 +9,16 @@ import { SearchAddon, type ISearchOptions } from '@xterm/addon-search'
 import { ShellTracker } from '../shell-tracker'
 import { directoryCommand, argumentHints, pathRequest, pathHints, shellHooks, type ShellName, type ShellStatus } from '../../shared/shell'
 import { echoedCommand, safeCommand, suggestions } from '../../shared/commands'
-import { TerminalSquare, Ellipsis, History, Radio, Search, X, Eraser, RotateCw, FolderOpen, ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2, Zap, Maximize2, Minimize2, MessageSquare } from 'lucide-react'
+import {
+  Bell, Bookmark, SearchCode, TerminalSquare, Ellipsis, History, Radio, Search, X, Eraser, RotateCw, FolderOpen,
+  ScrollText, Copy, ClipboardPaste, TextSelect, ChevronUp, ChevronDown, Columns2, Zap, Maximize2, Minimize2, MessageSquare
+} from 'lucide-react'
 import '@xterm/xterm/css/xterm.css'
 import { api, errorMessage } from '../api'
 import { isUserInput, type Broadcast, type Paste } from '../broadcast'
 import { sessionEndpoint, sessionLabel, type Notify, type Session } from '../types'
 import type { Settings, Workspace } from '../../shared/schema'
-import type { Forward } from '../../shared/api'
+import { outputAlerts, type Forward } from '../../shared/api'
 import { terminalFonts } from '../../shared/terminal-fonts'
 import { isLightTerminalTheme, resolveTerminalTheme } from '../../shared/terminal-theme'
 import { normalizeSnippet } from '../snippet'
@@ -35,6 +41,9 @@ export type TerminalActions = {
   writable: boolean
   openPorts: () => void
   openBlocks: () => void
+  openWatch: () => void
+  getNavigator: () => TerminalNavigator | undefined
+  tracker: ShellTracker
   search: () => void
   toggleSnippets: () => void
   toggleLog: () => void
@@ -56,7 +65,7 @@ function beep(): void {
 }
 
 export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, platform, active, visible, settings,
-  workspace, update, forwards, setForwards, notify, onStatus, onReconnect, onFiles, registerActions, onFocus,
+  workspace, update, forwards, setForwards, notify, onStatus, onReconnect, onFiles, registerActions, onFocus, onNavigate, peers,
   onToggleSplit, splitOrder, zoomed, onToggleZoom, draggedSessionId, onSplitDrop }: {
   onShell: (id: string, status: ShellStatus) => void
   onAI: (selection?: string) => void
@@ -67,12 +76,15 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
   onStatus: (id: string, status: Session['status'], error?: string) => void
   onReconnect: (session: Session) => void; onFiles: (target?: FileTarget) => void
   registerActions: (id: string, actions: TerminalActions | null) => void
+  onNavigate: (request: NavigationRequest) => void
+  peers: () => Array<{id: string; label: string; tracker: ShellTracker}>
   onFocus: () => void; onToggleSplit: () => void; splitOrder?: number
   zoomed: boolean; onToggleZoom?: () => void
   draggedSessionId: string | null; onSplitDrop: (edge: SplitEdge) => void
 }) {
   const { snippets } = workspace
   const ports = useRef<PreviewPortsHandle>(null)
+  const navigation = useRef<TerminalNavigator | undefined>(undefined)
   const blocks = useRef<{ open(): void }>(null)
   const remote = !session.host.local && !session.host.transport && !session.host.peripheral && session.host.team?.kind !== 'room'
   const linkContext = useRef({ session, onFiles, remote })
@@ -94,8 +106,19 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
   const [sendNotifications,setNotifications]=useState(true)
   const shellCallback=useRef({onShell,onAI,sendNotifications})
   shellCallback.current={onShell,onAI,sendNotifications}
+  const [watchDraft, setWatchDraft] = useState<string>()
+  const [watcher] = useState(() => new OutputWatcher(kind => {
+    if (navigationLocked()) return
+    notify(sessionLabel(linkContext.current.session) + ' · ' + outputAlerts[kind])
+    if (!document.hasFocus() || !input.current.active) void api.outputAlert(session.id, kind).catch(() => {})
+  }))
+  const watchState = useSyncExternalStore(watcher.subscribe, () => watcher.snapshot)
+  useEffect(() => {
+    if (watchState.error && watchDraft === undefined && !navigationLocked()) notify(watchState.error, 'error')
+  }, [watchState.error, watchDraft, notify])
   const [tracker]=useState(()=>new ShellTracker((state,completed)=>{
     shellCallback.current.onShell(session.id,state)
+    if (completed) watcher.completed()
     if(completed && shellCallback.current.sendNotifications && (state.elapsed??0)>=5000){
       const label=state.exit===undefined?'任务已完成':'任务结束，退出码 '+state.exit
       if(!document.body.classList.contains('device-locked'))notify(sessionLabel(linkContext.current.session)+' · '+label)
@@ -202,11 +225,14 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     registerActions(session.id, {
       paste: insert, shell: shellKind, writable: session.status === 'connected' && access?.writable !== false,
       openPorts: () => ports.current?.open(), openBlocks: () => blocks.current?.open(),
+      getNavigator: () => navigation.current, openWatch: () => setWatchDraft(''), tracker,
       search: () => setSearchOpen(true), toggleSnippets, toggleLog
     })
     return () => registerActions(session.id, null)
   }, [registerActions, session.id, session.status, shellKind, access?.writable, logPath])
   function clearScreen() {
+    navigation.current?.clear()
+    watcher.clear()
     terminal.current?.clear()
     tracker.blocks.clear()
     terminal.current?.focus()
@@ -299,6 +325,8 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     terminal.current = term; fit.current = addon; searchAddon.current = search
     term.loadAddon(addon); term.loadAddon(search)
     term.open(container.current!); addon.fit()
+    const nav = new TerminalNavigator(term)
+    navigation.current = nav
     const resize = new ResizeObserver(() => { if (container.current?.offsetWidth&&!guest) addon.fit() })
     resize.observe(container.current!)
     let copiedTimer: ReturnType<typeof setTimeout> | null = null
@@ -316,12 +344,16 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       if ((event.type === 'closed' || event.type === 'error') && event.interrupted) queueRetry()
       if (event.type === 'ready') { if (event.logPath) setLogPath(event.logPath); retries.current = 0; setRetrying(0) }
       if (event.type === 'closed' || event.type === 'error') {
+        nav.clear()
+        watcher.clear()
+        setWatchDraft(undefined)
         previews?.reset()
         tracker.reset()
         ports.current?.reset()
         setPrefix('')
       }
       if (event.type === 'data') {
+        watcher.feed(event.data ?? '')
         previews?.mark()
         term.write(event.data ?? '')
       }
@@ -350,10 +382,14 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     disposables.push(term.onResize(({ cols, rows }) => api.resize(s.id, cols, rows)))
     disposables.push(term.onBell(() => { if (settingsRef.current.terminalBell) beep() }))
     disposables.push(term.onSelectionChange(() => {
-      setHasSelection(term.hasSelection())
-      if (!settingsRef.current.copyOnSelect || !term.hasSelection()) return
       if (copiedTimer) clearTimeout(copiedTimer)
-      copiedTimer = setTimeout(() => { const text = term.getSelection(); if (text) void navigator.clipboard.writeText(text).catch(() => {}) }, 150)
+      setHasSelection(term.hasSelection())
+      if (nav.selecting || navigationLocked() || !settingsRef.current.copyOnSelect || !term.hasSelection()) return
+      copiedTimer = setTimeout(() => {
+        if (nav.selecting || navigationLocked() || !settingsRef.current.copyOnSelect) return
+        const text = term.getSelection()
+        if (text) void navigator.clipboard.writeText(text).catch(() => {})
+      }, 150)
     }))
     disposables.push(term.registerLinkProvider(linkProvider(term,
       () => linkContext.current.remote && linkContext.current.session.status === 'connected' && term.buffer.active.type === 'normal',
@@ -404,6 +440,9 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       containerElement.removeEventListener('paste', onPasteCapture, true)
       if (copiedTimer) clearTimeout(copiedTimer)
       if (logPathRef.current) void api.stopSessionLog(s.id)
+      nav.dispose()
+      navigation.current = undefined
+      watcher.dispose()
       term.dispose(); terminal.current = null
       void api.disconnect(s.id)
     }
@@ -416,6 +455,9 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     const { host, id, password } = session
     setRetrying(0)
     tracker.reset()
+    navigation.current?.clear()
+    watcher.clear()
+    setWatchDraft(undefined)
     if (session.attempt) {
       term.write('\x1b[?1049l\x1b[0m\r\n')
       setPendingPaste(null)
@@ -510,7 +552,13 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
       { id: 'select-all', label: '全选', icon: <TextSelect size={14} />, onSelect: () => { terminal.current?.selectAll(); terminal.current?.focus() } }
     ]),
     { id: 'search', label: '查找', icon: <Search size={14} />, separatorBefore: !toolbarMenu, onSelect: () => setSearchOpen(true) },
-    { id: 'snippets', label: '快捷命令片段', icon: <Zap size={14} />, onSelect: toggleSnippets },
+    { id: 'search-all', label: hasSelection && !toolbarMenu ? '在所有终端中搜索选区' : '搜索所有终端', icon: <SearchCode size={14} />,
+      onSelect: () => onNavigate({ mode: 'search', sessionId: session.id, query: toolbarMenu ? undefined : terminal.current?.getSelection() }) },
+    { id: 'marks', label: '终端标记', icon: <Bookmark size={14} />, disabled: !connected || !navigation.current?.available,
+      onSelect: () => onNavigate({ mode: 'marks', sessionId: session.id }) },
+    { id: 'watch', label: watchState.rule ? '管理输出提醒' : '输出提醒', icon: <Bell size={14} />, disabled: !connected,
+      onSelect: () => setWatchDraft(toolbarMenu ? '' : terminal.current?.getSelection() ?? '') },
+    { id: 'snippets', label: '快捷命令片段', icon: <Zap size={14} />, separatorBefore: true, onSelect: toggleSnippets },
     { id: 'history', label: '命令历史与补全', icon: <History size={14} />, disabled: !connected, onSelect: () => { setFilter(''); showHistory(true) } },
     ...(!guest && !session.host.peripheral ? [
       { id: 'shell', label: 'Shell 集成', icon: <TerminalSquare size={14} />, onSelect: () => showHooks(true) }
@@ -551,6 +599,7 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
         {remote && <PreviewPorts ref={ports} session={session} workspace={workspace} update={update}
           forwards={forwards} setForwards={setForwards} notify={notify} />}
         {!guest && !session.host.peripheral && <CommandBlocks ref={blocks} tracker={tracker}
+          sessionId={session.id} peers={peers} onWatch={setWatchDraft}
           onAI={onAI} onSnippet={setSnippetDraft} notify={notify} disabled={!connected}
           onInsert={text => {
             if (!connected || access?.writable === false || broadcast) {
@@ -645,6 +694,8 @@ export function TerminalPane({ onShell, onAI, session, broadcast, onBroadcast, p
     {(session.status === 'error' || session.status === 'closed') && <div className="reconnect-bar"><span>{session.error || '会话已结束。'}</span>{!!retrying && <Button onClick={() => { retries.current = 0; setRetrying(0) }}>取消自动重连（{retrying}/3）</Button>}<Button onClick={() => onReconnect(session)}><RotateCw size={14} />{retryLabel}</Button></div>}
     {visible && draggedSessionId && <SplitDropTarget key={draggedSessionId} draggedSessionId={draggedSessionId} sameSession={draggedSessionId === session.id} onDrop={onSplitDrop} />}
     <Presence>{menu && <ContextMenu anchor={menu} label="终端操作" description={sessionEndpoint(session)} items={menuItems} onClose={() => setMenu(null)} />}</Presence>
+    {connected && watchDraft !== undefined && <OutputWatch watcher={watcher} running={!!session.shell?.running}
+      initialText={watchDraft} onClose={() => setWatchDraft(undefined)} />}
     <Presence>{confirmLog && <Modal title="开始记录会话日志？" subtitle="日志以明文保存完整终端输出，可能包含命令、路径或密码。文件只保存在本机，请妥善保管。" onClose={() => { setConfirmLog(false); terminal.current?.focus() }}><div className="modal-actions"><Button onClick={() => { setConfirmLog(false); terminal.current?.focus() }}>取消</Button><Button variant="primary" onClick={() => void startLogging()}>选择保存位置</Button></div></Modal>}</Presence>
     <Presence>{pendingPaste && <PasteDialog {...pendingPaste} source={session} onConfirm={confirmPaste}
       onClose={() => { setPendingPaste(null); terminal.current?.focus() }} />}</Presence>

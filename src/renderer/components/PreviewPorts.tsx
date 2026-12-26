@@ -1,5 +1,6 @@
 import { useImperativeHandle, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type Ref, type SetStateAction } from 'react'
-import { Copy, ExternalLink, Globe2, Pencil, Play, Plus, Square, Star } from 'lucide-react'
+import { Copy, ExternalLink, Globe2, Pencil, Play, Plus, Smartphone, Square, Star } from 'lucide-react'
+import { allowsMobilePreview, type PreviewInviteRequest } from '../../shared/preview-invite'
 import type { Forward } from '../../shared/api'
 import { matchesRoute } from '../../shared/connection-route'
 import type { Tunnel, Workspace } from '../../shared/schema'
@@ -80,6 +81,8 @@ export function PreviewPorts({ ref, session, workspace, update, forwards, setFor
   const [error, setError] = useState('')
   const [feedback, setFeedback] = useState('')
   const [editing, setEditing] = useState('')
+  const [sharing, setSharing] = useState('')
+  const [minutes, setMinutes] = useState<PreviewInviteRequest['minutes']>(15)
   const generation = useRef(0)
   const pendingUrl = useRef('')
   const observed = useRef(new Set<string>())
@@ -91,6 +94,7 @@ export function PreviewPorts({ ref, session, workspace, update, forwards, setFor
     setDialog(null)
     setRemember(false)
     setEditing('')
+    setSharing('')
     setError('')
     setFeedback('')
   }
@@ -240,6 +244,7 @@ export function PreviewPorts({ ref, session, workspace, update, forwards, setFor
   }
 
   const canSave = dialog === 'ports' && !session.host.temporary && matchesRoute(session.host, session.route, workspace.hosts)
+  const canShare = canSave && allowsMobilePreview(session.host)
   const hint = `${rows.length} 个端口，${pending.length} 个模板端口待启动`
   return <>
     <IconButton label="预览端口" disabled={!connected} onClick={open} aria-haspopup="dialog" aria-expanded={dialog === 'ports'} aria-description={hint}
@@ -297,7 +302,23 @@ export function PreviewPorts({ ref, session, workspace, update, forwards, setFor
               <div>远端 <code>{service.protocol}://{key}</code></div>
               {address && <div>本机 <code className="preview-address">{address}</code></div>}
             </div>
-            <div className="preview-actions">
+            {canShare && sharing === key ? <div className="preview-actions preview-invite">
+              <span>手机需用同一账号连接这台主机，在「端口转发」中接收预览。</span>
+              <select aria-label="邀请有效期" value={minutes} disabled={busy}
+                onChange={e => setMinutes(Number(e.target.value) as PreviewInviteRequest['minutes'])}>
+                {[5, 15, 30].map(n => <option value={n} key={n}>{n} 分钟</option>)}
+              </select>
+              <Button disabled={busy} onClick={() => setSharing('')}>取消</Button>
+              <Button disabled={busy} variant="primary" onClick={() => void perform(async current => {
+                const { host, port, protocol } = service
+                const expires = await api.sendPreview({ sessionId: session.id, host, port, protocol, minutes })
+                if (!current()) return
+                setSharing('')
+                setFeedback(`端口 ${port} 的邀请已发送，${new Date(expires).toLocaleTimeString()} 过期`)
+              })}>发送邀请</Button>
+            </div> : <div className="preview-actions">
+              {canShare && <IconButton label="发送到手机" disabled={busy}
+                onClick={() => { setSharing(key); setFeedback(''); setError('') }}><Smartphone size={16} /></IconButton>}
               {live && address ? <>
                 {canSave && <IconButton label={saved?.favorite ? '取消收藏' : '加入收藏'} aria-pressed={!!saved?.favorite}
                   disabled={busy} onClick={() => favorite(live, name, saved)}>
@@ -315,7 +336,7 @@ export function PreviewPorts({ ref, session, workspace, update, forwards, setFor
               </> : <Button disabled={busy} onClick={() => void perform(async current => { await start(service, current) })}>
                 <Play size={13} />启动
               </Button>}
-            </div>
+            </div>}
           </div>
         })}</div> : <p className="field-hint">终端输出的本机回环链接会显示在这里。也可以手动添加服务端口。</p>}
         <div className="modal-actions">

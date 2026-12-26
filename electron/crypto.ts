@@ -30,8 +30,12 @@ export function encryptedDocument(vault: string): SyncDocument {
 }
 
 export function sealWorkspace(document: SyncDocument, key: string): string {
+  return sealSyncPayload(document, Buffer.from(key, 'hex'))
+}
+
+export function sealSyncPayload(document: unknown, key: Buffer): string {
   const iv = randomBytes(12)
-  const cipher = createCipheriv('aes-256-gcm', Buffer.from(key, 'hex'), iv)
+  const cipher = createCipheriv('aes-256-gcm', key, iv)
   cipher.setAAD(syncContext)
   const contents = cipher.update(JSON.stringify(document), 'utf8')
   return Buffer.concat([iv, contents, cipher.final(), cipher.getAuthTag()]).toString('base64')

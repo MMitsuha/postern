@@ -6,6 +6,7 @@ import { localHost, type Session } from './types'
 import { profileIdSchema, type LocalProfile } from '../shared/local-terminal'
 import { paneIds, prunePanes, type SplitLayout, type SplitNode } from './split-layout'
 import { endpoint } from './preview'
+import { directoryPairSchema, type DirectoryPair } from '../shared/directory'
 
 type Layout = { sessions: Session[]; active?: string; split: SplitLayout | null }
 export const layoutKey = 'postern.session-layout.v1'
@@ -42,10 +43,15 @@ export function supportsProjectPorts({ host, tool }: Pick<Session, 'host' | 'too
   return !tool && !host.local && !host.temporary && !host.transport && !host.peripheral && !host.team && !host.sharedCredential
 }
 
+export function supportsDirectoryPair({ host, tool }: Pick<Session, 'host' | 'tool'>) {
+  return tool !== 'forwards' && supportsProjectPorts({ host })
+}
+
 const layoutFields = {
   tabs: z.array(z.union([z.strictObject({ local: profileIdSchema,launch:launchSchema.optional() }), z.strictObject({
     hostId: z.string().min(1).max(100), target: z.string().regex(/^[0-9a-f]{64}$/),
-    launch:launchSchema.optional(), tool: z.enum(['files', 'forwards']).optional(), projectPorts: projectPortsSchema.optional()
+    launch:launchSchema.optional(), tool: z.enum(['files', 'forwards']).optional(), projectPorts: projectPortsSchema.optional(),
+    directoryPair: directoryPairSchema.optional()
   })])).max(20),
   active: index.optional()
 }
@@ -100,13 +106,19 @@ async function signature(host: Host, byId: Map<string, Host>) {
 // Only named templates supply actions. Never infer them from the current sessions on restart.
 export async function captureLayout(
   sessions: Session[], hosts: Host[], active: string, split: SplitLayout | null,
-  launches: Record<string, LaunchConfig> = {}, projectPorts: Record<string, ProjectPort[]> = {}
+  launches: Record<string, LaunchConfig> = {}, projectPorts: Record<string, ProjectPort[]> = {},
+  pairs: Record<string, DirectoryPair> = {}
 ) {
   const byId = new Map(hosts.map(host => [host.id, host]))
   const entries = await Promise.all(sessions.map(async (session, index) => {
     const ports = projectPorts[session.id]
     const launch = launches[session.id]
-    const options: Pick<Session, 'launch' | 'projectPorts'> = {}
+    const options: Pick<Session, 'launch' | 'projectPorts' | 'directoryPair'> = {}
+    const pair = pairs[session.id]
+    if (pair) {
+      if (!supportsDirectoryPair(session)) throw new Error(`标签 ${index + 1} 不支持保存目录配对。`)
+      options.directoryPair = directoryPairSchema.parse(pair)
+    }
     if (launch && (launch.cwd || launch.command.trim())) options.launch = launchSchema.parse(launch)
     if (ports?.length) {
       if (!supportsProjectPorts(session)) throw new Error(`标签 ${index + 1} 无法设置项目端口，请选择已保存的 SSH 终端。`)
@@ -121,6 +133,7 @@ export async function captureLayout(
     if (session.host.local) return { id: session.id, tab: { local: session.host.local.id, ...options } }
     const host = byId.get(session.host.id)
     if (session.host.temporary || !host || !matchesRoute(session.host, session.route, hosts)) {
+      if (pair) throw new Error(`标签 ${index + 1} 的连接配置已变化，请重新配对目录。`)
       if (ports?.length) throw new Error(`标签 ${index + 1} 的连接配置已变化，请重新连接后保存项目端口。`)
       return
     }
@@ -166,8 +179,10 @@ export async function restoreLayout(text: string | null, hosts: Host[], profiles
     const host = byId.get(tab.hostId)
     if (!host || await signature(host, byId) !== tab.target) return
     if (tab.projectPorts && !supportsProjectPorts({ host, tool: tab.tool })) return
+    if (tab.directoryPair && !supportsDirectoryPair({ host, tool: tab.tool })) return
+    const pair = tab.directoryPair ? { directoryPair: tab.directoryPair } : {}
     const ports = tab.projectPorts ? { projectPorts: tab.projectPorts } : {}
-    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool,...launch,...ports,status: 'restored' }
+    return { id: crypto.randomUUID(), host, route: gatewayRoute(host, hosts), tool: tab.tool,...launch,...ports,...pair,status: 'restored' }
   }))
   const sessions = rows.filter(item => item !== undefined)
   const tokens = saved.version === 2 ? saved.split : saved.split && [

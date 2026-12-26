@@ -125,6 +125,19 @@ try {
   await authenticate(a.page, endpoint, 'register')
   await a.page.getByText(/上次同步.*版本 1/).waitFor()
 
+  const invitation = await a.page.evaluate(async () => {
+    const api = window.postern
+    const sessionId = crypto.randomUUID()
+    await api.connect({ hostId: 'key-host', sessionId, cols: 80, rows: 24 })
+    try {
+      const expiry = await api.sendPreview({ sessionId, host: '127.0.0.1', port: 5173, protocol: 'http', minutes: 5 })
+      return { expiry, revision: (await api.syncStatus()).revision }
+    } finally { await api.disconnect(sessionId) }
+  })
+  assert.ok(invitation.expiry > Date.now() && invitation.expiry <= Date.now() + 300_000)
+  assert.equal(invitation.revision, 1)
+  console.log('PASS: a live saved session sends a short preview through the desktop bridge without a vault revision')
+
   const b = await desktop(profileB, false)
   assert.equal(await b.page.evaluate(async () => (await window.postern.initialize()).workspace.hosts.length), 0)
   await authenticate(b.page, endpoint, 'login')

@@ -50,7 +50,12 @@ console.log(server.address().port)
 try {
   for await (const command of createInterface({ input: process.stdin })) {
     if (command === 'stop') break
-    if(command==='mobile'){
+    if (command === 'preview') {
+      const { sendPreviewInvite } = await import('../../electron/preview-invite.ts')
+      const session = await store.accounts.login('tester',password,{kind:'desktop',label:'Mac'})
+      await sendPreviewInvite({ endpoint: 'http://127.0.0.1:' + server.address().port, token: session.token, workspace: workspaceId, key },
+        host, { host: '127.0.0.1', port: 5173, protocol: 'http', minutes: 5 })
+    } else if(command==='mobile'){
       const {workspace_id}=store.db.prepare('SELECT workspace_id FROM users WHERE id=2').get()
       const remoteKey=await deriveSyncKey('device-passphrase',workspace_id)
       const doc=openWorkspace(store.pull(2,0).document,remoteKey)

@@ -1,4 +1,5 @@
 import type { Candidate,ModelInput,Peripheral,Provider } from './integrations'
+import type { DirectoryAPI } from './directory'
 import type { ConnectInput, ForwardInput, Group, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
 import type { SyncServerInfo } from './sync-protocol'
 import type { Tunnel } from './schema'
@@ -51,7 +52,14 @@ export type SyncEvent = ({ type: 'synced' } & SyncOutcome)
   | { type: 'switched'; status: SyncStatus; workspace: Workspace }
   | { type: 'error'; status: SyncStatus; error: string }
 export type LockStatus = { enabled: boolean; locked: boolean; available: boolean; biometric: boolean; minutes: number }
-export interface PosternAPI {
+export const outputAlerts = {
+  keyword: '检测到关键词', regex: '检测到匹配的输出', quiet: '终端已停止输出', resume: '终端已恢复输出'
+}
+export type OutputAlert = keyof typeof outputAlerts
+export interface PosternAPI extends DirectoryAPI {
+  readRemoteChunk(sessionId: string, path: string, offset: number | 'tail'): Promise<import('./remote-preview').PreviewChunk>
+  outputAlert(sessionId: string, kind: OutputAlert): Promise<void>
+  sendPreview(input: import('./preview-invite').PreviewInviteRequest): Promise<number>
   taskDone(id:string,exit?:number):Promise<void>
   team(action:import('./team').TeamAction):Promise<import('./team').TeamResult>
   openTeam(input:import('./team').TeamOpen):Promise<void>

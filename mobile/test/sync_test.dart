@@ -395,6 +395,8 @@ void main() {
       await mobile.changeItem('tunnels', 'port', null);
       expect(mobile.items('snippets'), isEmpty);
       expect(mobile.items('tunnels'), isEmpty);
+      await command('preview');
+      expect(await mobile.account!.previewInvites(), isEmpty);
       await mobile.logout();
       final vault = Vault();
       final standalone = Host.fromMap({
@@ -418,6 +420,20 @@ void main() {
       expect(vault.hosts, hasLength(2));
       final a = vault.hosts.first;
       final b = vault.hosts.last;
+      final invitations = await vault.account!.previewInvites();
+      expect(invitations, hasLength(1));
+      final invite = invitations.single;
+      expect(invite.matches(a), isTrue);
+      expect(invite.matches(b), isFalse);
+      expect(
+        invite.matches(Host.fromMap({...a.toMap(), 'port': 2022})),
+        isFalse,
+      );
+      expect(invite.port, 5173);
+      expect(invite.protocol, 'http');
+      expect(invite.host, '127.0.0.1');
+      expect(invite.expiresAt.isAfter(DateTime.now()), isTrue);
+      expect(vault.account!.revision, 1);
       expect(vault.route(b), [a, b]);
       expect(vault.credential(a)?.login.secret, 'ssh-only-secret');
       expect(vault.credential(b)?.login, (

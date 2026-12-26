@@ -18,14 +18,10 @@ String describeRoute(Rule route) {
   }
 }
 
-class Tunnel {
-  final String name;
-  final Rule route;
+class _Forwarding {
   final _sockets = <Socket>{};
   final _channels = <SSHForwardChannel>{};
-  Future<void> Function()? _stop;
   bool stopped = false;
-  Tunnel(this.name, this.route);
 
   Future<void> _bridge(
     Future<Socket> local,
@@ -36,10 +32,12 @@ class Tunnel {
     try {
       await Future.wait([
         local.then((s) {
+          if (stopped) return s.destroy();
           socket = s;
           _sockets.add(s);
         }),
         remote.then((c) {
+          if (stopped) return c.destroy();
           channel = c;
           _channels.add(c);
         }),
@@ -59,6 +57,66 @@ class Tunnel {
       _channels.remove(channel);
     }
   }
+
+  void _closeChannels() {
+    stopped = true;
+    for (final s in _sockets.toList()) {
+      s.destroy();
+    }
+    for (final c in _channels.toList()) {
+      c.destroy();
+    }
+  }
+}
+
+// HttpClient and SecureSocket need a real Socket. Pair two loopback sockets
+// locally and close the one-use listener before connecting the SSH channel.
+// There is no raw forwarding port available to other apps.
+class PreviewTunnel extends _Forwarding {
+  final SSHClient _client;
+  final String _host;
+  final int _port;
+
+  PreviewTunnel(this._client, this._host, this._port) {
+    if (!['127.0.0.1', '::1'].contains(_host) || _port < 1 || _port > 65535) {
+      throw const FormatException('预览目标必须是回环地址和有效端口。');
+    }
+  }
+
+  Future<Socket> connect() async {
+    if (stopped) throw StateError('预览已停止');
+    final address = InternetAddress.loopbackIPv4;
+    final listener = await ServerSocket.bind(address, 0);
+    Socket? socket;
+    try {
+      socket = await Socket.connect(address, listener.port);
+      final peer = await listener.first;
+      if (stopped ||
+          peer.remotePort != socket.port ||
+          peer.remoteAddress != address) {
+        peer.destroy();
+        throw StateError('预览连接已失效');
+      }
+      unawaited(
+        _bridge(Future.value(peer), _client.forwardLocal(_host, _port)),
+      );
+      return socket;
+    } catch (_) {
+      socket?.destroy();
+      rethrow;
+    } finally {
+      await listener.close();
+    }
+  }
+
+  void stop() => _closeChannels();
+}
+
+class Tunnel extends _Forwarding {
+  final String name;
+  final Rule route;
+  Future<void> Function()? _stop;
+  Tunnel(this.name, this.route);
 
   Future<void> start(SSHClient client) async {
     final kind = route['kind'];
@@ -132,13 +190,7 @@ class Tunnel {
 
   Future<void> stop() async {
     if (stopped) return;
-    stopped = true;
-    for (final s in _sockets.toList()) {
-      s.destroy();
-    }
-    for (final c in _channels.toList()) {
-      c.destroy();
-    }
+    _closeChannels();
     await _stop?.call();
   }
 }
