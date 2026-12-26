@@ -2,7 +2,7 @@ ARG NODE_VERSION=24.23.0
 # Base image is overridable: when Docker Hub direct access is unavailable,
 # CI passes a mirror registry reference (SYNC_NODE_IMAGE in .gitlab-ci.yml).
 ARG BASE_IMAGE=node:${NODE_VERSION}-bookworm-slim
-FROM ${BASE_IMAGE} AS build
+FROM --platform=$BUILDPLATFORM ${BASE_IMAGE} AS build
 WORKDIR /build
 COPY server/package.json server/package-lock.json ./
 RUN npm ci --ignore-scripts --no-audit --no-fund
