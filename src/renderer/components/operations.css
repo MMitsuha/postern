@@ -30,9 +30,7 @@
   color: var(--danger);
 }
 
-/* --------------------------------------------------------------------------
-   Enhanced terminal search
-   -------------------------------------------------------------------------- */
+/* Terminal search */
 
 .terminal-pane .terminal-search {
   z-index: 7;
@@ -106,9 +104,7 @@
   color: var(--danger);
 }
 
-/* --------------------------------------------------------------------------
-   Terminal body & in-terminal Quick Snippets drawer
-   -------------------------------------------------------------------------- */
+/* Snippets */
 
 .terminal-pane > .terminal-body {
   position: relative;
@@ -156,30 +152,11 @@
   border-bottom: 1px solid var(--border-subtle);
 }
 
-.terminal-snippets-title {
-  display: inline-flex;
-  align-items: center;
-  gap: 7px;
+.terminal-snippets-head > strong {
   margin-right: auto;
   color: var(--text-primary);
   font-size: 13px;
   font-weight: 650;
-}
-
-.terminal-snippets-title > svg {
-  color: var(--accent-text);
-}
-
-.terminal-snippets-count {
-  padding: 0 7px;
-  border: 1px solid var(--border-default);
-  border-radius: var(--radius-pill);
-  background: var(--bg-elevated);
-  color: var(--text-muted);
-  font-family: var(--font-mono);
-  font-size: 11px;
-  font-weight: 500;
-  font-variant-numeric: tabular-nums;
 }
 
 .terminal-pane .terminal-snippets-head .icon-btn {
@@ -354,25 +331,13 @@
 
 .terminal-snippets-empty {
   flex: 1;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 12px;
+  display: grid;
+  place-items: center;
   padding: 28px 22px;
   text-align: center;
   color: var(--text-muted);
   font-size: 12.5px;
   line-height: 1.65;
-}
-
-.terminal-snippets-empty > svg {
-  box-sizing: content-box;
-  padding: 11px;
-  border: 1px solid var(--accent-border);
-  border-radius: var(--radius-lg);
-  background: var(--accent-soft);
-  color: var(--accent-text);
 }
 
 .terminal-snippets-foot {
@@ -408,41 +373,11 @@
   padding: 12px;
 }
 
-.terminal-snippet-back {
-  align-self: flex-start;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  padding: 3px 8px 3px 5px;
-  border-radius: var(--radius-sm);
-  color: var(--text-muted);
-  font-size: 12px;
-  font-weight: 550;
-}
-
-.terminal-snippet-back:hover {
-  background: var(--bg-hover);
-  color: var(--text-primary);
-}
-
-.terminal-snippet-form-title {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 8px;
-}
-
-.terminal-snippet-form-title strong {
+.terminal-snippet-form > strong {
   min-width: 0;
   overflow-wrap: anywhere;
   font-size: 14px;
   font-weight: 650;
-}
-
-.terminal-snippet-form-title span {
-  flex: none;
-  color: var(--text-muted);
-  font-size: 11.5px;
 }
 
 .terminal-snippet-fields {
@@ -525,9 +460,7 @@
   padding-top: 4px;
 }
 
-/* --------------------------------------------------------------------------
-   Split drag-and-drop target
-   -------------------------------------------------------------------------- */
+/* Split drop target */
 
 .split-drop-target {
   position: absolute;
@@ -589,9 +522,7 @@
   box-shadow: var(--shadow-md);
 }
 
-/* --------------------------------------------------------------------------
-   Split session dialog
-   -------------------------------------------------------------------------- */
+/* Split session dialog */
 
 .split-edge-row {
   display: grid;
@@ -669,9 +600,7 @@
   color: var(--accent-text);
 }
 
-/* --------------------------------------------------------------------------
-   Operations dialogs: batch execution, broadcast setup & paste review
-   -------------------------------------------------------------------------- */
+/* Batch execution, broadcast and paste review */
 
 .form-body.ops-dialog {
   gap: 14px;
@@ -945,9 +874,7 @@ p.ops-warning {
   max-height: min(180px, 18vh);
 }
 
-/* --------------------------------------------------------------------------
-   Broadcast bar (app-wide, while input broadcast is active)
-   -------------------------------------------------------------------------- */
+/* Broadcast bar */
 
 .broadcast-bar {
   flex: none;
@@ -1006,9 +933,7 @@ p.ops-warning {
   color: #ffffff;
 }
 
-/* --------------------------------------------------------------------------
-   Motion & responsive behavior
-   -------------------------------------------------------------------------- */
+/* Motion and responsive layout */
 
 @keyframes drawer-enter {
   from {

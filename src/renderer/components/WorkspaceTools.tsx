@@ -54,16 +54,17 @@ export function Templates({
   close: () => void
   apply: (layout: Awaited<ReturnType<typeof restoreLayout>>) => void
 }) {
-  const eligible=sessions.filter(s=>!s.tool&&(!s.host.temporary||s.host.local)&&!s.host.transport&&!s.host.startupCommand)
+  const savable = sessions.filter(({ host }) => host.local || !host.temporary)
+  const eligible = savable.filter(s => !s.tool && !s.host.transport && !s.host.startupCommand)
   const [launch,setLaunch]=useState<Record<string,LaunchConfig>>(()=>Object.fromEntries(eligible.map(s=>[s.id,{
     cwd:s.shell?.cwd??s.launch?.cwd??'',command:s.launch?.command??'',shell:s.launch?.shell??(s.host.local?.id==='pwsh'||s.host.local?.id==='powershell'||/^[A-Za-z]:/.test(s.shell?.cwd??'')?'PowerShell':s.host.local?.id==='fish'?'Fish':'Bash')
   }])))
   const [list, setList] = useState(readTemplates),
     [name, setName] = useState(''),
     [error, setError] = useState('')
-  const portTabs = sessions.filter(supportsProjectPorts)
+  const portTabs = savable.filter(supportsProjectPorts)
   const [projects, setProjects] = useState(showProjects)
-  const paired = sessions.filter(s => s.directoryPair && supportsDirectoryPair(s))
+  const paired = savable.filter(s => s.directoryPair && supportsDirectoryPair(s))
   const [included, setIncluded] = useState<string[]>([])
   const [ports, setPorts] = useState<Record<string, ProjectPort[]>>(() =>
     Object.fromEntries(portTabs.map(s => [s.id, s.projectPorts ?? []]))
@@ -111,7 +112,7 @@ export function Templates({
   return (
     <Modal
       title="工作区模板"
-      subtitle="在本机保存标签、分屏和焦点，跳过快速连接。打开时追加待连接标签，保留当前会话并切换分屏布局。"
+      subtitle={list.length ? '打开模板会保留当前会话，追加待连接标签并切换分屏布局。' : undefined}
       wide={portTabs.length > 0}
       onClose={close}
     >
@@ -127,11 +128,14 @@ export function Templates({
           <strong>本机模板</strong>
           <Button type="button" variant="ghost" onClick={() => setProjects(true)}>同步项目</Button>
         </div>
-        <Field label="模板名称">
-          <input value={name} maxLength={64} placeholder="例如 生产巡检" onChange={(e) => setName(e.target.value)} />
-        </Field>
+        {savable.length > 0 ? (
+          <Field label="模板名称">
+            <input value={name} maxLength={64} onChange={e => setName(e.target.value)} />
+          </Field>
+        ) : !list.length && <p className="field-hint">打开已保存的主机或本地终端后，可将布局保存为模板。</p>}
+        {savable.length > 0 && savable.length < sessions.length && <p className="field-hint">临时连接不会保存。</p>}
         {eligible.length>0&&<details><summary>工作目录与启动命令 · {eligible.length} 个终端</summary>
-          <p className="field-hint">自动填入已检测到的目录。模板仅保存在本机，请勿填写密码。连接后需在对应终端确认执行。</p>
+          <p className="field-hint">请勿在启动命令中填写密码。连接后需在终端确认执行。</p>
           {eligible.map(s=>{
             const item=launch[s.id]
             if(!item)return null
@@ -147,7 +151,7 @@ export function Templates({
         </details>}
         {!!paired.length && <details>
           <summary>目录配对 · {included.length}/{paired.length}</summary>
-          <p className="field-hint">只记住选中的目录。再次打开模板时，需重新选择原本地文件夹。</p>
+          <p className="field-hint">打开模板后，需重新选择本地文件夹。</p>
           {paired.map(s => <label key={s.id} className="check-label" style={{ overflowWrap: 'anywhere' }}>
             <input type="checkbox" checked={included.includes(s.id)} onChange={e => {
               const checked = e.target.checked
@@ -171,9 +175,9 @@ export function Templates({
             ))}
           </details>
         )}
-        <Button type="submit" variant="primary" disabled={!name.trim()}>
+        {savable.length > 0 && <Button type="submit" variant="primary" disabled={!name.trim()}>
           保存当前布局
-        </Button>
+        </Button>}
         {error && (
           <p className="form-error" role="alert">
             {error}
@@ -183,7 +187,7 @@ export function Templates({
           <div key={item.name} className="settings-inline">
             <div>
               <strong>{item.name}</strong>
-              {savedCounts[index] > 0 && <small>{savedCounts[index]} 个项目端口，连接后在「预览端口」中确认转发。</small>}
+              {savedCounts[index] > 0 && <small>{savedCounts[index]} 个项目端口，需在「预览端口」确认转发。</small>}
             </div>
             <span className="settings-actions">
               <Button type="button" onClick={() => void open(item).catch((e) => setError(errorMessage(e)))}>
@@ -239,7 +243,7 @@ export function DesktopTools({ mac }: { mac: boolean }) {
         <h3>快捷键与日志</h3>
       </div>
       <div className="settings-content">
-        <p className="field-hint">点击快捷键再按组合键，Esc 取消。更改立即在本机生效。</p>
+        <p className="field-hint">点击后按新组合键，按 Esc 取消。</p>
         <div className="shortcut-list">
           {Object.entries(bindings).map(([key, [label, a, b]]) => (
             <div key={key}>
@@ -273,7 +277,7 @@ export function DesktopTools({ mac }: { mac: boolean }) {
           自动记录新终端的输出
         </label>
         <p className="field-hint">
-          新自动日志在本机加密，可在这里搜索。达到时间或容量上限后清理已关闭的加密日志。旧明文日志与手动另存文件不参与清理。
+          自动日志在本机加密。达到保留期或容量上限后，只清理已关闭的加密日志，保留旧明文日志和手动另存的文件。
         </p>
         <div className="form-grid">
           <Field label="自动日志保留期">
@@ -311,7 +315,7 @@ export function DesktopTools({ mac }: { mac: boolean }) {
           <Modal
             wide
             title="会话日志"
-            subtitle="点击加密日志在应用内阅读。旧明文日志在文件夹中定位，最多列出 200 条结果。"
+            subtitle="最多显示 200 条结果。点击旧明文日志可在文件夹中定位。"
             onClose={() => {
               show(null)
               read('')

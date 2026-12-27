@@ -3,7 +3,7 @@ import { pageSize } from './accounts'
 import type { AuditAction, AuditRow } from './audit'
 import type { DatabaseStats } from './database'
 import type { NotificationMetrics } from './notifications'
-import type { HistoryRow, VaultSummary } from './store'
+import type { HistoryRow, WorkspaceSummary } from './store'
 import { syncPasswordLimit, syncRegistrationPasswordMin, syncUsernameLimit } from '../src/shared/sync-auth'
 
 function escape(text: string) {
@@ -22,7 +22,7 @@ export const notices = {
   password: '密码已更新，所有设备需重新登录。',
   registration: '注册策略已保存。',
   restored: '版本已恢复，在线设备将自动接收更改。',
-  pruned: '已完成过期会话与冗余记录清理。'
+  pruned: '已清理过期会话和旧记录。'
 }
 
 export type Notice = keyof typeof notices
@@ -59,8 +59,6 @@ const auditActionMeta: Record<AuditAction, { label: string; tone: PillTone }> = 
   maintenance_prune: { label: '维护清理', tone: 'muted' }
 }
 
-const brandIcon = '<span class="brand-mark" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="4 17 10 11 4 5"/><line x1="12" y1="19" x2="20" y2="19"/></svg></span>'
-
 export function formatBytes(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes <= 0) return '0 B'
   const units = ['B', 'KB', 'MB', 'GB']
@@ -88,9 +86,12 @@ export function formatDuration(seconds: number): string {
   return `${secs}秒`
 }
 
-function pill(label: string, tone: PillTone = 'muted', extraClass = '') {
-  const classes = extraClass ? `pill pill-${tone} ${extraClass}` : `pill pill-${tone}`
-  return `<span class="${classes}">${escape(label)}</span>`
+function pill(label: string, tone: PillTone = 'muted') {
+  return `<span class="pill pill-${tone}">${escape(label)}</span>`
+}
+
+function address(ip: string | null | undefined) {
+  return ip ? `<small class="mono">${escape(ip)}</small>` : ''
 }
 
 function form(action: string, csrf: string, content: string, className = '') {
@@ -120,6 +121,15 @@ function time(timestamp: number | null | undefined) {
   return `<time datetime="${iso}">${iso.slice(0, 10)} ${iso.slice(11, 16)} UTC</time>`
 }
 
+function revisionSource(row: HistoryRow) {
+  return `${escape(row.source ?? '旧版客户端')} · ${time(row.created)}`
+}
+
+function encryptionBadge(encrypted: boolean | undefined) {
+  if (encrypted === undefined) return pill('旧版格式', 'warning')
+  return encrypted ? pill('端到端加密', 'success') : pill('未启用端到端加密', 'warning')
+}
+
 function pagination(view: Tab, page: number, rows: unknown[], extraQuery = '') {
   if (page === 1 && rows.length <= pageSize) return ''
   const suffix = extraQuery ? `&amp;${extraQuery}` : ''
@@ -130,8 +140,7 @@ function renderAuditRow(row: AuditRow, showActor: boolean) {
   const meta = auditActionMeta[row.action] ?? { label: String(row.action), tone: 'muted' as PillTone }
   const actorHtml = showActor ? `<strong class="audit-actor">${escape(row.actorName)}</strong>` : ''
   const detailHtml = row.detail ? `<span class="audit-detail">${escape(row.detail)}</span>` : ''
-  const ipHtml = row.ip ? pill(row.ip, 'muted', 'mono') : ''
-  return `<li class="audit-row"><div class="audit-main">${pill(meta.label, meta.tone)}${actorHtml}${detailHtml}</div><div class="audit-meta">${ipHtml}<small>${time(row.created)}</small></div></li>`
+  return `<li class="audit-row"><div class="audit-main">${pill(meta.label, meta.tone)}${actorHtml}${detailHtml}</div><div class="audit-meta">${address(row.ip)}<small>${time(row.created)}</small></div></li>`
 }
 
 export function layout(title: string, content: string, actor?: Actor, csrf = '', active?: Tab, notice?: Notice, liveRevision?: number) {
@@ -140,10 +149,10 @@ export function layout(title: string, content: string, actor?: Actor, csrf = '',
     : ''
   const live = liveRevision !== undefined
   const main = live
-    ? `<div data-live-revision="${liveRevision}">${content}</div><div class="live-bar"><small aria-live="polite" data-live-status></small></div>`
+    ? `<div data-live-revision="${liveRevision}">${content}</div><small aria-live="polite" data-live-status></small>`
     : content
   return `<!doctype html><html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><meta name="theme-color" content="#f3f5f9" media="(prefers-color-scheme: light)"><meta name="theme-color" content="#0e1117" media="(prefers-color-scheme: dark)"><title>${escape(title)} · Postern Sync</title><link rel="stylesheet" href="?asset=console.css">${live ? '<script defer src="?asset=live.js"></script>' : ''}</head>
-    <body><header><div class="frame top"><a class="brand" href="?">${brandIcon}<span>Postern</span></a><span class="product">同步控制台</span>${actor ? `<div class="account"><span class="user-pill">${escape(actor.username)}</span>${form('logout', csrf, button('退出'))}</div>` : ''}</div>${nav ? `<div class="frame">${nav}</div>` : ''}</header>
+    <body><header><div class="frame top"><strong>Postern 同步控制台</strong>${actor ? `<div class="account"><span>${escape(actor.username)}</span>${form('logout', csrf, button('退出'))}</div>` : ''}</div>${nav ? `<div class="frame">${nav}</div>` : ''}</header>
     <main class="frame">${notice ? `<p class="notice" role="status">${notices[notice]}</p>` : ''}${main}</main></body></html>`
 }
 
@@ -151,52 +160,33 @@ type SignInState = { secure: boolean; notice?: Notice; error?: string; username?
 export function signInView(register: boolean, open: boolean, csrf: string, state: SignInState) {
   const title = register ? '创建同步账号' : '登录控制台'
   const switchMode = register
-    ? '<a href="?view=login">已有账号，去登录</a>'
+    ? '<a href="?view=login">返回登录</a>'
     : open ? '<a href="?view=register">注册新账号</a>' : '<span>公开注册已关闭，请联系管理员。</span>'
   const fields = credentials(register, state.username) + button(register ? '创建账号' : '登录', true)
-  return layout(title, `<div class="entry">
-    <section class="panel login">
+  return layout(title, `<section class="panel login">
       <h1>${title}</h1>
+      ${state.secure ? '' : '<p class="warning">当前使用 HTTP，账号密码和登录令牌将以明文传输。</p>'}
       ${state.error ? `<p class="warning" role="alert">${escape(state.error)}</p>` : ''}
       ${form(register ? 'register' : 'login', csrf, fields, 'stack')}
       <div class="subaction">${switchMode}</div>
-    </section>
-    <aside class="panel guide">
-      <h2>连接桌面客户端</h2>
-      <p>打开 Postern 的「偏好设置 → 配置同步」，填写本服务的地址，再使用同一账号登录。</p>
-      <p>登录后可以在这里查看工作区版本、恢复历史记录，或撤销设备的访问权限。</p>
-      ${state.secure ? '' : '<p class="warning">当前使用 HTTP，账号密码和登录令牌将以明文传输。</p>'}
-    </aside></div>`, undefined, '', undefined, state.notice)
+    </section>`, undefined, '', undefined, state.notice)
 }
 
-export function overviewView(summary: VaultSummary, latest?: HistoryRow, recentAudit: AuditRow[] = []) {
-  const storageValue = summary.revision ? (summary.encrypted ? '端到端加密' : '旧版明文') : '等待同步'
-  const storageDetail = summary.revision
-    ? `当前 ${formatBytes(summary.latestBytes)} · 共 ${formatBytes(summary.totalBytes)}`
-    : '支持零知识加密存储'
-  const latestEncrypted = latest
-    ? latest.encrypted === 1 || (latest.encrypted !== 0 && summary.encrypted && latest.revision === summary.revision)
-    : false
-  const latestBytes = latest ? (latest.bytes && latest.bytes > 0 ? latest.bytes : summary.latestBytes) : 0
-  const latestContent = latest
-    ? `<div class="latest-meta"><div class="row-title"><strong>版本 ${latest.revision}</strong>${pill(latestEncrypted ? '端到端加密' : '旧版格式', latestEncrypted ? 'success' : 'warning')}${latestBytes > 0 ? pill(formatBytes(latestBytes), 'muted', 'mono') : ''}</div><small>${escape(latest.source ?? '旧版客户端')} · ${time(latest.created)}</small></div>`
-    : '<p>在桌面端的「偏好设置 → 配置同步」登录此账号。首次同步完成后，这里会显示新版本。</p>'
+export function overviewView(summary: WorkspaceSummary, latest?: HistoryRow, recentAudit: AuditRow[] = []) {
+  const revision = summary.revision
+    ? `<dt>当前版本</dt><dd class="row-title"><strong>v${summary.revision}</strong>${encryptionBadge(summary.encrypted)} ${formatBytes(summary.latestBytes)}</dd>
+       ${latest ? `<dt>最近更改</dt><dd>${revisionSource(latest)}</dd>` : ''}
+       <dt>存储用量</dt><dd>${summary.revisionCount} 个版本，共 ${formatBytes(summary.totalBytes)}</dd>`
+    : '<dt>尚未同步</dt><dd>在桌面端「偏好设置 → 配置同步」或手机端「加密同步」中填写此服务器地址，用同一账号登录。</dd>'
   const auditItems = recentAudit.slice(0, 5).map(row => renderAuditRow(row, false)).join('')
   return `<h1>工作区概览</h1>
-    <div class="metrics">
-      <a href="?view=history"><span>当前版本</span><strong>${summary.revision ? `v${summary.revision}` : '尚未同步'}</strong><small>${summary.revisionCount > 0 ? `共 ${summary.revisionCount} 个历史版本 →` : '查看版本历史 →'}</small></a>
-      <a href="?view=sessions"><span>有效会话</span><strong>${summary.activeSessions}</strong><small>管理设备与浏览器 →</small></a>
-      <div class="metric-card"><span>加密与存储</span><strong class="metric-text">${storageValue}</strong><small>${storageDetail}</small></div>
-      <a href="?view=audit"><span>安全审计</span><strong>${summary.auditCount}</strong><small>查看安全记录 →</small></a>
-    </div>
-    <section class="panel">
-      <div class="panel-head"><h2>最近一次更改</h2>${latest ? '<a class="inline-link" href="?view=history">版本历史 →</a>' : ''}</div>
-      ${latestContent}
-    </section>
-    <section class="panel">
-      <div class="panel-head"><h2>最近安全动态</h2><a class="inline-link" href="?view=audit">查看全部 →</a></div>
-      ${auditItems ? `<ul class="audit-list compact">${auditItems}</ul>` : '<p class="empty-note">暂无安全审计记录。</p>'}
-    </section>`
+    <dl class="facts panel">
+      ${revision}
+      <dt>有效会话</dt><dd>${summary.activeSessions}</dd>
+      <dt>审计记录</dt><dd>${summary.auditCount} 条</dd>
+    </dl>
+    <h2>最近活动</h2>
+    <ul class="audit-list">${auditItems || '<li class="audit-empty">暂无记录。</li>'}</ul>`
 }
 
 export function sessionView(actor: Actor, rows: SessionRow[], totalSessions: number, page: number, csrf: string) {
@@ -205,8 +195,10 @@ export function sessionView(actor: Actor, rows: SessionRow[], totalSessions: num
     if (row.created && row.created > 0) metaParts.push(`创建 ${time(row.created)}`)
     if (row.lastSeen && row.lastSeen > 0) metaParts.push(`活跃 ${time(row.lastSeen)}`)
     metaParts.push(`到期 ${time(row.expires)}`)
-    const ipBadge = row.ip ? pill(row.ip, 'muted', 'mono') : ''
-    return `<li><div><div class="row-title"><strong>${escape(row.label)}</strong>${pill(row.kind === 'web' ? '网页' : '桌面端', row.kind === 'web' ? 'accent' : 'muted')}${row.id === actor.sessionId ? pill('当前会话', 'success') : ''}</div><div class="meta-row"><small>${metaParts.join(' · ')}</small>${ipBadge}</div></div>${form('revoke', csrf, `<input type="hidden" name="session" value="${escape(row.id)}">` + button('撤销会话'))}</li>`
+    const action = row.id === actor.sessionId
+      ? pill('当前会话', 'success')
+      : form('revoke', csrf, `<input type="hidden" name="session" value="${escape(row.id)}">` + button('撤销会话'))
+    return `<li><div><div class="row-title"><strong>${escape(row.label)}</strong>${pill(row.kind === 'web' ? '网页' : '桌面端', row.kind === 'web' ? 'accent' : 'muted')}</div><div class="meta-row"><small>${metaParts.join(' · ')}</small>${address(row.ip)}</div></div>${action}</li>`
   }).join('')
   const revokeOthersForm = totalSessions > 1
     ? form('revoke-others', csrf, button('撤销其他全部会话', false, 'danger-outline'))
@@ -218,17 +210,16 @@ export function sessionView(actor: Actor, rows: SessionRow[], totalSessions: num
 
 export function historyView(rows: HistoryRow[], head: number, headEncrypted: boolean, page: number) {
   const items = rows.slice(0, pageSize).map(row => {
-    const isEncrypted = row.encrypted === 1 || (row.encrypted == null && headEncrypted && row.revision === head)
-    const badge = pill(isEncrypted ? '端到端加密' : '旧版格式', isEncrypted ? 'success' : 'warning')
+    const isEncrypted = row.revision === head ? headEncrypted : row.encrypted == null ? undefined : row.encrypted === 1
     const sizeText = row.bytes && row.bytes > 0 ? ` · <span class="mono">${formatBytes(row.bytes)}</span>` : ''
     const actionHtml = row.revision === head
-      ? '<span class="state">当前版本</span>'
+      ? pill('当前版本', 'accent')
       : headEncrypted && row.encrypted === 0
-        ? '<span class="muted-pill">不可恢复（未加密）</span>'
+        ? pill('不可恢复（未加密）')
         : `<a class="action-link" href="?view=restore&amp;from=${row.revision}&amp;head=${head}">恢复此版本</a>`
-    return `<li><div><div class="row-title"><strong>版本 ${row.revision}</strong>${badge}</div><small>${escape(row.source ?? '旧版客户端')} · ${time(row.created)}${sizeText}</small></div>${actionHtml}</li>`
+    return `<li><div><div class="row-title"><strong>版本 ${row.revision}</strong>${encryptionBadge(isEncrypted)}</div><small>${revisionSource(row)}${sizeText}</small></div>${actionHtml}</li>`
   }).join('')
-  return `<h1>版本历史</h1><p class="lede">每次同步提交更改后，会在这里保留一份工作区记录。</p><ul class="index">${items || '<li>暂无版本记录。</li>'}</ul>${pagination('history', page, rows)}`
+  return `<h1>版本历史</h1><ul class="index">${items || '<li>暂无版本记录。</li>'}</ul>${pagination('history', page, rows)}`
 }
 
 export function restoreView(from: number, head: number, csrf: string) {
@@ -241,10 +232,7 @@ export function auditView(rows: AuditRow[], scope: AuditScope, isAdmin: boolean,
   const scopeSwitch = isAdmin
     ? `<nav class="scope-tabs" aria-label="审计范围"><a href="?view=audit&amp;scope=mine"${scope === 'mine' ? ' aria-current="page"' : ''}>我的记录</a><a href="?view=audit&amp;scope=all"${scope === 'all' ? ' aria-current="page"' : ''}>全局事件</a></nav>`
     : ''
-  const subtitle = scope === 'all'
-    ? '查看全站账号登录、同步推送与管理操作记录。'
-    : '查看当前账号的登录、会话管理与版本恢复记录。'
-  return `<div class="section-head"><div><h1>安全审计</h1><p class="lede">${subtitle}</p></div>${scopeSwitch}</div>
+  return `<div class="section-head"><h1>安全审计</h1>${scopeSwitch}</div>
     <ul class="audit-list">${items || '<li class="audit-empty">本页暂无安全审计记录。</li>'}</ul>${pagination('audit', page, rows, scope === 'all' ? 'scope=all' : '')}`
 }
 
@@ -257,15 +245,17 @@ export function adminView(
   live?: NotificationMetrics,
   uptimeSeconds?: number
 ) {
-  const telemetry = stats && live
-    ? `<section class="telemetry-grid" aria-label="服务运行概览">
-        <div class="telemetry-card"><span>服务账号</span><strong>${stats.users}</strong><small>${stats.admins} 管理员${stats.disabledUsers ? ` · ${stats.disabledUsers} 已停用` : ''}</small></div>
-        <div class="telemetry-card"><span>活跃会话</span><strong>${stats.activeSessions}</strong><small>当前有效令牌</small></div>
-        <div class="telemetry-card"><span>版本总数</span><strong>${stats.totalRevisions}</strong><small>审计记录 ${stats.totalAuditLogs} 条</small></div>
-        <div class="telemetry-card"><span>实时订阅</span><strong>${live.totalSubscribers}</strong><small>SSE ${live.streamSubscribers} · 轮询 ${live.pollWaiters}</small></div>
-        <div class="telemetry-card"><span>数据库体积</span><strong class="mono">${formatBytes(stats.dbBytes)}</strong><small>Schema v${stats.schemaVersion}</small></div>
-        <div class="telemetry-card"><span>运行时间</span><strong>${formatDuration(uptimeSeconds ?? 0)}</strong><small>${live.connectedUsers} 位在线用户</small></div>
-      </section>`
+  const serviceStatus = stats && live
+    ? `<details class="panel"><summary>服务状态</summary>
+        <dl class="facts">
+          <dt>账号</dt><dd>${stats.users} 个，其中管理员 ${stats.admins} 个，已停用 ${stats.disabledUsers} 个</dd>
+          <dt>有效会话</dt><dd>${stats.activeSessions} 个，${live.connectedUsers} 人在线</dd>
+          <dt>实时订阅</dt><dd>共 ${live.totalSubscribers} 个，SSE ${live.streamSubscribers} 个，轮询 ${live.pollWaiters} 个</dd>
+          <dt>记录</dt><dd>${stats.totalRevisions} 个版本，${stats.totalAuditLogs} 条审计记录</dd>
+          <dt>数据库</dt><dd>${formatBytes(stats.dbBytes)} · Schema v${stats.schemaVersion}</dd>
+          <dt>运行时间</dt><dd>${formatDuration(uptimeSeconds ?? 0)}</dd>
+        </dl>
+      </details>`
     : ''
   const controls = (row: AccountRow) => {
     const target = `<input type="hidden" name="user" value="${escape(row.id)}">`
@@ -294,11 +284,11 @@ export function adminView(
     return `<li class="user"><div><div class="row-title"><strong>${escape(row.name)}</strong>${statusBadge}</div><small>${row.sessions} 个会话 · ${row.revision ? `版本 ${row.revision}` : '尚未同步'}</small></div>${row.admin ? '' : controls(row)}</li>`
   }).join('')
   return `<h1>账号管理</h1>
-    ${telemetry}
-    <section class="policy panel"><div><h2>公开注册</h2><p>${open ? '网页和桌面端均可注册。' : '仅管理员可创建账号。'}</p></div>${form('registration', csrf, `<input type="hidden" name="open" value="${open ? 'no' : 'yes'}">` + button(open ? '关闭公开注册' : '开放注册'))}</section>
-    <section class="maintenance panel"><div><h2>快捷维护</h2><p>清理已过期会话、30 天前请求回执及超限审计记录，保留工作区版本历史。</p></div>${form('prune', csrf, button('清理过期会话与旧回执'))}</section>
+    <section class="setting panel"><div><h2>公开注册</h2><p>${open ? '任何人都可以注册同步账号。' : '仅管理员可创建账号。'}</p></div>${form('registration', csrf, `<input type="hidden" name="open" value="${open ? 'no' : 'yes'}">` + button(open ? '关闭公开注册' : '开放注册'))}</section>
+    <section class="setting panel"><div><h2>清理记录</h2><p>删除过期会话、30 天前的回执，以及超出保留上限的版本和审计记录。</p></div>${form('prune', csrf, button('立即清理'))}</section>
+    ${serviceStatus}
     <details class="panel"><summary>创建普通账号</summary>${form('create', csrf, credentials(true) + button('创建账号', true), 'stack narrow')}</details>
-    <h2>服务账号</h2><ul class="index">${items || '<li>本页没有账号。</li>'}</ul>${pagination('admin', page, rows)}`
+    <h2>账号列表</h2><ul class="index">${items || '<li>本页没有账号。</li>'}</ul>${pagination('admin', page, rows)}`
 }
 
 export function errorView(message: string) {

@@ -42,10 +42,10 @@ Appearance follows `system` (`prefers-color-scheme`), with explicit user overrid
 - **Chrome Dimensions**: `--sidebar-width` (`248px`), `--titlebar-height` (`44px`), `--statusbar-height` (`28px`). macOS `hiddenInset` traffic lights reserve `--window-inset: 78px`.
 
 ```
-[44px Titlebar] Brand · Sidebar · Back/Fwd | Workspace | 01 Prod · 02 Stage · + | Command Palette
+[44px Titlebar] Brand · Sidebar · Back/Fwd | Workspace · Sessions · Templates | Tools · Command Palette
 [248px Rail   ] Navigation (Hosts, Keys, Snippets, SFTP, Tunnels, Backup, Settings)
-                Host Search + Grouped Host Tree + Quick Add
-[Main Canvas  ] Vault Table / Cards, Split SSH Terminal Surface, Dual-Pane SFTP, or Tool Page
+                Host search and grouped host tree
+[Main Canvas  ] Host table or cards, split terminals, dual-pane SFTP, or tool page
 [28px Status  ] Active Sessions · Batch Reconnect · Split Controls
 ```
 

@@ -6,9 +6,9 @@ import { deviceSessionSchema, documentLimit, revisionQuerySchema, syncInfoSchema
 
 export type SyncAuthAction = 'login' | 'register'
 export const endpointSchema = z.string().trim().min(1).max(2000)
-const vaultFields = { endpoint: endpointSchema, passphrase: z.string().min(12, '同步口令至少 12 个字符。').max(1024) }
-export const syncLoginSchema = syncCredentialsSchema.extend(vaultFields)
-export const syncRegisterSchema = syncRegistrationSchema.extend(vaultFields)
+const clientSyncFields = { endpoint: endpointSchema, passphrase: z.string().min(12, '同步口令至少 12 个字符。').max(1024) }
+export const syncLoginSchema = syncCredentialsSchema.extend(clientSyncFields)
+export const syncRegisterSchema = syncRegistrationSchema.extend(clientSyncFields)
 
 export function syncEndpoint(endpoint: string): string {
   let url: URL

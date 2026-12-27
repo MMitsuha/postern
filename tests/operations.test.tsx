@@ -2,6 +2,7 @@
 import { afterEach, expect, it, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { OperationsDialog, PasteDialog } from '../src/renderer/components/OperationsDialog'
+import { PasswordDialog } from '../src/renderer/components/PasswordDialog'
 import { api } from '../src/renderer/api'
 import { canBroadcast, distinctTargets, isUserInput } from '../src/renderer/broadcast'
 import { localHost, type Session } from '../src/renderer/types'
@@ -20,6 +21,18 @@ const alias: Session = { ...sessions[0], id: 'alias', host: {
   ...sessions[0].host, id: 'other-record', name: 'Alias', identityId: 'other-key'
 } }
 const local: Session = { id: 'local', status: 'connected', host: localHost({ id: 'bash', label: 'Bash' }) }
+
+it('shows the login endpoint once and clears the one-time password on submission', () => {
+  const onConnect = vi.fn()
+  render(<PasswordDialog host={{ ...sessions[0].host, address: '2001:db8::1' }} onConnect={onConnect} onClose={vi.fn()} />)
+  expect(screen.getByText('alice@[2001:db8::1]:22')).toBeTruthy()
+  const password = screen.getByLabelText('本次连接密码')
+  expect(document.getElementById(password.getAttribute('aria-describedby')!)?.textContent).toContain('不写入磁盘或备份')
+  fireEvent.change(password, { target: { value: 'fixture' } })
+  fireEvent.click(screen.getByRole('button', { name: '连接主机' }))
+  expect(onConnect).toHaveBeenCalledWith('fixture')
+  expect(password).toHaveProperty('value', '')
+})
 
 it('shows the full paste, line and Unicode counts, and every recipient before confirmation', () => {
   const text = 'x'.repeat(4000) + '\r\n中\u{20000}\rEND\n'

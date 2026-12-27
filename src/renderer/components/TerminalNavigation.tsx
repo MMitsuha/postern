@@ -152,14 +152,14 @@ function SearchPanel({ panes, query = '', jump, onClose }: {
             {selected?.hit === hit && <CornerDownLeft aria-hidden="true" size={14} />}
           </button>)}
         </section>)}
-        {!choices.length && <Empty title={!available.length ? '暂无可搜索的终端' : tooLong ? '搜索文本过长'
-          : !needle ? '输入文本开始搜索' : pending ? '正在搜索…' : '没有匹配的内容'}
-          description={tooLong ? '请将搜索文本缩短至 ' + maxTerminalQuery + ' 个字符以内。'
-            : !needle && available.length ? '按原文查找，忽略大小写。搜索内容不会保存。' : undefined} />}
       </div>
+      {!choices.length && <p className="tn-empty" role="status">
+        {!available.length ? '暂无可搜索的终端' : tooLong ? `搜索文本最多 ${maxTerminalQuery} 个字符。`
+          : !needle ? '按原文查找，忽略大小写。搜索内容不会保存。' : pending ? '正在搜索…' : '没有匹配的内容'}
+      </p>}
       <div className="tn-footer">
-        <span role="status">{pending ? '正在搜索…' : capped ? '每个终端最多显示最近 ' + limit + ' 处'
-          : needle ? groups.length + ' 个终端 · ' + choices.length + ' 处匹配' : ''}</span>
+        {choices.length > 0 && <span role="status">{pending ? '正在搜索…' : capped ? '每个终端最多显示最近 ' + limit + ' 处'
+          : groups.length + ' 个终端 · ' + choices.length + ' 处匹配'}</span>}
         <span><kbd>↑</kbd> <kbd>↓</kbd> 选择　<kbd>Enter</kbd> 跳转</span>
       </div>
     </div>
@@ -219,7 +219,7 @@ function MarksPanel({ pane, jump, notify, onClose }: {
             {!editing && <Plus size={15} />}{editing ? '保存名称' : '添加标记'}
           </Button>
         </form>
-        {!marks.length ? <Empty title="还没有标记" description="添加标记后，可跳回选区起始行或光标所在行，也可从这一行复制到末尾。" />
+        {!marks.length ? <p className="tn-empty">标记选区起始行或光标所在行后，可跳回该行或从该行复制到末尾。</p>
           : <ul className="tn-marks">
             {marks.map(mark => <li key={mark.marker.id}>
               <button type="button" className="tn-jump" aria-label={'跳转到 ' + mark.name} onClick={() => jump(pane, mark)}>
@@ -237,7 +237,7 @@ function MarksPanel({ pane, jump, notify, onClose }: {
           </ul>}
         <div className="tn-footer">
           <span role="status">{notice || '保留最近 ' + maxTerminalMarks + ' 个标记。清屏、断开连接或对应行移出回滚缓冲区后失效。'}</span>
-          <span>{marks.length} 个标记</span>
+          {marks.length > 0 && <span>{marks.length} 个标记</span>}
         </div>
       </>}
     </div>

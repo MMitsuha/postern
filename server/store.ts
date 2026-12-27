@@ -39,7 +39,7 @@ export type SyncStoreOptions = {
   auditMaxRows?: number
 }
 
-export type VaultSummary = {
+export type WorkspaceSummary = {
   revision: number
   encrypted: boolean
   totalBytes: number
@@ -174,7 +174,7 @@ export class SyncStore {
     return encrypted
   }
 
-  vaultSummary(user: number): VaultSummary {
+  workspaceSummary(user: number): WorkspaceSummary {
     const head = this.revision(user)
     const totals = this.db.prepare(
       'SELECT COUNT(*) AS count, COALESCE(SUM(length(data)), 0) AS totalBytes FROM revisions WHERE user = ?'

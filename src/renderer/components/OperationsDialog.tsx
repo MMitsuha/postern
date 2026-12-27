@@ -171,7 +171,7 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
   const subtitle = snippet ? snippet.name : '按键将发送到所有勾选的终端。请勿在广播时输入密码或其他敏感内容。'
   const finished = runs.filter(r => r.result || r.error).length
   return <Modal title={title} subtitle={subtitle} onClose={() => { if (!busy) onClose() }} wide>
-    <div className={`form-body ops-dialog${snippet ? '' : ' broadcast-dialog'}`}>
+    <div className="form-body ops-dialog">
       {runs.length > 0 ? <>
         <div className="ops-progress-head">
           <div role="status">已完成 {finished} / {runs.length}</div>
@@ -194,7 +194,7 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
           {(reviewing ? execution : terminals).map(s => {
             const index = sessions.findIndex(item => item.id === s.id)
             return reviewing ? <div className="ops-row" key={s.id}><Target session={s} index={index} /></div>
-              : <label className={`ops-row selectable${sourceId === s.id ? ' is-source' : ''}`} key={s.id}>
+              : <label className={`ops-row${sourceId === s.id ? ' is-source' : ''}`} key={s.id}>
                 <input type="checkbox" checked={selected.has(s.id)} disabled={sourceId === s.id}
                   onChange={e => setSelection(e.target.checked ? [...selection, s] : selection.filter(item => item.id !== s.id))} />
                 <Target session={s} index={index} />

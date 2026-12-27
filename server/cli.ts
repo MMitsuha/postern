@@ -10,14 +10,14 @@ const USAGE = [
   '用法：sync.mjs <命令> [参数]',
   '',
   '命令：',
-  '  serve                      启动 Postern Vault 同步服务与 Web 控制台',
+  '  serve                      启动同步服务和网页控制台',
   '  create-user <用户名>       创建普通同步账号',
   '  create-admin <用户名>      创建管理员账号',
   '  reset-password <用户名>    重置账号密码并撤销全部会话',
-  '  list-users                 列出所有账号及版本与会话概况',
+  '  list-users                 列出账号、角色、状态、版本和会话数',
   '  status                     查看同步服务与数据库状态',
-  '  prune [--keep <N>]         清理过期会话、旧回执与多余审计日志（可选按账号保留最近 N 个版本）',
-  '  backup <目标路径.sqlite>   执行 SQLite 热备份（请妥善保管 server.key）',
+  '  prune [--keep <N>]         清理过期会话、旧回执和超限审计日志，--keep 按账号保留最近 N 个版本',
+  '  backup <目标路径.sqlite>   热备份数据库，需另存 server.key',
   '  --help                     显示此帮助信息'
 ].join('\n')
 
@@ -271,7 +271,7 @@ async function main(): Promise<void> {
         store.backupTo(destination)
       })
       console.log(`数据库热备份已完成：${destination}`)
-      console.log(`重要提示：备份文件已加密，恢复时必须搭配密钥文件 ${join(config.directory, 'server.key')}，请务必妥善单独保管 server.key。`)
+      console.log(`恢复备份需要密钥文件 ${join(config.directory, 'server.key')}，请单独保管。`)
       return
     }
     default:

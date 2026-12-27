@@ -1,10 +1,15 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:postern/main.dart';
 import 'package:postern/console.dart';
 import 'package:postern/hosts.dart';
+import 'package:postern/sync.dart';
+import 'package:postern/sync_page.dart';
 import 'package:postern/vault.dart';
+import 'package:postern/workspace.dart';
 
 class MemoryVault extends Vault {
   @override
@@ -170,19 +175,84 @@ void main() {
   testWidgets('encrypted sync validates server before sending credentials', (
     tester,
   ) async {
-    tester.view.devicePixelRatio = 1;
-    tester.view.physicalSize = const Size(320, 640);
-    addTearDown(tester.view.reset);
-    await tester.pumpWidget(Postern(vault: MemoryVault()));
-    await tester.pumpAndSettle();
+    await inventory(tester, const Size(320, 568), []);
     await tester.tap(find.byTooltip('加密同步'));
     await tester.pumpAndSettle();
+    expect(find.text('登录并同步').hitTestable(), findsOneWidget);
+    expect(find.byType(SwitchListTile), findsNothing);
     await tester.enterText(find.byType(TextField).first, 'http://example.com');
-    await tester.ensureVisible(find.text('登录并同步'));
     await tester.tap(find.text('登录并同步'));
     await tester.pumpAndSettle();
     expect(find.textContaining('必须使用 HTTPS'), findsOneWidget);
-  });
+  }, variant: phones);
+
+  testWidgets('registration checks the phrase and keeps host merge opt-in', (
+    tester,
+  ) async {
+    await inventory(tester, const Size(320, 568), [
+      Host.fromMap({'address': 'dev.test', 'username': 'dev'}),
+    ]);
+    await tester.tap(find.byTooltip('加密同步'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('注册'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('丢失后无法找回'), findsOneWidget);
+    final merge = tester.widget<SwitchListTile>(find.byType(SwitchListTile));
+    expect(merge.value, isFalse);
+    await tester.enterText(find.byType(TextField).at(3), 'example phrase');
+    await tester.ensureVisible(find.text('注册并同步'));
+    await tester.tap(find.text('注册并同步'));
+    await tester.pumpAndSettle();
+    expect(find.text('两次同步口令不同。'), findsOneWidget);
+    await tester.ensureVisible(find.text('登录'));
+    await tester.tap(find.text('登录'));
+    await tester.pumpAndSettle();
+    expect(find.text('确认同步口令'), findsNothing);
+    expect(find.text('两次同步口令不同。'), findsNothing);
+  }, variant: phones);
+
+  testWidgets(
+    'restoring an offline copy keeps changes pending on logout cancel',
+    (tester) async {
+      FlutterSecureStorage.setMockInitialValues({});
+      final vault = Vault()
+        ..account = SyncAccount.restore({
+          'endpoint': 'https://sync.example',
+          'username': 'dev',
+          'revision': 3,
+          'device': 'phone',
+          'token': 'fixture-only',
+          'key': base64Encode(List.filled(32, 1)),
+          'base': emptyWorkspace,
+        })
+        ..hosts = [
+          Host.fromMap({'address': 'dev.test', 'username': 'dev'}),
+        ]
+        ..pending = true;
+      await vault.archive();
+      vault.hosts = [];
+      vault.pending = false;
+      await tester.pumpWidget(MaterialApp(home: SyncPage(vault: vault)));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('版本 3'), findsOneWidget);
+      expect(find.text('导入加密离线修改'), findsOneWidget);
+      await tester.tap(find.text('查看本机离线副本 1'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('恢复'));
+      await tester.pumpAndSettle();
+      expect(find.text('导入加密离线修改'), findsNothing);
+      expect(find.text('加密导出待上传修改'), findsOneWidget);
+      expect(find.textContaining('dev.test'), findsOneWidget);
+      await tester.tap(find.text('退出同步账号'));
+      await tester.pumpAndSettle();
+      expect(find.text('同步成功后退出'), findsOneWidget);
+      await tester.tap(find.text('取消'));
+      await tester.pumpAndSettle();
+      expect(vault.pending, isTrue);
+      expect(vault.hosts.single.address, 'dev.test');
+      expect(find.text('立即同步').hitTestable(), findsOneWidget);
+    },
+  );
 
   testWidgets(
     'small phone: save and search a favorite, then cancel a quick login without saving the host',

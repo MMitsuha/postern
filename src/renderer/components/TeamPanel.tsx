@@ -35,7 +35,7 @@ export function TeamPanel(props: ToolProps) {
   }, [])
   return (
     <>
-      <p className="field-hint">使用同一自托管服务的加密同步账号。首次打开会登记团队公钥，个人库不会自动共享。</p>
+      <p className="field-hint">成员需使用同一自托管服务的加密同步账号。首次打开会登记团队公钥，个人内容不会自动共享。</p>
       <div className="tool-row">
         <select
           aria-label="选择团队"
@@ -66,8 +66,8 @@ export function TeamPanel(props: ToolProps) {
       </div>
       <Feedback>{error}</Feedback>
       {team && (
-        <fieldset disabled={busy}>
-          <TeamDetails key={team.id} {...props} data={team} run={(a) => void run(a)} />
+        <fieldset className="team-panel" disabled={busy}>
+          <TeamDetails key={team.id} {...props} data={team} run={run} />
         </fieldset>
       )}
     </>
@@ -75,6 +75,9 @@ export function TeamPanel(props: ToolProps) {
 }
 
 const roles = { owner: '所有者', viewer: '只读', editor: '编辑者' }
+const sections = { items: '共享内容', members: '成员与权限', rooms: '实时协作', history: '版本历史' }
+const historyLabels: Record<string, string> = { put: '发布前', replace: '更新前', remove: '删除前', restore: '恢复前' }
+
 function TeamDetails({
   data,
   run,
@@ -83,7 +86,7 @@ function TeamDetails({
   open,
   insert
 }: ToolProps & { data: TeamView; run: (a: TeamAction) => void }) {
-  const [tab, set] = useState('共享库'),
+  const [tab, setTab] = useState('items'),
     [username, user] = useState(''),
     [edit, canEdit] = useState(false)
   const [source, choose] = useState(''),
@@ -117,23 +120,24 @@ function TeamDetails({
       ? active
       : undefined
   return (
-    <div className="team-panel">
-      <div className="segmented">
-        {['共享库', '成员与权限', '实时协作', ...(owner ? ['版本历史'] : [])].map((t) => (
+    <>
+      <div className="segmented" role="group" aria-label="团队工作区">
+        {Object.entries(sections).map(([key, label]) => (key !== 'history' || owner) && (
           <button
-            className={tab === t ? 'active' : ''}
-            key={t}
+            key={key}
+            className={tab === key ? 'active' : ''}
+            aria-pressed={tab === key}
             onClick={() => {
-              set(t)
+              setTab(key)
               ask(undefined)
               view('')
             }}
           >
-            {t}
+            {label}
           </button>
         ))}
       </div>
-      {tab === '版本历史' && owner && (
+      {tab === 'history' && owner && (
         <>
           <p className="field-hint">
             保留最近 30 次内容修改前的版本。恢复将生成新版本，保留成员，凭据仅所有者可用，其他成员需重新授权。
@@ -146,15 +150,7 @@ function TeamDetails({
                   版本 {change.version} · {change.count} 项
                 </strong>
                 <small>
-                  {new Date(change.time).toLocaleString()} · {change.actor} ·{' '}
-                  {
-                    (
-                      { put: '发布前', replace: '更新前', remove: '删除前', restore: '恢复前' } as Record<
-                        string,
-                        string
-                      >
-                    )[change.action]
-                  }
+                  {new Date(change.time).toLocaleString()} · {change.actor} · {historyLabels[change.action] ?? change.action}
                 </small>
               </div>
               <Button onClick={() => run({ op: 'restore', team, revision, version: change.version })}>
@@ -181,7 +177,7 @@ function TeamDetails({
           </div>
         </div>
       )}
-      {tab === '共享库' && (
+      {tab === 'items' && (
         <>
           {write && (
             <div className="tool-section">
@@ -199,14 +195,14 @@ function TeamDetails({
                   <option value="snippet">命令片段</option>
                 </select>
                 <select
-                  aria-label="个人库条目"
+                  aria-label={kind === 'host' ? '个人主机' : '个人命令片段'}
                   value={source}
                   onChange={(e) => {
                     choose(e.target.value)
                     include(false)
                   }}
                 >
-                  <option value="">从个人库选择</option>
+                  <option value="">{kind === 'host' ? '选择主机' : '选择命令片段'}</option>
                   {(kind === 'host' ? hosts : workspace.snippets).map((row) => (
                     <option key={row.id} value={row.id}>
                       {row.name}
@@ -218,7 +214,7 @@ function TeamDetails({
                   disabled={!source}
                   onClick={() =>
                     ask({
-                      message: '发布该条目的当前副本？全体成员都能查看主机信息或片段原文。',
+                      message: kind === 'host' ? '发布主机副本？全体成员都能查看主机信息。' : '发布命令片段副本？全体成员都能查看片段原文。',
                       action: { op: 'publish', team, revision, source, kind, credential: !!allowSecret && credential }
                     })
                   }
@@ -232,7 +228,7 @@ function TeamDetails({
                   附带身份「{identity.name}」的加密凭据，初始仅自己可用
                 </label>
               )}
-              <p className="field-hint">个人库后续修改不会自动覆盖。可在共享条目下独立编辑。请勿在片段里写入密码。</p>
+              <p className="field-hint">共享副本可单独编辑，个人修改不会自动同步。{kind === 'snippet' && '请勿在片段里写入密码。'}</p>
             </div>
           )}
           {!data.items.length && <p className="field-hint">暂无共享条目。</p>}
@@ -249,7 +245,7 @@ function TeamDetails({
                         ':' +
                         asset.port +
                         (available ? ' · 凭据已授权' : ' · 自备密码')
-                      : '命令片段 · ' + asset.group}
+                      : asset.group ? '命令片段 · ' + asset.group : '命令片段'}
                   </small>
                 </div>
                 {asset.kind === 'host' ? (
@@ -266,7 +262,9 @@ function TeamDetails({
                     连接
                   </Button>
                 ) : (
-                  <Button onClick={() => view(preview === id ? '' : id)}>查看命令</Button>
+                  <Button aria-expanded={preview === id} onClick={() => view(preview === id ? '' : id)}>
+                    {preview === id ? '收起命令' : '查看命令'}
+                  </Button>
                 )}
                 {write && <Button onClick={() => setEditing({ id, asset })}>编辑</Button>}
                 {write && (
@@ -335,7 +333,7 @@ function TeamDetails({
                       )}
                     </>
                   ) : (
-                    <Field label="命令">
+                    <Field label="命令" hint="请勿在片段里写入密码。">
                       <textarea
                         rows={5}
                         value={editing.asset.command}
@@ -387,7 +385,7 @@ function TeamDetails({
           ))}
         </>
       )}
-      {tab === '成员与权限' && (
+      {tab === 'members' && (
         <>
           <p className="field-hint">
             只读成员可查看和连接。编辑者可发布、移除普通条目及发起协作。只有所有者能管理成员及凭据。添加前请对方先打开团队页面。
@@ -463,7 +461,7 @@ function TeamDetails({
           )}
         </>
       )}
-      {tab === '实时协作' && (
+      {tab === 'rooms' && (
         <>
           {write && current ? (
             <div className="tool-section">
@@ -527,6 +525,6 @@ function TeamDetails({
           ))}
         </>
       )}
-    </div>
+    </>
   )
 }

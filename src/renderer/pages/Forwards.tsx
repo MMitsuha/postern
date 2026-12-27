@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type Dispatch, type FormEvent, type SetStateAction } from 'react'
-import { ArrowRight, Pencil, Play, Plus, RotateCw, Search, Server, Square, Star, Trash2 } from 'lucide-react'
+import { Pencil, Play, Plus, RotateCw, Server, Square, Star, Trash2 } from 'lucide-react'
 import type { Forward } from '../../shared/api'
 import { sameConnectionTarget, tunnelRouteSchema, type Host, type Tunnel, type Workspace } from '../../shared/schema'
 import { sameRoute, sameTunnelTarget } from '../../shared/tunnels'
@@ -148,9 +148,9 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
     <PageHeader title="端口转发"
       action={<Button variant="primary" onClick={() => setEditor('new')} disabled={!hosts.size && !temporary}><Plus size={15} />新建隧道</Button>} />
     {!!rows.length && <div className="tunnel-tools">
-      <div className="segmented">{filters.map(value => <button key={value} type="button" aria-pressed={filter === value}
+      <div className="segmented" role="group" aria-label="筛选隧道">{filters.map(value => <button key={value} type="button" aria-pressed={filter === value}
         className={filter === value ? 'active' : ''} onClick={() => setFilter(value)}>{value}</button>)}</div>
-      <label className="vault-search tunnel-search"><Search size={14} /><input type="search" aria-label="搜索隧道" placeholder="搜索名称、主机或端口" value={query} onChange={event => setQuery(event.target.value)} /></label>
+      <input className="tunnel-search" type="search" aria-label="搜索隧道" placeholder="搜索名称、主机或端口" value={query} onChange={event => setQuery(event.target.value)} />
     </div>}
     <div className="forward-list" ref={listRef}>{visible.map(({ id, rule, live, host, path }) => {
       const owner = live && sessions.find(item => item.id === live.sessionId)
@@ -166,7 +166,7 @@ export const ForwardsPage = memo(function ForwardsPage({ workspace, update, onCo
           </div>
           <div className="forward-route"><code>{route(live ?? path)}</code></div>
           <div className="tunnel-meta">
-            <span className="tunnel-kind">{kinds.find(item => item.id === path.kind)?.label}</span>
+            {rule && rule.name !== defaultName(path) && <span className="tunnel-kind">{kinds.find(item => item.id === path.kind)?.label}</span>}
             <span><Server size={12} />{owner ? sessionLabel(owner) : host?.name}</span>
             {!rule && <span className="tag">临时</span>}
           </div>
@@ -280,11 +280,11 @@ function ForwardForm({ session, hosts, original, onClose, onSave }: FormProps) {
       </>}
       {kind === 'remote' && <>
         <div className="form-grid">
-          <Field label="远端监听地址" hint="服务器上监听的地址；0.0.0.0 会暴露给服务器可访问的网络。"><input required value={bindAddress} onChange={e => setBindAddress(e.target.value)} /></Field>
+          <Field label="远端监听地址" hint="使用 0.0.0.0 时，其他主机也可能访问此端口。"><input required value={bindAddress} onChange={e => setBindAddress(e.target.value)} /></Field>
           <Field label="远端监听端口"><input autoFocus type="number" required min={1} max={65535} value={bindPort} onChange={e => setBindPort(e.target.value)} /></Field>
         </div>
         <div className="form-grid">
-          <Field label="本机目标地址" hint="本机可访问的服务地址。"><input required value={targetHost} onChange={e => setTargetHost(e.target.value)} /></Field>
+          <Field label="本机目标地址"><input required value={targetHost} onChange={e => setTargetHost(e.target.value)} /></Field>
           <Field label="本机目标端口"><input type="number" required min={1} max={65535} value={targetPort} onChange={e => setTargetPort(e.target.value)} /></Field>
         </div>
       </>}
@@ -294,7 +294,7 @@ function ForwardForm({ session, hosts, original, onClose, onSave }: FormProps) {
       <div className="modal-actions">
         <Button type="button" disabled={busy} onClick={onClose}>取消</Button>
         {!temporary && <Button type="submit" value="save" disabled={busy}>保存规则</Button>}
-        <Button type="submit" value="start" variant="primary" busy={busy}>{original ? '保存并启动' : '建立隧道'}<ArrowRight size={14} /></Button>
+        <Button type="submit" value="start" variant="primary" busy={busy}>{original ? '保存并启动' : '建立隧道'}</Button>
       </div>
     </form>
   </Modal>

@@ -294,7 +294,7 @@ try {
   }
   async function addHost({ name, username = 'tester', jumpId = '', startupCommand = '', identity = true }) {
     await nav.getByRole('link', { name: '主机', exact: true }).click()
-    await page.locator('.sidebar-add').click()
+    await page.getByRole('button', { name: '添加主机', exact: true }).click()
     const modal = dialog()
     await modal.getByLabel('主机名称', { exact: true }).fill(name)
     await modal.getByLabel('主机地址', { exact: true }).fill('127.0.0.1')

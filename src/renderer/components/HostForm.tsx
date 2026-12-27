@@ -59,7 +59,7 @@ export function HostForm({ host, workspace, onSave, onClose }: { host?: Host; wo
     }
     try { const parsed = hostSchema.parse({ ...form, ...((tags || original?.tags) && { tags: [...new Set(tags.split(/[,，\s]+/).filter(Boolean))] }) }); if (original?.routeReview && approved) delete parsed.routeReview; onSave(await api.saveHost(parsed, original)); onClose() } catch (e) { setError(errorMessage(e)) } finally { setBusy(false) }
   }
-  return <Modal title={host ? '编辑主机' : '添加一台主机'} subtitle={original ? `${original.username}@${original.address}:${original.port}` : '保存地址与登录方式，之后可一键发起 SSH 连接。'} onClose={onClose} wide>
+  return <Modal title={host ? '编辑主机' : '添加主机'} subtitle={original && `${original.username}@${original.address}:${original.port}`} onClose={onClose} wide>
     <form onSubmit={save} className="form-body host-editor">
       <section className="host-editor-section host-editor-primary" aria-label="连接信息">
         <h3><Server size={15} />连接信息</h3>

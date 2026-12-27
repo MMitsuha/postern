@@ -1,7 +1,3 @@
-/* ==========================================================================
-   Settings Appearance Mode Selector & Terminal Theme Gallery
-   ========================================================================== */
-
 .appearance-modes {
   max-width: 360px;
 }
@@ -117,24 +113,6 @@
 .theme-option-label svg {
   flex: none;
   color: var(--accent-text);
-}
-
-.theme-tone {
-  width: 8px;
-  height: 8px;
-  flex: none;
-  border-radius: 50%;
-  border: 1px solid var(--border-strong);
-}
-
-.theme-tone.dark {
-  background: #161b26;
-  border-color: #475569;
-}
-
-.theme-tone.light {
-  background: #f8fafc;
-  border-color: #94a3b8;
 }
 
 .terminal-color-fields {

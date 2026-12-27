@@ -1,7 +1,7 @@
 {
   "name": "postern",
   "version": "1.0.0",
-  "description": "A considered home for every host. Cross-platform SSH client with local encrypted backups.",
+  "description": "Cross-platform SSH and SFTP client with encrypted sync.",
   "desktopName": "Postern",
   "private": true,
   "main": "./out/main/index.js",

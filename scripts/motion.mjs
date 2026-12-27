@@ -20,7 +20,7 @@ try {
   const animationNames = locator => locator.evaluate(element => element.getAnimations().map(animation => animation.animationName ?? animation.transitionProperty ?? 'layout'))
   await settle()
 
-  const add = page.locator('.sidebar-add'), modal = page.locator('dialog.modal')
+  const add = page.getByRole('button', { name: '添加主机', exact: true }), modal = page.locator('dialog.modal')
   await add.click()
   assert.ok((await animationNames(modal)).includes('dialog-enter'))
   await settle()

@@ -113,6 +113,7 @@ export function App() {
   const [platform, setPlatform] = useState(''), [secureStorage, setSecureStorage] = useState(false), [version, setVersion] = useState(''), [loadError, setLoadError] = useState('')
   const { route, navigate, back, forward, canBack, canForward } = useNavigation()
   const view = route.view, active = route.sessionId ?? 'home'
+  const onHostsPage = view === 'workspace' && active === 'home'
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
   const [fileRequest, setFileRequest] = useState<FileRequest>()
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
@@ -706,7 +707,7 @@ export function App() {
     { id: 'copy-address', label: '复制主机地址', icon: <Copy size={14} />, separatorBefore: true, onSelect: () => void copyHostText(menuHost.address, '主机地址已复制') },
     { id: 'copy-command', label: '复制 SSH 命令', disabled: !!menuHost.routeReview, icon: <SquareTerminal size={14} />, onSelect: () => void copyHostText(formatSshCommand(menuHost, platform === 'win32' ? 'powershell' : 'posix'), 'SSH 命令已复制') },
     { id: 'delete', label: '删除主机', icon: <Trash2 size={14} />, separatorBefore: true, danger: true, onSelect: () => setDeleteHost(menuHost) }
-  ] : [{ id: 'add', label: '添加主机', icon: <Plus size={15} />, onSelect: () => setHostForm('new') }]
+  ] : [{ id: 'add', label: '添加主机', icon: <Plus size={15} />, onSelect: addHost }]
   const tabMenuItems: ContextMenuItem[] = tabMenu ? [
     { id: 'rename', label: '重命名标签', icon: <Pencil size={14} />, onSelect: () => setRenamingId(tabMenu.session.id) },
     ...(tabMenu.session.status === 'error' || tabMenu.session.status === 'closed' || tabMenu.session.status === 'restored' ? [{ id: 'reconnect', label: '重新连接', icon: <RotateCw size={14} />, onSelect: () => reconnect(tabMenu.session) }] : []),
@@ -769,7 +770,7 @@ export function App() {
     { id: 'page-settings', label: '偏好设置', group: '页面', icon: <Settings2 size={15} />, run: () => show('settings') },
     ...localProfiles.map(profile => ({ id: 'local-' + profile.id, label: '本地终端 · ' + profile.label, group: '操作', icon: <SquareTerminal size={15} />, run: () => openLocal(profile) })),
     { id: 'quick-connect', label: '快速连接', group: '操作', icon: <SquareTerminal size={15} />, run: openQuickConnect },
-    { id: 'action-new-host', label: '添加主机', group: '操作', icon: <Plus size={15} />, run: () => setHostForm('new') },
+    { id: 'action-new-host', label: '添加主机', group: '操作', icon: <Plus size={15} />, run: addHost },
     { id: 'action-import-config', label: '导入 OpenSSH 配置', group: '操作', icon: <Download size={15} />, run: () => void importConfig() },
     { id: 'action-import-hosts', label: '导入 known_hosts', group: '操作', icon: <FileKey size={15} />, run: () => void importKnownHosts() },
     ...(focusedSession?.status === 'connected' && !focusedSession.host.local ? [{ id: 'action-broadcast', label: broadcasting ? '停止广播' : '广播输入', group: '当前会话', icon: <Radio size={15} />, run: () => toggleBroadcast(focusedSession.id) }] : []),
@@ -801,7 +802,7 @@ export function App() {
         </div>
       </div>
       <div className="session-tabs" ref={tabsRef} role="tablist" aria-label="工作区与会话">
-        <button role="tab" aria-selected={view === 'workspace' && active === 'home'} className={`workspace-tab ${view === 'workspace' && active === 'home' ? 'active' : ''}`} onClick={() => { show('workspace') }}><PanelsTopLeft size={15} /><span>工作区</span></button>
+        <button role="tab" aria-selected={onHostsPage} className={`workspace-tab ${onHostsPage ? 'active' : ''}`} onClick={showHosts}><PanelsTopLeft size={15} /><span>工作区</span></button>
         {sessions.map((session, index) => <div key={session.id} data-motion-key={session.id} role="tab"
           title={`${sessionLabel(session)} · ${sessionEndpoint(session)}\n双击改名，拖动排序或分屏`} aria-selected={selectedTab(session)}
           tabIndex={0} className={`session-tab ${selectedTab(session) ? 'active' : ''} ${splitIds?.includes(session.id) ? 'split-tab' : ''} ${draggedSessionId === session.id ? 'dragging' : ''}`}
@@ -875,7 +876,7 @@ export function App() {
         </div>)}
         {isDesktop&&<IconButton label="新建窗口" className="new-tab-button" onClick={()=>void api.newWindow()}><PanelsTopLeft size={15}/></IconButton>}
         <IconButton label="工作区模板" className="new-tab-button" onClick={()=>setTemplates(true)}><Columns2 size={15}/></IconButton>
-        <IconButton label="添加主机 / 新会话" className="new-tab-button" onClick={() => setHostForm('new')}><Plus size={15} /></IconButton>
+        {!onHostsPage && <IconButton label="添加主机" className="new-tab-button" onClick={addHost}><Plus size={15} /></IconButton>}
         <div className="titlebar-drag" />
       </div>
       <button type="button" className="palette-trigger tools-trigger" onClick={()=>setTools('ai')}><PanelsTopLeft size={15}/>工具与团队</button>
@@ -899,11 +900,10 @@ export function App() {
         counts={{ hosts: workspace.hosts.length, identities: workspace.identities.length, snippets: workspace.snippets.length, forwards: forwards.length }}
         onSelect={selectHost}
         onConnect={connectHost}
-        onAdd={addHost}
         onMenu={openHostMenu}
       />
       <main className="main-content" inert={drawerOpen}>
-        <PagePanel key={`workspace-${workspaceRevision}`} active={view === 'workspace' && active === 'home'}>
+        <PagePanel key={`workspace-${workspaceRevision}`} active={onHostsPage}>
           <Collection update={setWorkspace} usage={usage} onBatch={onBatch} local={local} quickConnect={quickConnect}
             importConfig={isDesktop ? importConfig : undefined} workspace={workspace} shell={platform === 'win32' ? 'powershell' : 'posix'}
             selected={selected} select={setSelected} connect={connectHost} add={addHost} edit={setHostForm} remove={setDeleteHost}

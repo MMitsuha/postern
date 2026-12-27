@@ -1,8 +1,3 @@
-/* ==========================================================================
-   Integrations, Team Workspace, Workspace Tools & Collaboration Strip
-   Consumes only Postern Vault semantic tokens (see styles.css).
-   ========================================================================== */
-
 .tools-trigger {
   width: auto;
   min-width: max-content;
@@ -26,13 +21,6 @@
 
 .integrations .segmented button {
   white-space: nowrap;
-  flex: 1;
-}
-
-.tool-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 14px;
 }
 
 .tool-row {

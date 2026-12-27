@@ -1,5 +1,5 @@
 import { useState, useEffect, type ReactNode } from 'react'
-import type { Candidate, ModelInput, Peripheral, Provider } from '../../shared/integrations'
+import type { Candidate, CloudAction, Finding, ImportState, ModelInput, Peripheral, Provider } from '../../shared/integrations'
 import { modelSchema, providerSchema, peripheralSchema } from '../../shared/integrations'
 import type { Workspace } from '../../shared/schema'
 import type { Session } from '../types'
@@ -36,26 +36,19 @@ export function terminalHost(name: string, address: string, port: number): Sessi
   }
 }
 export function Integrations({ initial, close, ...props }: ToolProps & { initial: ToolPage; close: () => void }) {
-  const [page, set] = useState(initial)
+  const [page, setPage] = useState(initial)
+  const Panel = { ai: Generate, cloud: Inventory, devices: Devices, team: TeamPanel }[page]
   return (
     <Modal title="工具与团队" wide onClose={close}>
       <div className="form-body integrations">
-        <div className="segmented">
-          {(Object.keys(toolNames) as ToolPage[]).map((k) => (
-            <button type="button" key={k} className={k === page ? 'active' : ''} onClick={() => set(k)}>
-              {toolNames[k]}
+        <div className="segmented" role="group" aria-label="工具">
+          {(Object.keys(toolNames) as ToolPage[]).map((key) => (
+            <button type="button" key={key} className={key === page ? 'active' : ''} aria-pressed={key === page} onClick={() => setPage(key)}>
+              {toolNames[key]}
             </button>
           ))}
         </div>
-        {page === 'ai' ? (
-          <Generate {...props} />
-        ) : page === 'cloud' ? (
-          <Inventory {...props} />
-        ) : page === 'devices' ? (
-          <Devices {...props} />
-        ) : (
-          <TeamPanel {...props} />
-        )}
+        <Panel {...props} />
       </div>
     </Modal>
   )
@@ -68,9 +61,10 @@ export function Feedback({ children }: { children: ReactNode }) {
   ) : null
 }
 const configKey = 'postern.model.v1'
+const ollamaEndpoint = 'http://127.0.0.1:11434/api/chat'
 function initialModel(): ModelInput {
   const fallback: ModelInput = {
-    endpoint: 'http://127.0.0.1:11434/api/chat',
+    endpoint: ollamaEndpoint,
     model: 'qwen3:8b',
     format: 'ollama',
     apiKey: '',
@@ -84,18 +78,26 @@ function initialModel(): ModelInput {
   }
 }
 function Generate({ active, insert, selection }: ToolProps) {
-  const [analysis,analyze]=useState(!!selection)
-  const [selected,editSelection]=useState(selection?.slice(0,4096)??'')
+  const [analysis, setAnalysis] = useState(!!selection)
+  const [selected, editSelection] = useState(selection?.slice(0, 4096) ?? '')
   const [form, set] = useState(initialModel),
     [text, preview] = useState(''),
     [busy, wait] = useState(false),
     [error, fail] = useState('')
+  const prompt = analysis ? selected : form.prompt
+
+  function changeMode(analyze: boolean) {
+    if (analysis === analyze) return
+    setAnalysis(analyze)
+    preview('')
+    fail('')
+  }
   async function generate() {
     wait(true)
     fail('')
     preview('')
     try {
-      const input = modelSchema.parse({...form,analysis,prompt:analysis?selected:form.prompt})
+      const input = modelSchema.parse({ ...form, analysis, prompt })
       const { model, endpoint, format, shell } = input
       const command = await api.generateCommand(input)
       localStorage.setItem(configKey, JSON.stringify({ model, endpoint, format, shell }))
@@ -117,7 +119,7 @@ function Generate({ active, insert, selection }: ToolProps) {
                 ...form,
                 apiKey: '',
                 format: e.target.value as ModelInput['format'],
-                endpoint: e.target.value === 'chat' ? '' : 'http://127.0.0.1:11434/api/chat'
+                endpoint: e.target.value === 'chat' ? '' : ollamaEndpoint
               })
             }
           >
@@ -152,31 +154,35 @@ function Generate({ active, insert, selection }: ToolProps) {
           />
         </Field>
       </div>
-      <div className="segmented">
-        <button disabled={busy} className={!analysis?'active':''} onClick={()=>{analyze(false);preview('')}}>生成单行命令</button>
-        <button disabled={busy} className={analysis?'active':''} onClick={()=>{analyze(true);preview('')}}>分析终端输出</button>
+      <div className="segmented" role="group" aria-label="AI 操作">
+        <button disabled={busy} className={!analysis ? 'active' : ''} aria-pressed={!analysis} onClick={() => changeMode(false)}>生成单行命令</button>
+        <button disabled={busy} className={analysis ? 'active' : ''} aria-pressed={analysis} onClick={() => changeMode(true)}>分析终端输出</button>
       </div>
-      {analysis?<Field label="待分析的文本" hint="最多 4096 字符。请先删去敏感内容，点击分析才会发送到所填接口。">
-        <textarea rows={7} className="mono" maxLength={4096} value={selected} onChange={e=>editSelection(e.target.value)}/>
-      </Field>:<Field label="想完成什么操作？" hint="只发送填写的需求和命令类型。请勿输入密码、令牌或其他敏感信息。">
-        <textarea
-          rows={3}
-          value={form.prompt}
-          onChange={(e) => set({ ...form, prompt: e.target.value })}
-          placeholder="列出当前目录占用空间最大的 10 个子目录"
-        />
-      </Field>}
+      {analysis ? (
+        <Field label="待分析的文本" hint="最多 4096 字符。请先删去敏感内容，点击「发送并分析」后才会发送到所填接口。">
+          <textarea rows={7} className="mono" maxLength={4096} value={selected} onChange={e => editSelection(e.target.value)} />
+        </Field>
+      ) : (
+        <Field label="操作需求" hint="只发送需求和命令类型。请勿输入密码、令牌或其他敏感信息。">
+          <textarea
+            rows={3}
+            value={form.prompt}
+            onChange={(e) => set({ ...form, prompt: e.target.value })}
+            placeholder="列出当前目录占用空间最大的 10 个子目录"
+          />
+        </Field>
+      )}
       <Button
         variant="primary"
-        disabled={!(analysis?selected:form.prompt).trim() || !form.model || !form.endpoint}
+        disabled={!prompt.trim() || !form.model || !form.endpoint}
         busy={busy}
         onClick={() => void generate()}
       >
-        {analysis?'发送并分析':'生成命令'}
+        {analysis ? '发送并分析' : '生成命令'}
       </Button>
       <Feedback>{error}</Feedback>
-      {analysis&&text&&<pre className="code-block ai-explanation">{text}</pre>}
-      {!analysis&&text && (
+      {analysis && text && <pre className="code-block ai-explanation" tabIndex={0}>{text}</pre>}
+      {!analysis && text && (
         <>
           <Field label="命令预览" hint="请先核对命令。插入后由你按回车执行。">
             <input className="mono" value={text} onChange={(e) => preview(e.target.value)} />
@@ -194,36 +200,12 @@ function Generate({ active, insert, selection }: ToolProps) {
 }
 
 function Inventory({ update }: ToolProps) {
-  const [findings, report] = useState<import('../../shared/integrations').Finding[]>([])
-  async function approve(host: string, before: string, after: string) {
-    wait(true)
-    fail('')
-    try {
-      update(await api.applyCloud({ host, before, after, provider: providerSchema.parse(form) }))
-      report((current) => current.filter((row) => row.host !== host))
-    } catch (e) {
-      fail(errorMessage(e))
-    } finally {
-      wait(false)
-    }
-  }
-  const [schedule, setSchedule] = useState<import('../../shared/integrations').ImportState>()
-  async function configure(
-    value: Provider | import('../../shared/integrations').CloudAction | null | 'check' | 'status'
-  ) {
-    wait(true)
-    fail('')
-    try {
-      setSchedule(await api.schedule(value))
-    } catch (e) {
-      fail(errorMessage(e))
-    } finally {
-      wait(false)
-    }
-  }
-  useEffect(() => {
-    void configure('status')
-  }, [])
+  const [schedule, setSchedule] = useState<ImportState>()
+  const [inventory, setInventory] = useState<{ rows: Candidate[]; findings: Finding[] }>()
+  const [checked, select] = useState<string[]>([])
+  const [busy, wait] = useState(false)
+  const [error, fail] = useState('')
+  const [note, setNote] = useState('')
   const [form, set] = useState<Provider>({
     provider: 'aliyun',
     region: 'cn-hangzhou',
@@ -233,49 +215,74 @@ function Inventory({ update }: ToolProps) {
     username: 'root',
     privateIp: false
   })
-  const [rows, show] = useState<Candidate[]>([]),
-    [checked, select] = useState<string[]>([]),
-    [busy, wait] = useState(false),
-    [error, fail] = useState(''),
-    [note, status] = useState('')
+  const rows = inventory?.rows ?? []
+
   function patch(value: Partial<Provider>) {
     set({ ...form, ...value })
-    show([])
-    report([])
+    setInventory(undefined)
     select([])
-    status('')
+    setNote('')
+    fail('')
   }
-  async function run(save: boolean) {
+
+  async function run(operation: () => Promise<void>) {
     wait(true)
     fail('')
-    status('')
     try {
-      if (!save) {
-        const result = await api.inventory(providerSchema.parse(form))
-        const batch = result.rows
-        report(result.findings)
-        show(batch)
-        select(batch.map((r) => r.sourceId))
-        status('已找到 ' + batch.length + ' 台有匹配地址的实例。')
-      } else {
-        const result = await api.importCloud(rows.filter((r) => checked.includes(r.sourceId)))
-        update(result.workspace)
-        status('新增 ' + result.imported + ' 台，跳过重复 ' + (checked.length - result.imported) + ' 台。')
-        show([])
-        select([])
-        report([])
-        set({ ...form, secret: '', token: '' })
-      }
+      await operation()
     } catch (e) {
       fail(errorMessage(e))
     } finally {
       wait(false)
     }
   }
+
+  function configure(value: Provider | CloudAction | 'status') {
+    return run(async () => setSchedule(await api.schedule(value)))
+  }
+  useEffect(() => {
+    void configure('status')
+  }, [])
+
+  function load() {
+    return run(async () => {
+      setNote('')
+      const result = await api.inventory(providerSchema.parse(form))
+      setInventory(result)
+      select(result.rows.map(row => row.sourceId))
+      setNote(result.rows.length ? `找到 ${result.rows.length} 台有匹配地址的实例。` : '没有匹配地址的实例。')
+    })
+  }
+
+  function save() {
+    return run(async () => {
+      const result = await api.importCloud(rows.filter(row => checked.includes(row.sourceId)))
+      update(result.workspace)
+      patch({ secret: '', token: '' })
+      setNote(`新增 ${result.imported} 台，跳过重复 ${checked.length - result.imported} 台。`)
+    })
+  }
+
+  function finding({ host, name, status, before, after }: Finding, jobId?: string) {
+    function approve() {
+      if (!after) return
+      if (jobId) return configure({ op: 'apply', id: jobId, host, before, after })
+      return run(async () => {
+        update(await api.applyCloud({ host, before, after, provider: providerSchema.parse(form) }))
+        setInventory(current => current && { ...current, findings: current.findings.filter(row => row.host !== host) })
+      })
+    }
+    return (
+      <div key={host} className="tool-row">
+        <span>{name} · {status} · {before}{after && ' → ' + after}</span>
+        {after && <Button disabled={busy} onClick={approve}>核对并更新</Button>}
+      </div>
+    )
+  }
   const digital = form.provider === 'digitalocean'
   return (
     <>
-      <fieldset disabled={busy} className="tool-grid">
+      <fieldset disabled={busy} className="form-grid">
         <Field label="账号别名" hint="多个账号请使用不同别名，留空沿用旧版来源。">
           <input value={form.account ?? ''} onChange={(e) => patch({ account: e.target.value })} />
         </Field>
@@ -338,24 +345,7 @@ function Inventory({ update }: ToolProps) {
         <div className="tool-section" key={job.id}>
           <strong>{job.label}</strong>
           <small>{job.note || '解锁时每 30 分钟检查一次'}</small>
-          {job.findings.map((f) => (
-            <div key={f.host} className="tool-row">
-              <span>
-                {f.name} · {f.status} · {f.before}
-                {f.after ? ' → ' + f.after : ''}
-              </span>
-              {f.after && (
-                <Button
-                  disabled={busy}
-                  onClick={() =>
-                    void configure({ op: 'apply', id: job.id, host: f.host, before: f.before, after: f.after! })
-                  }
-                >
-                  核对并更新
-                </Button>
-              )}
-            </div>
-          ))}
+          {job.findings.map(row => finding(row, job.id))}
           <div className="tool-row">
             <Button disabled={busy} onClick={() => void configure({ op: 'check', id: job.id })}>
               立即检查
@@ -366,53 +356,44 @@ function Inventory({ update }: ToolProps) {
           </div>
         </div>
       ))}
-      <p className="field-hint">只需列出实例的权限。密钥不写入主机库。地址变化需单独确认，清单缺失不会删除主机。</p>
-      <Button busy={busy} disabled={!form.secret || (!digital && !form.accessId)} onClick={() => void run(false)}>
+      <p className="field-hint">只需列出实例的权限。密钥不写入主机配置。地址变化需单独确认，清单缺失不会删除主机。</p>
+      <Button busy={busy} disabled={!form.secret || (!digital && !form.accessId)} onClick={load}>
         获取实例
       </Button>
       <Feedback>{error}</Feedback>
       {note && <p role="status">{note}</p>}
-      {findings.map((row) => (
-        <div key={row.host} className="tool-row">
-          <span>
-            {row.name} · {row.status} · {row.before}
-            {row.after ? ' → ' + row.after : ''}
-          </span>
-          {row.after && (
-            <Button disabled={busy} onClick={() => void approve(row.host, row.before, row.after!)}>
-              核对并更新
-            </Button>
-          )}
+      {inventory?.findings.map(row => finding(row))}
+      {rows.length > 0 && (
+        <div className="tool-list">
+          {rows.map(row => (
+            <label key={row.sourceId} className="check-label">
+              <input
+                type="checkbox"
+                disabled={busy}
+                checked={checked.includes(row.sourceId)}
+                onChange={e =>
+                  select(e.target.checked ? [...checked, row.sourceId] : checked.filter(id => id !== row.sourceId))
+                }
+              />
+              {row.name} · {row.address}{row.group && ' · ' + row.group}
+            </label>
+          ))}
         </div>
-      ))}
-      {(rows.length > 0 || note.startsWith('已找到')) && (
-        <>
-          <div className="tool-list">
-            {rows.map((r) => (
-              <label key={r.sourceId} className="check-label">
-                <input
-                  type="checkbox"
-                  checked={checked.includes(r.sourceId)}
-                  onChange={(e) =>
-                    select(e.target.checked ? [...checked, r.sourceId] : checked.filter((k) => k !== r.sourceId))
-                  }
-                />
-                {r.name} · {r.address} · {r.group}
-              </label>
-            ))}
-          </div>
-          <div className="modal-actions">
-            <Button disabled={busy} onClick={() => void configure(form)}>
-              定时导入全部新实例
-            </Button>
-            <Button onClick={() => select(checked.length ? [] : rows.map((r) => r.sourceId))}>
+      )}
+      {inventory && (
+        <div className="modal-actions">
+          <Button disabled={busy} onClick={() => void configure(form)}>
+            定时导入全部新实例
+          </Button>
+          {rows.length > 0 && <>
+            <Button disabled={busy} onClick={() => select(checked.length ? [] : rows.map(row => row.sourceId))}>
               {checked.length ? '清空选择' : '全选'}
             </Button>
-            <Button variant="primary" busy={busy} disabled={!checked.length} onClick={() => void run(true)}>
+            <Button variant="primary" busy={busy} disabled={!checked.length} onClick={save}>
               导入选中的 {checked.length} 台
             </Button>
-          </div>
-        </>
+          </>}
+        </div>
       )}
     </>
   )
@@ -460,17 +441,17 @@ function Devices({ open }: ToolProps) {
   }
   return (
     <>
-      <div className="segmented">
-        <button className={!serial ? 'active' : ''} onClick={() => toggle(false)}>
+      <div className="segmented" role="group" aria-label="连接方式">
+        <button className={!serial ? 'active' : ''} aria-pressed={!serial} onClick={() => toggle(false)}>
           Telnet
         </button>
-        <button className={serial ? 'active' : ''} onClick={() => toggle(true)}>
+        <button className={serial ? 'active' : ''} aria-pressed={serial} onClick={() => toggle(true)}>
           串口
         </button>
       </div>
       {serial ? (
         <>
-          <div className="tool-grid">
+          <div className="form-grid">
             <Field label="串口设备">
               <select value={device.path} onChange={(e) => set({ ...device, path: e.target.value })}>
                 {ports.length ? ports.map((p) => <option key={p}>{p}</option>) : <option value="">未检测到串口</option>}
@@ -524,7 +505,7 @@ function Devices({ open }: ToolProps) {
         </>
       ) : (
         <>
-          <div className="tool-grid">
+          <div className="form-grid">
             <Field label="Telnet 地址">
               <input value={net.address} onChange={(e) => change({ ...net, address: e.target.value })} />
             </Field>
@@ -541,7 +522,7 @@ function Devices({ open }: ToolProps) {
           <p className="form-error">Telnet 明文传输账号、密码和会话内容。请仅在可信的隔离网络中使用。</p>
         </>
       )}
-      <p className="field-hint">当前连接是临时会话，关闭标签即释放连接，不保存登录内容。</p>
+      <p className="field-hint">关闭标签即断开连接，不保存登录信息。</p>
       <Feedback>{error}</Feedback>
       <Button variant="primary" disabled={serial ? !device.path : !net.address} onClick={connect}>
         {serial ? '打开串口' : '连接 Telnet'}

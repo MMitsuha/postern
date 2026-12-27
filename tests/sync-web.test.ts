@@ -75,6 +75,9 @@ it('binds management forms to a browser session and keeps desktop and web creden
   const token = await deviceLogin('alice', 'Laptop <A>')
   const sessions = await web.get('sessions')
   expect(sessions.text).toContain('Laptop &lt;A&gt;')
+  expect(sessions.text).toContain('当前会话')
+  expect(sessions.text.match(/action="\?action=revoke"/g)).toHaveLength(1)
+  expect(sessions.text).toContain('action="?action=logout"')
   for (const secret of [password, token, web.jar.get('postern_session')!]) expect(sessions.text).not.toContain(secret)
   expect((await web.get('admin')).status).toBe(403)
   expect((await web.post('registration', { open: 'no' })).status).toBe(403)
@@ -106,6 +109,9 @@ it('enforces the console registration policy, suspension and credential resets o
   expect((await admin.post('create', { username: 'alice', password })).status).toBe(303)
   expect((await admin.post('create', { username: 'alice', password })).status).toBe(409)
   const index = await admin.get('admin')
+  expect(index.text).toContain('服务状态')
+  expect(index.text).toContain('action="?action=prune"')
+  expect(index.text).toContain('action="?action=registration"')
   const target = { user: index.text.match(/管理 alice[\s\S]*?name="user" value="([a-f0-9]{32})"/)![1] }
   const operator = service.store.accounts.list(0).find(row => row.admin)!
   expect((await admin.post('disable', { user: operator.id })).status).toBe(403)

@@ -15,7 +15,7 @@ import { CURRENT_SCHEMA_VERSION, RequestError } from '../server/database'
 import { AccountLimiter, clientAddress, errorHeaders, publicError } from '../server/http'
 import { SyncNotifications } from '../server/notifications'
 import { SyncStore } from '../server/store'
-import { adminView, auditView, historyView, layout, overviewView, sessionView } from '../server/views'
+import { adminView, auditView, historyView, layout, overviewView, sessionView, signInView } from '../server/views'
 import { createWorkspace } from '../src/shared/defaults'
 import type { SyncDocument } from '../src/shared/sync'
 
@@ -542,7 +542,7 @@ describe('migrations, maintenance & SyncStore (server/database.ts, server/store.
     }
   })
 
-  it('tracks bytes/encrypted metadata, vaultSummary, stats, health, prune (preserving head & receipt-pinned revisions), maxRevisions, and backupTo', async () => {
+  it('tracks workspace statistics and preserves current and receipt-pinned revisions during maintenance', async () => {
     const dir = makeTempDir('postern-store-maint-')
     const store = new SyncStore(dir, { auditMaxRows: 5 })
     try {
@@ -583,7 +583,7 @@ describe('migrations, maintenance & SyncStore (server/database.ts, server/store.
         })
       }
 
-      const summary = store.vaultSummary(alice.id)
+      const summary = store.workspaceSummary(alice.id)
       expect(summary).toMatchObject({
         revision: 6,
         encrypted: true,
@@ -1001,6 +1001,39 @@ describe('views & built CLI (server/views.ts, .cache/sync-server/sync.mjs)', () 
     }
   })
 
+  it('warns about HTTP before sign-in and respects the registration policy', () => {
+    const login = signInView(false, true, 'csrf', { secure: false })
+    expect(login).toMatch(/明文传输[\s\S]*name="password"/)
+    expect(login).toContain('href="?view=register"')
+    const closed = signInView(false, false, 'csrf', { secure: true })
+    expect(closed).not.toContain('明文传输')
+    expect(closed).toContain('公开注册已关闭')
+    expect(closed).not.toContain('href="?view=register"')
+  })
+
+  it('shows setup instructions until the first sync, then shows one revision summary and one link per page', () => {
+    const actor: Actor = { user: 1, username: 'alice', admin: false, sessionId: '1'.repeat(32), label: '网页控制台' }
+    const summary = { revision: 0, encrypted: false, totalBytes: 0, latestBytes: 0, revisionCount: 0, activeSessions: 1, auditCount: 0 }
+    const empty = overviewView(summary)
+    expect(empty).toContain('偏好设置 → 配置同步')
+    expect(empty).toContain('手机端「加密同步」')
+    expect(empty).not.toContain('端到端加密')
+
+    const content = overviewView(
+      { ...summary, revision: 4, encrypted: true, totalBytes: 4096, latestBytes: 2048, revisionCount: 2 },
+      { revision: 4, source: 'Laptop', created: Date.now() }
+    )
+    expect(content).not.toContain('偏好设置 → 配置同步')
+    expect(content).toContain('v4')
+    expect(content).toContain('Laptop')
+    expect(content).toContain('2.00 KB')
+    expect(content).toContain('2 个版本，共 4.00 KB')
+    expect(content.match(/端到端加密/g)).toHaveLength(1)
+    const page = layout('工作区概览', content, actor, 'csrf', 'overview')
+    const links = [...page.matchAll(/href="\?view=(\w+)"/g)].map(match => match[1])
+    expect(links.sort()).toEqual(['audit', 'history', 'overview', 'sessions'])
+  })
+
   it('escapes untrusted HTML across overviewView, sessionView, historyView, auditView, and adminView', () => {
     const payload = '<script>alert("xss")</script><img src=x onerror=alert(1)>'
     const escaped = '&lt;script&gt;alert(&quot;xss&quot;)&lt;/script&gt;&lt;img src=x onerror=alert(1)&gt;'
@@ -1063,7 +1096,8 @@ describe('views & built CLI (server/views.ts, .cache/sync-server/sync.mjs)', () 
     ]
 
     const encryptedHeadHtml = historyView(rows, 3, true, 1)
-    expect(encryptedHeadHtml).toContain('<span class="state">当前版本</span>')
+    expect(encryptedHeadHtml).toContain('当前版本')
+    expect(encryptedHeadHtml).not.toContain('?view=restore&amp;from=3&amp;head=3')
     expect(encryptedHeadHtml).toContain('?view=restore&amp;from=2&amp;head=3')
     expect(encryptedHeadHtml).toContain('不可恢复（未加密）')
     expect(encryptedHeadHtml).not.toContain('?view=restore&amp;from=1&amp;head=3')

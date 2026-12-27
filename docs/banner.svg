@@ -1,7 +1,7 @@
 <svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
      width="1200" height="360" viewBox="0 0 1200 360" role="img" aria-labelledby="banner-title banner-desc">
-  <title id="banner-title">Postern — 跨平台 SSH 工作区</title>
-  <desc id="banner-desc">Postern 是一款适用于 macOS、Windows、Linux、iOS 和 Android 的现代 SSH 工作区，支持多级分屏终端、远程开发预览、双栏 SFTP、端口转发、端到端加密同步与团队实时协作。</desc>
+  <title id="banner-title">Postern</title>
+  <desc id="banner-desc">Postern 的 SSH 终端和 SFTP 文件传输示意图。</desc>
 
   <defs>
     <!-- Canvas clip & outer background -->
@@ -15,7 +15,6 @@
       <stop offset="100%" stop-color="#0b1522"/>
     </linearGradient>
 
-    <!-- Atmospheric glows echoing Postern's teal/aqua palette -->
     <radialGradient id="glow-teal" cx="0.16" cy="0.34" r="0.48">
       <stop offset="0%" stop-color="#14b8a6" stop-opacity="0.22"/>
       <stop offset="45%" stop-color="#0f766e" stop-opacity="0.08"/>
@@ -74,7 +73,7 @@
       <stop offset="100%" stop-color="#14b8a6" stop-opacity="0"/>
     </linearGradient>
 
-    <!-- Authentic Postern app icon definitions (from src/renderer/postern.svg) -->
+    <!-- App icon from src/renderer/postern.svg -->
     <path id="icon-tile" d="M180 40H332C434 40 472 78 472 180V332C472 434 434 472 332 472H180C78 472 40 434 40 332V180C40 78 78 40 180 40Z"/>
     <linearGradient id="icon-edge" x2=".65" y2="1">
       <stop stop-color="#7194b8"/>
@@ -141,23 +140,18 @@
 
   <!-- Main clipped banner container -->
   <g clip-path="url(#card-clip)">
-    <!-- Base canvas & atmospheric lighting -->
     <rect width="1200" height="360" fill="url(#bg-canvas)"/>
     <rect width="1200" height="360" fill="url(#grid)" mask="url(#grid-mask)"/>
     <rect width="1200" height="360" fill="url(#glow-teal)"/>
     <rect width="1200" height="360" fill="url(#glow-cyan)"/>
     <rect width="1200" height="360" fill="url(#glow-top-right)"/>
 
-    <!-- Subtle architectural arc lines -->
     <circle cx="1060" cy="340" r="290" fill="none" stroke="#2dd4bf" stroke-opacity="0.06" stroke-width="1"/>
     <circle cx="1060" cy="340" r="390" fill="none" stroke="#38bdf8" stroke-opacity="0.045" stroke-width="1" stroke-dasharray="4 8"/>
     <line x1="60" y1="1" x2="1140" y2="1" stroke="url(#top-sheen)" stroke-width="1.5"/>
 
-    <!-- LEFT SECTION: Brand Identity -->
-    <!-- Soft halo behind icon -->
     <circle cx="101" cy="107" r="64" fill="#14b8a6" opacity="0.10" filter="url(#icon-shadow)"/>
 
-    <!-- Authentic Postern Icon (512px source scaled to ~90px) -->
     <g transform="translate(56 62) scale(0.176)">
       <use xlink:href="#icon-tile" y="7" fill="#051b39" opacity=".4" filter="url(#icon-shadow)"/>
       <use xlink:href="#icon-tile" fill="url(#icon-edge)" stroke="#183964" stroke-opacity=".4" stroke-width="2"/>
@@ -177,63 +171,20 @@
       </g>
     </g>
 
-    <!-- Wordmark + Eyebrow Pill -->
-    <text x="164" y="114" fill="url(#wordmark-fill)"
+    <text x="164" y="127" fill="url(#wordmark-fill)"
           font-family="-apple-system, BlinkMacSystemFont, 'SF Pro Display', 'Segoe UI', 'Inter', Helvetica, Arial, sans-serif"
-          font-size="52" font-weight="700" letter-spacing="-1.4">Postern</text>
-
-    <!-- Accent Pill beside wordmark -->
-    <g transform="translate(362 82)">
-      <rect x="0" y="0" width="140" height="26" rx="13" fill="#14b8a6" fill-opacity="0.13" stroke="#2dd4bf" stroke-opacity="0.38" stroke-width="1"/>
-      <circle cx="15" cy="13" r="3.2" fill="#2dd4bf"/>
-      <text x="80" y="17" text-anchor="middle" fill="#5eead4"
-            font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace"
-            font-size="11" font-weight="600" letter-spacing="0.8">SSH WORKSPACE</text>
-    </g>
-
-    <!-- Subtitle -->
-    <text x="165" y="144" fill="#94a3b8"
-          font-family="-apple-system, BlinkMacSystemFont, 'Segoe UI', 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif"
-          font-size="16" font-weight="500" letter-spacing="0.2">A considered home for every host.</text>
-
-    <!-- Accent divider -->
+          font-size="58" font-weight="700" letter-spacing="-1.4">Postern</text>
     <rect x="64" y="174" width="520" height="1.5" rx="1" fill="url(#accent-line)"/>
 
-    <!-- Primary Chinese Value Proposition -->
-    <text x="64" y="210" fill="#e6edf7"
+    <text x="64" y="229" fill="#e6edf7"
           font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', sans-serif"
-          font-size="20" font-weight="600" letter-spacing="0.4">跨平台 SSH 终端、SFTP 文件与加密团队工作区</text>
+          font-size="29" font-weight="600">SSH 终端与 SFTP 文件传输</text>
 
-    <text x="64" y="238" fill="#8b9ab5"
+    <text x="64" y="270" fill="#94a3b8"
           font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', 'Segoe UI', sans-serif"
-          font-size="13.5" font-weight="400" letter-spacing="0.2">多级分屏 · 远程服务预览 · 断点续传 SFTP · 端到端加密同步 · 实时终端协作</text>
+          font-size="18">macOS · Windows · Linux · iOS · Android</text>
 
-    <!-- Capability / Platform Pills -->
-    <g transform="translate(64 268)"
-       font-family="ui-monospace, 'SF Mono', 'JetBrains Mono', Menlo, Consolas, monospace"
-       font-size="11.5" font-weight="500">
-      <!-- Pill 1: Desktop -->
-      <rect x="0" y="0" width="178" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
-      <circle cx="15" cy="15" r="3.5" fill="#2dd4bf"/>
-      <text x="97" y="19" text-anchor="middle" fill="#d3dff0">macOS / Win / Linux</text>
-
-      <!-- Pill 2: Mobile -->
-      <rect x="188" y="0" width="130" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
-      <circle cx="203" cy="15" r="3.5" fill="#38bdf8"/>
-      <text x="261" y="19" text-anchor="middle" fill="#d3dff0">iOS / Android</text>
-
-      <!-- Pill 3: E2E Encryption -->
-      <rect x="328" y="0" width="124" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
-      <circle cx="343" cy="15" r="3.5" fill="#22c55e"/>
-      <text x="398" y="19" text-anchor="middle" fill="#d3dff0">AES-256-GCM</text>
-
-      <!-- Pill 4: License -->
-      <rect x="462" y="0" width="68" height="30" rx="8" fill="#161d2c" stroke="#273349" stroke-width="1"/>
-      <circle cx="477" cy="15" r="3.5" fill="#f59e0b"/>
-      <text x="504" y="19" text-anchor="middle" fill="#d3dff0">MIT</text>
-    </g>
-
-    <!-- RIGHT SECTION: Stylized Postern Workspace Window Preview -->
+    <!-- Session preview -->
     <g filter="url(#win-shadow)">
       <rect x="646" y="38" width="500" height="284" rx="13" fill="url(#win-bg)" stroke="url(#win-border)" stroke-width="1.2"/>
     </g>
@@ -262,10 +213,6 @@
       <!-- Tab 3: Local -->
       <rect x="968" y="44" width="84" height="22" rx="5.5" fill="#141a27" stroke="#243045" stroke-width="0.8"/>
       <text x="1010" y="58.5" text-anchor="middle" fill="#64748b" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10.5">03 zsh</text>
-
-      <!-- Sync badge on right of titlebar -->
-      <rect x="1078" y="46" width="56" height="18" rx="9" fill="#14b8a6" fill-opacity="0.16" stroke="#2dd4bf" stroke-opacity="0.35" stroke-width="0.8"/>
-      <text x="1106" y="58" text-anchor="middle" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5" font-weight="600">SYNC</text>
 
       <!-- Mini Sidebar Rail (left side of window: x 646..762) -->
       <rect x="646" y="72" width="116" height="224" fill="#101520"/>
@@ -335,35 +282,20 @@
       <!-- Horizontal Split Divider -->
       <line x1="762" y1="216" x2="1146" y2="216" stroke="#263248" stroke-width="1"/>
 
-      <!-- Bottom Split: Left = SFTP Transfer Progress (186px), Right = Live Collab / Security (197px) -->
-      <rect x="762" y="217" width="186" height="79" fill="#0f141e"/>
-      <line x1="948" y1="217" x2="948" y2="296" stroke="#222d42" stroke-width="1"/>
-      <rect x="949" y="217" width="197" height="79" fill="#0f141e"/>
-
-      <!-- Bottom-Left: SFTP Pane -->
-      <text x="774" y="234" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5" font-weight="600">SFTP · /srv/releases</text>
-      <text x="774" y="253" fill="#cbd5e1" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10">app-v1.0.tar.gz</text>
-      <text x="936" y="253" text-anchor="end" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">86%</text>
-      <rect x="774" y="261" width="162" height="5" rx="2.5" fill="#1e2738"/>
-      <rect x="774" y="261" width="138" height="5" rx="2.5" fill="#14b8a6"/>
-      <text x="774" y="282" fill="#64748b" font-family="-apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif" font-size="9.5">加密断点续传 · 42.8 MB/s</text>
-
-      <!-- Bottom-Right: Team & Vault Pane -->
-      <text x="961" y="234" fill="#8592ad" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5" font-weight="600">TEAM LIVE · E2E</text>
-      <circle cx="966" cy="252" r="3" fill="#22c55e"/>
-      <text x="975" y="255" fill="#cbd5e1" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="10">2 members joined</text>
-      <rect x="961" y="266" width="80" height="17" rx="4" fill="#1a2436" stroke="#2c3b55" stroke-width="0.7"/>
-      <text x="1001" y="277.5" text-anchor="middle" fill="#93c5fd" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9">WS /v2/live</text>
-      <rect x="1047" y="266" width="88" height="17" rx="4" fill="#14b8a6" fill-opacity="0.14" stroke="#2dd4bf" stroke-opacity="0.32" stroke-width="0.7"/>
-      <text x="1091" y="277.5" text-anchor="middle" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9">Vault Locked</text>
+      <rect x="762" y="217" width="384" height="79" fill="#0f141e"/>
+      <g font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="11">
+        <text x="774" y="237" fill="#8592ad">SFTP · /srv/releases</text>
+        <text x="774" y="258" fill="#cbd5e1">app-v1.0.tar.gz</text>
+        <text x="1134" y="258" text-anchor="end" fill="#5eead4">86%</text>
+      </g>
+      <rect x="774" y="269" width="360" height="5" rx="2.5" fill="#1e2738"/>
+      <rect x="774" y="269" width="310" height="5" rx="2.5" fill="#14b8a6"/>
 
       <!-- Bottom Status Bar (26px: y 296..322) -->
       <rect x="646" y="296" width="500" height="26" fill="#111622"/>
       <line x1="646" y1="296" x2="1146" y2="296" stroke="#222c40" stroke-width="1"/>
       <circle cx="662" cy="309" r="3" fill="#22c55e"/>
       <text x="671" y="312.5" fill="#94a3b8" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">3 Sessions Active</text>
-      <text x="794" y="312.5" fill="#64748b" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">Split Layout</text>
-      <text x="1134" y="312.5" text-anchor="end" fill="#5eead4" font-family="ui-monospace, 'SF Mono', Menlo, monospace" font-size="9.5">SHA-256 Verified</text>
     </g>
   </g>
 

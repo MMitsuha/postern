@@ -1,5 +1,5 @@
 import { useEffect, useState, type FormEvent } from 'react'
-import { CircleCheck, ExternalLink, LogOut, RefreshCw, Server } from 'lucide-react'
+import { ExternalLink, LogOut, RefreshCw } from 'lucide-react'
 import type { SyncStatus } from '../../shared/api'
 import { syncPasswordLimit, syncRegistrationPasswordMin, syncUsernameLimit } from '../../shared/sync-auth'
 import type { SyncServerInfo } from '../../shared/sync-protocol'
@@ -16,7 +16,7 @@ const conflictLabels: Record<string, string> = {
 
 function syncMessage(conflicts: string[]) {
   const groups = conflicts.map(path => conflictLabels[path] || conflictLabels[path.split('.')[0]] || '配置')
-  return groups.length ? `已处理 ${groups.length} 项冲突：${[...new Set(groups)].join('、')}。` : '本机与服务器的配置已同步。'
+  return groups.length ? `已处理 ${groups.length} 项冲突：${[...new Set(groups)].join('、')}。` : ''
 }
 
 export function SyncSettings({ update, unsaved, onSyncBusy }: {
@@ -130,50 +130,43 @@ export function SyncSettings({ update, unsaved, onSyncBusy }: {
   }
 
   return <section className="settings-section" aria-labelledby="sync-heading">
-    <div className="settings-label">
-      <span className="settings-icon" aria-hidden="true"><RefreshCw size={17} /></span>
-      <div><h3 id="sync-heading">配置同步</h3><p>端到端加密的多设备工作区同步。</p></div>
-    </div>
-    <div className="settings-content sync-settings">
-      <p className="sync-intro">工作区在本机加密后同步，包含私钥、密码和信任指纹。升级前的历史版本仍由原服务器密钥保护。</p>
+    <div className="settings-label"><RefreshCw size={19} /><h3 id="sync-heading">配置同步</h3></div>
+    <div className="settings-content">
       {insecure && <p className="form-error" role="alert">非本机同步服务器必须使用 HTTPS。</p>}
       {status?.loggedIn ? <>
-        <div className="sync-account">
-          <span className="sync-avatar" aria-hidden="true">{status.username.slice(0, 1).toUpperCase()}</span>
-          <div className="sync-account-copy">
-            <strong>{status.username}</strong>
-            <span className="mono"><Server size={12} />{status.endpoint}</span>
-            {status.deviceName && <span>本机设备 · {status.deviceName}</span>}
-          </div>
-          <span className="badge badge-success"><CircleCheck size={12} />已登录</span>
-        </div>
-        <p className="sync-meta">{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '正在进行首次同步…'}</p>
-        <div className="sync-actions">
+        <div className="settings-inline"><div>
+          <strong>{status.username}</strong>
+          <small className="mono">{status.endpoint}</small>
+          {status.deviceName && <small>本机 · {status.deviceName}</small>}
+          <small role="status">{status.lastSynced ? `上次同步 ${new Date(status.lastSynced).toLocaleString('zh-CN')} · 版本 ${status.revision}` : '尚未同步'}</small>
+        </div></div>
+        <div className="settings-actions">
           <Button variant="primary" disabled={busy || unsaved} onClick={() => void perform('run')}><RefreshCw size={14} />立即同步</Button>
           {consoleButton}
           <Button variant="ghost" disabled={busy} onClick={() => void perform('logout')}><LogOut size={14} />退出同步账号</Button>
         </div>
-        {unsaved && <p className="inline-note">请先保存上方已修改的偏好设置。</p>}
+        {unsaved && <p className="field-hint">同步前请先保存设置。</p>}
       </> : status && <form className="sync-form" onSubmit={submitAccount}>
+        <p className="field-hint">工作区和服务器指纹在本机加密后同步。选择“完整凭据”的身份也会同步私钥和密码。升级前的历史版本仍由原服务器密钥保护。</p>
         <Field label="同步服务器地址"><input type="url" placeholder="https://sync.example.com" required maxLength={2000} value={endpoint} disabled={busy} onChange={e => { setEndpoint(e.target.value); setChecked(null); setMessage(''); setError('') }} /></Field>
-        <div className="sync-actions"><Button type="button" disabled={busy || insecure || !endpoint.trim()} onClick={() => void inspect()}>检查服务器</Button>{consoleButton}</div>
-        {info && <p className="sync-status" role="status">{info.protocol === 1 ? '此服务需要升级后才能使用加密同步。' : registrationClosed ? '已连接，公开注册已关闭。请使用已有账号登录。' : '已连接，服务器允许注册新账号。'}</p>}
+        <div className="settings-actions"><Button type="button" disabled={busy || insecure || !endpoint.trim()} onClick={() => void inspect()}>检查服务器</Button>{consoleButton}</div>
+        {info && <p className="field-hint" role="status">{info.protocol === 1 ? '请先升级服务器以使用加密同步。' : registrationClosed ? '公开注册已关闭，请使用已有账号登录。' : '已连接，可注册新账号。'}</p>}
         <div className="form-grid">
           <Field label="用户名"><input required maxLength={syncUsernameLimit} autoComplete="username" value={username} onChange={e => setUsername(e.target.value)} /></Field>
-          <Field label="账号密码" hint={registering ? `注册密码至少需要 ${syncRegistrationPasswordMin} 个字符。` : undefined}>
+          <Field label="账号密码" hint={registering ? `至少 ${syncRegistrationPasswordMin} 个字符。` : undefined}>
             <input required type="password" minLength={registering ? syncRegistrationPasswordMin : undefined} maxLength={syncPasswordLimit} autoComplete={registering ? 'new-password' : 'current-password'} value={password} onChange={e => setPassword(e.target.value)} />
           </Field>
         </div>
         <Field label="同步口令" hint="至少 12 个字符，须与账号密码不同。首次使用时设定，各设备共用，遗失无法找回。">
           <input required type="password" minLength={12} maxLength={syncPasswordLimit} autoComplete="off" value={passphrase} onChange={e => setPassphrase(e.target.value)} />
         </Field>
-        <div className="sync-actions">
-          <Button type="submit" disabled={insecure} busy={busy}>{registering ? '注册并登录' : '登录同步服务器'}</Button>
+        <div className="settings-actions">
+          <Button type="submit" variant="primary" disabled={insecure} busy={busy}>{registering ? '注册并登录' : '登录同步服务器'}</Button>
           <Button type="button" variant="ghost" disabled={busy || registrationClosed} onClick={switchAuthMode}>{registering ? '返回登录' : '注册新账号'}</Button>
         </div>
       </form>}
       {error && <p className="form-error" role="alert">{error}</p>}
-      {message && <p className="export-success" role="status"><CircleCheck size={14} />{message}</p>}
+      {message && <p className="field-hint" role="status">{message}</p>}
     </div>
   </section>
 }

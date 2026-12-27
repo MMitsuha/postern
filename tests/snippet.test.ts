@@ -54,7 +54,10 @@ it('shows the empty state in TerminalSnippetsDrawer when no snippets exist', () 
     snippets: [], platform: 'darwin', canInsert: true, onInsert: vi.fn(), onClose
   }))
   expect(screen.getByText('暂无命令片段，可在“命令片段”页面创建')).toBeTruthy()
-  fireEvent.keyDown(screen.getByLabelText('搜索命令片段'), { key: 'Escape' })
+  expect(screen.queryByRole('combobox')).toBeNull()
+  const close = screen.getByRole('button', { name: '关闭快捷命令' })
+  expect(document.activeElement).toBe(close)
+  fireEvent.keyDown(close, { key: 'Escape' })
   expect(onClose).toHaveBeenCalledTimes(1)
 })
 

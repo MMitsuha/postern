@@ -39,6 +39,15 @@ async function panel(mode: NavigationRequest['mode'], query?: string) {
 
 const button = (name: string | RegExp) => screen.getByRole('button', { name })
 
+it('announces a single search status before, during and after an unmatched query', async () => {
+  await panel('search')
+  expect(screen.getByRole('status').textContent).toContain('搜索内容不会保存')
+  fireEvent.change(screen.getByRole('textbox'), { target: { value: 'missing' } })
+  expect(screen.getByRole('status').textContent).toBe('正在搜索…')
+  await screen.findByText('没有匹配的内容')
+  expect(screen.getByRole('status').textContent).toBe('没有匹配的内容')
+})
+
 it('groups prefilled matches by real tab, preserves context and navigates to the highlighted result after closing', async () => {
   const { props, selections } = await panel('search', 'error')
   const input = screen.getByRole('textbox')

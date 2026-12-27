@@ -12,7 +12,7 @@ const request = (maxBytes: number) => z.discriminatedUnion('op', [
 
 type Entry = { sender: string; item: { id: string; expiresAt: number; box: string } }
 
-// Invitations are transient. They never enter the vault, its history or the audit trail.
+// Invitations stay in memory, outside workspace history and the audit log.
 export class PreviewInbox {
   private readonly inboxes = new Map<number, Entry[]>()
   private readonly schema

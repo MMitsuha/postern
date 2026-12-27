@@ -131,11 +131,11 @@ export function createWebConsole(
         if (!Number.isSafeInteger(offset)) throw new RequestError(400, '页码无效。')
         switch (view) {
           case 'overview': case 'login': case 'register': {
-            const vaultSummary = store.vaultSummary(actor.user)
+            const summary = store.workspaceSummary(actor.user)
             const [latest] = store.history(actor.user, 0)
             const recentAudit = audit.forUser(actor.user, 0, 5)
-            const content = overviewView(vaultSummary, latest, recentAudit)
-            return sendHtml(response, layout('工作区概览', content, actor, csrf, 'overview', notice, vaultSummary.revision))
+            const content = overviewView(summary, latest, recentAudit)
+            return sendHtml(response, layout('工作区概览', content, actor, csrf, 'overview', notice, summary.revision))
           }
           case 'sessions': {
             const rows = accounts.sessions(actor.user, offset)

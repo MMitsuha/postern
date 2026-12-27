@@ -1,5 +1,5 @@
 import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowLeft, CornerDownLeft, Search, X, Zap } from 'lucide-react'
+import { CornerDownLeft, Search, X } from 'lucide-react'
 import type { Snippet } from '../../shared/schema'
 import { extractSnippetVariables, normalizeSnippet, renderSnippetTemplate } from '../snippet'
 import { MotionSurface } from '../motion'
@@ -89,16 +89,14 @@ export function TerminalSnippetsDrawer({ snippets, projectSnippetIds, platform, 
   const shortcut = platform === 'darwin' ? '⌘⇧S' : 'Ctrl+Shift+S'
   return <MotionSurface className="terminal-snippets-drawer" role="complementary" aria-label="快捷命令片段" onKeyDown={onKeyDown}>
     <div className="terminal-snippets-head">
-      <span className="terminal-snippets-title"><Zap size={14} />快捷命令<span className="terminal-snippets-count">{snippets.length}</span></span>
+      <strong>快捷命令</strong>
       <kbd>{shortcut}</kbd>
-      <IconButton label="关闭快捷命令" onClick={onClose}><X size={14} /></IconButton>
+      <IconButton label="关闭快捷命令" aria-keyshortcuts="Escape" autoFocus={!snippets.length} onClick={onClose}><X size={14} /></IconButton>
     </div>
-    {editing ? <form className="terminal-snippet-form" onSubmit={event => { event.preventDefault(); submit() }}>
-      <button type="button" className="terminal-snippet-back" onClick={back}><ArrowLeft size={13} />返回列表</button>
-      <div className="terminal-snippet-form-title">
-        <strong>{editing.name}</strong>
-        <span>{variables.length} 个参数</span>
-      </div>
+    {!canInsert && snippets.length > 0 && <p className="terminal-snippets-note">终端未连接，暂不能插入命令。</p>}
+    {!snippets.length ? <p className="terminal-snippets-empty">暂无命令片段，可在“命令片段”页面创建</p>
+    : editing ? <form className="terminal-snippet-form" onSubmit={event => { event.preventDefault(); submit() }}>
+      <strong>{editing.name}</strong>
       <div className="terminal-snippet-fields">
         {variables.map((variable, index) => <label key={variable.name} className="terminal-snippet-field">
           <span><code>{variable.name}</code>{variable.defaultValue && <small>默认 {variable.defaultValue}</small>}</span>
@@ -111,23 +109,18 @@ export function TerminalSnippetsDrawer({ snippets, projectSnippetIds, platform, 
         <span>命令预览</span>
         <pre aria-label="命令预览" tabIndex={0}>{preview}</pre>
       </div>
-      {!canInsert && <p className="terminal-snippets-note">终端未连接，暂不能插入命令。</p>}
       <div className="terminal-snippet-actions">
-        <Button type="button" variant="ghost" onClick={back}>取消</Button>
+        <Button type="button" variant="ghost" onClick={back}>返回列表</Button>
         <Button type="submit" variant="primary" disabled={!canInsert || !preview.trim()}><CornerDownLeft size={14} />插入终端</Button>
       </div>
     </form> : <>
       <div className="terminal-snippets-search">
         <Search size={14} />
         <input ref={search} role="combobox" aria-label="搜索命令片段" placeholder="搜索命令片段…" value={query} spellCheck={false} autoComplete="off"
-          aria-expanded={ordered.length > 0} aria-controls={listId} aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
+          aria-expanded={ordered.length > 0} aria-controls={active ? listId : undefined} aria-activedescendant={active ? `${listId}-${active.id}` : undefined}
           onChange={event => setQuery(event.target.value)} onKeyDown={onSearchKey} />
       </div>
-      {!canInsert && snippets.length > 0 && <p className="terminal-snippets-note">终端未连接，暂不能插入命令。</p>}
-      {snippets.length === 0 ? <div className="terminal-snippets-empty">
-        <Zap size={18} />
-        <p>暂无命令片段，可在“命令片段”页面创建</p>
-      </div> : ordered.length === 0 ? <div className="terminal-snippets-empty"><p>没有匹配的命令片段</p></div>
+      {ordered.length === 0 ? <p className="terminal-snippets-empty" role="status">没有匹配的命令片段</p>
         : <div className="terminal-snippets-list" id={listId} role="listbox" aria-label="命令片段">
           {groups.map(([group, items]) => <div key={group} role="group" aria-label={group} className="terminal-snippets-group">
             {showGroupLabels && <div className="terminal-snippets-group-label" aria-hidden="true">{group}<span>{items.length}</span></div>}

@@ -47,6 +47,6 @@ Preserve existing actions and shortcuts. Keep user confirmation for remote effec
 ## Verification on 2026-12-27
 
 - macOS passed TypeScript checks and both builds. Vitest passed 640 tests across 74 files. The Windows-only PowerShell case was skipped.
-- The Electron suite and the terminal, workspace and sync smoke scripts passed. They exercised the regex worker, two command runs, search across panes, a mark jump, SFTP preview and directory review, window restoration and sending an invitation without a vault revision.
+- The Electron suite and the terminal, workspace and sync smoke scripts passed. They exercised the regex worker, two command runs, search across panes, a mark jump, SFTP preview and directory review, window restoration and sending an invitation without changing the workspace revision.
 - Flutter analysis was clean and 51 tests passed, including the TypeScript-to-Dart invitation fixture, SSH preview cleanup and iOS and Android widget layouts.
 - An isolated iPhone 17 simulator build opened a webpage through the SSH fixture. It also inserted a parameterized snippet without pressing Return and switched the live keyboard to tmux. Android SDK and emulator were unavailable.

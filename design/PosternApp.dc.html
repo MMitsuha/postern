@@ -42,11 +42,11 @@
 <sc-if value="{{ siEditorial }}" hint-placeholder-val="{{ true }}">
 <div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)">
 <div style="padding:56px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:32px;border-right:1px solid var(--color-divider)">
-<div class="card-kicker">Postern · Secure shell for desktop</div>
+<div class="card-kicker">Postern</div>
 <div style="display:flex;flex-direction:column;gap:24px;max-width:560px">
-<h1 style="font-size:66px;font-weight:400;line-height:1.02;letter-spacing:-0.02em;margin:0;text-wrap:balance">Every host and every key, kept in one volume.</h1>
+<h1 style="font-size:66px;font-weight:400;line-height:1.02;letter-spacing:-0.02em;margin:0;text-wrap:balance">Set up sync</h1>
 <div style="height:1px;width:72px;background:var(--color-accent)"></div>
-<p style="margin:0;font-size:15px;text-align:justify;hyphens:auto;line-height:1.6;max-width:500px">Postern keeps your servers, identities and snippets in step across every machine you work from. Each item is sealed with your vault passphrase on this device before upload, so the copy we store can't be read by us or anyone else.</p>
+<p style="margin:0;font-size:15px;text-align:justify;hyphens:auto;line-height:1.6;max-width:500px">Choose which hosts, credentials and snippets to sync. This device encrypts them before upload.</p>
 </div>
 <div style="display:flex;gap:28px;font-size:12.5px">
 <sc-for list="{{ stepsList }}" as="sl" hint-placeholder-count="3">
@@ -224,7 +224,7 @@
 <sc-if value="{{ isIdentity }}" hint-placeholder-val="{{ false }}">
 <div style="flex:1;min-height:0;display:flex;flex-direction:column;padding-left:{{ idPadL }}">
 <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:26px 36px 18px;border-bottom:1px solid var(--color-divider)">
-<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">Vault · {{ idCounts }}</div><h2 style="margin:6px 0 0;font-weight:400;font-size:38px">Identities</h2><p class="text-muted" style="margin:2px 0 0;font-size:14px">{{ idIntro }}</p></div>
+<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">{{ idCounts }}</div><h2 style="margin:6px 0 0;font-weight:400;font-size:38px">Identities</h2><p class="text-muted" style="margin:2px 0 0;font-size:14px">{{ idIntro }}</p></div>
 <div style="display:flex;gap:8px;flex:none;white-space:nowrap"><button class="btn btn-secondary">Import key</button><button class="btn btn-primary">New identity</button></div>
 </div>
 
@@ -548,7 +548,7 @@ class Component extends DCLogic {
   ];
   static SYNC = [
     { k: 'hosts', name: 'Hosts', desc: 'Addresses, ports, groups and per-host settings', count: '24' },
-    { k: 'ids', name: 'Identities & keys', desc: 'Private keys and passwords, sealed with your vault passphrase', count: '5' },
+    { k: 'ids', name: 'Identities & keys', desc: 'Private keys and passwords', count: '5' },
     { k: 'snippets', name: 'Snippets', desc: 'Saved commands and scripts', count: '12' },
     { k: 'known', name: 'Known hosts', desc: 'Trusted host fingerprints', count: '61' },
     { k: 'themes', name: 'Themes & settings', desc: 'Terminal colours, fonts and preferences', count: '' }
@@ -699,7 +699,7 @@ class Component extends DCLogic {
     });
     const c0 = idsAll.find(d => d.id === s.sel) || idsAll[0];
     const cur = { ...c0, secretShown: c0.isPw ? (s.reveal ? c0.secret : '••••••••••••') : '', thirdLabel: c0.isKey ? 'Passphrase' : 'Type', thirdVal: c0.isKey ? c0.pass : 'Password' };
-    const stepsDef = [['I', 'Sign in'], ['II', 'Unlock the vault'], ['III', 'Choose what to sync']];
+    const stepsDef = [['I', 'Sign in'], ['II', 'Unlock synced data'], ['III', 'Choose what to sync']];
     // Host → Identity → Credential reference model
     const IDN = C.IDN.map(i => ({ ...i, cred: s.identCred[i.id] ?? i.cred, user: s.identUser[i.id] ?? i.user }));
     const IDm = Object.fromEntries(IDN.map(i => [i.id, i]));

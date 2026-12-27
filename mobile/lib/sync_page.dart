@@ -61,22 +61,7 @@ class _SyncPageState extends State<SyncPage> {
           children: [
             Padding(
               padding: const EdgeInsets.fromLTRB(20, 4, 20, 12),
-              child: Container(
-                padding: const EdgeInsets.all(12),
-                decoration: BoxDecoration(
-                  color: c.elevated,
-                  borderRadius: const BorderRadius.all(Radius.circular(10)),
-                  border: Border.all(color: c.borderSubtle),
-                ),
-                child: Text(
-                  vault.describeChanges(vault.changes),
-                  style: TextStyle(
-                    color: c.textSecondary,
-                    fontSize: 13,
-                    height: 1.45,
-                  ),
-                ),
-              ),
+              child: Text(vault.describeChanges(vault.changes)),
             ),
             for (final label in [
               '同步成功后退出',
@@ -236,9 +221,8 @@ class _SyncPageState extends State<SyncPage> {
     String label, {
     bool secret = false,
     bool mono = false,
-    double bottomPadding = 14,
   }) => Padding(
-    padding: EdgeInsets.only(bottom: bottomPadding),
+    padding: const EdgeInsets.only(bottom: 12),
     child: TextField(
       controller: controller,
       obscureText: secret,
@@ -250,486 +234,157 @@ class _SyncPageState extends State<SyncPage> {
     ),
   );
 
-  Widget _banner(
-    PosternColors c,
-    String text, {
-    required Color bg,
-    required Color border,
-    required Color fg,
-    required IconData icon,
-  }) => Container(
-    margin: const EdgeInsets.only(top: 12),
-    padding: const EdgeInsets.all(12),
-    decoration: BoxDecoration(
-      color: bg,
-      borderRadius: const BorderRadius.all(Radius.circular(10)),
-      border: Border.all(color: border),
-    ),
-    child: Row(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Icon(icon, size: 18, color: fg),
-        const SizedBox(width: 8),
-        Expanded(
-          child: Text(
-            text,
-            style: TextStyle(
-              color: fg,
-              fontSize: 13.5,
-              fontWeight: FontWeight.w500,
-            ),
-          ),
-        ),
+  List<Widget> loginFields(PosternColors c) => [
+    SegmentedButton<bool>(
+      segments: const [
+        ButtonSegment(value: false, label: Text('登录')),
+        ButtonSegment(value: true, label: Text('注册')),
       ],
+      showSelectedIcon: false,
+      selected: {register},
+      onSelectionChanged: (v) => setState(() {
+        register = v.first;
+        error = status = null;
+      }),
     ),
+    const SizedBox(height: 16),
+    field(server, '同步服务器（https://）', mono: true),
+    field(username, '账号'),
+    field(password, register ? '账号密码（至少 12 位）' : '账号密码', secret: true),
+    field(phrase, register ? '独立同步口令（至少 12 位）' : '同步口令', secret: true),
+    if (register) field(repeat, '确认同步口令', secret: true),
+    field(device, '设备名称（英文、数字或符号）', mono: true),
+    if (vault.hosts.isNotEmpty)
+      SwitchListTile(
+        contentPadding: EdgeInsets.zero,
+        title: Text('合并本机 ${vault.hosts.length} 台主机'),
+        subtitle: const Text('跳过已有主机，不上传本机身份。'),
+        value: mergeLocal,
+        onChanged: (v) => setState(() => mergeLocal = v),
+      ),
+    if (register) const Text('同步口令须与账号密码不同，丢失后无法找回。'),
+    Text(
+      '会话和同步密钥保存在本机安全存储中。原有主机库会保留。',
+      style: TextStyle(color: c.textMuted, fontSize: 13, height: 1.5),
+    ),
+  ];
+
+  List<Widget> accountDetails(SyncAccount account, PosternColors c) => [
+    Text(account.username, style: Theme.of(context).textTheme.titleMedium),
+    const SizedBox(height: 4),
+    Text(
+      account.endpoint,
+      style: PosternTheme.monoStyle(color: c.textSecondary),
+    ),
+    Text(account.device, style: TextStyle(color: c.textMuted)),
+    if (vault.pending) ...[
+      const SizedBox(height: 12),
+      Text(
+        '待上传的修改 · 版本 ${account.revision}',
+        style: TextStyle(color: c.warning),
+      ),
+      Text(vault.describeChanges(vault.changes)),
+    ] else if (error != null)
+      Text('当前版本 ${account.revision}')
+    else if (status == null)
+      Text(syncStatus(vault, 0)),
+  ];
+
+  Widget archivedDrafts() => FutureBuilder<String?>(
+    future: vault.archived(),
+    builder: (_, snapshot) {
+      if (!snapshot.hasData) return const SizedBox.shrink();
+      final drafts = List<String>.from(jsonDecode(snapshot.data!));
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, draft) in drafts.indexed)
+            OutlinedButton(
+              onPressed: busy ? null : () => recover(content: draft),
+              child: Text('查看本机离线副本 ${i + 1}'),
+            ),
+        ],
+      );
+    },
   );
 
-  @override
-  Widget build(BuildContext context) {
-    final c = PosternColors.of(context);
+  Widget content(PosternColors c) {
     final account = vault.account;
-    return PopScope(
-      canPop: !busy,
-      child: Scaffold(
-        appBar: AppBar(title: const Text('加密同步')),
-        body: SafeArea(
-          child: Center(
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 560),
-              child: AbsorbPointer(
-                absorbing: busy,
-                child: Column(
-                  children: [
-                    if (busy) const LinearProgressIndicator(minHeight: 2),
-                    Expanded(
-                      child: SingleChildScrollView(
-                        padding: const EdgeInsets.all(16),
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.stretch,
-                          children: [
-                          if (account == null) ...[
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Row(
-                                  crossAxisAlignment: CrossAxisAlignment.start,
-                                  children: [
-                                    Container(
-                                      width: 40,
-                                      height: 40,
-                                      decoration: BoxDecoration(
-                                        color: c.accentSoft,
-                                        borderRadius: const BorderRadius.all(
-                                          Radius.circular(10),
-                                        ),
-                                        border: Border.all(
-                                          color: c.accentBorder,
-                                        ),
-                                      ),
-                                      child: Icon(
-                                        Icons.enhanced_encryption_outlined,
-                                        size: 20,
-                                        color: c.accentText,
-                                      ),
-                                    ),
-                                    const SizedBox(width: 12),
-                                    Expanded(
-                                      child: Column(
-                                        crossAxisAlignment:
-                                            CrossAxisAlignment.start,
-                                        children: [
-                                          Text(
-                                            'Postern Vault 端到端加密同步',
-                                            style: TextStyle(
-                                              color: c.textPrimary,
-                                              fontSize: 15,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                          const SizedBox(height: 4),
-                                          Text(
-                                            '使用与桌面端一致的同步服务器和独立口令，双向同步主机库与身份凭据。',
-                                            style: TextStyle(
-                                              color: c.textMuted,
-                                              fontSize: 13,
-                                            ),
-                                          ),
-                                        ],
-                                      ),
-                                    ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            SegmentedButton<bool>(
-                              segments: const [
-                                ButtonSegment(value: false, label: Text('登录')),
-                                ButtonSegment(
-                                  value: true,
-                                  label: Text('注册新账号'),
-                                ),
-                              ],
-                              showSelectedIcon: false,
-                              selected: {register},
-                              onSelectionChanged: (v) =>
-                                  setState(() => register = v.first),
-                            ),
-                            const SizedBox(height: 12),
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Text(
-                                      '服务器与账号',
-                                      style: TextStyle(
-                                        color: c.textMuted,
-                                        fontSize: 12.5,
-                                        fontWeight: FontWeight.w600,
-                                        letterSpacing: 0.3,
-                                      ),
-                                    ),
-                                    const SizedBox(height: 12),
-                                    field(
-                                      server,
-                                      '同步服务器（https://）',
-                                      mono: true,
-                                    ),
-                                    field(username, '账号'),
-                                    field(password, '账号密码', secret: true),
-                                    field(
-                                      phrase,
-                                      register ? '独立同步口令（至少 12 位）' : '同步口令',
-                                      secret: true,
-                                    ),
-                                    if (register)
-                                      field(repeat, '确认同步口令', secret: true),
-                                    field(
-                                      device,
-                                      '设备名称（英文或数字）',
-                                      mono: true,
-                                      bottomPadding: vault.hosts.isNotEmpty
-                                          ? 8
-                                          : 0,
-                                    ),
-                                    if (vault.hosts.isNotEmpty)
-                                      SwitchListTile(
-                                        contentPadding: EdgeInsets.zero,
-                                        title: Text(
-                                          '合并本机 ${vault.hosts.length} 台主机',
-                                        ),
-                                        subtitle: const Text(
-                                          '新增到账号，不覆盖同地址登录记录。',
-                                        ),
-                                        value: mergeLocal,
-                                        onChanged: (v) =>
-                                            setState(() => mergeLocal = v),
-                                      ),
-                                  ],
-                                ),
-                              ),
-                            ),
-                            const SizedBox(height: 12),
-                            Container(
-                              padding: const EdgeInsets.all(12),
-                              decoration: BoxDecoration(
-                                color: c.elevated,
-                                borderRadius: const BorderRadius.all(
-                                  Radius.circular(10),
-                                ),
-                                border: Border.all(color: c.borderSubtle),
-                              ),
-                              child: Text(
-                                '登录后会在本机安全存储中保存加密工作区的密钥、会话和同步凭据。原本机主机库会保留。',
-                                style: TextStyle(
-                                  color: c.textMuted,
-                                  fontSize: 12.5,
-                                  height: 1.5,
-                                ),
-                              ),
-                            ),
-                          ] else ...[
-                            Card(
-                              child: Padding(
-                                padding: const EdgeInsets.all(16),
-                                child: Column(
-                                  crossAxisAlignment:
-                                      CrossAxisAlignment.stretch,
-                                  children: [
-                                    Row(
-                                      children: [
-                                        Container(
-                                          width: 42,
-                                          height: 42,
-                                          decoration: BoxDecoration(
-                                            color: vault.pending
-                                                ? c.warningSoft
-                                                : c.successSoft,
-                                            borderRadius:
-                                                const BorderRadius.all(
-                                                  Radius.circular(10),
-                                                ),
-                                            border: Border.all(
-                                              color: vault.pending
-                                                  ? c.warning
-                                                  : c.success,
-                                              width: 0.9,
-                                            ),
-                                          ),
-                                          child: Icon(
-                                            vault.pending
-                                                ? Icons.cloud_upload_outlined
-                                                : Icons.cloud_done_outlined,
-                                            size: 20,
-                                            color: vault.pending
-                                                ? c.warning
-                                                : c.success,
-                                          ),
-                                        ),
-                                        const SizedBox(width: 12),
-                                        Expanded(
-                                          child: Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.start,
-                                            children: [
-                                              Text(
-                                                account.username,
-                                                maxLines: 1,
-                                                overflow: TextOverflow.ellipsis,
-                                                style: TextStyle(
-                                                  color: c.textPrimary,
-                                                  fontSize: 18,
-                                                  fontWeight: FontWeight.w700,
-                                                ),
-                                              ),
-                                              const SizedBox(height: 2),
-                                              Text(
-                                                '${account.device} · 版本 ${account.revision}',
-                                                style: TextStyle(
-                                                  color: c.textMuted,
-                                                  fontSize: 13,
-                                                ),
-                                              ),
-                                            ],
-                                          ),
-                                        ),
-                                        Container(
-                                          padding: const EdgeInsets.symmetric(
-                                            horizontal: 8,
-                                            vertical: 3,
-                                          ),
-                                          decoration: BoxDecoration(
-                                            color: vault.pending
-                                                ? c.warningSoft
-                                                : c.accentSoft,
-                                            borderRadius:
-                                                const BorderRadius.all(
-                                                  Radius.circular(999),
-                                                ),
-                                            border: Border.all(
-                                              color: vault.pending
-                                                  ? c.warning
-                                                  : c.accentBorder,
-                                            ),
-                                          ),
-                                          child: Text(
-                                            vault.pending ? '待上传' : '已同步',
-                                            style: TextStyle(
-                                              color: vault.pending
-                                                  ? c.warning
-                                                  : c.accentText,
-                                              fontSize: 11.5,
-                                              fontWeight: FontWeight.w600,
-                                            ),
-                                          ),
-                                        ),
-                                      ],
-                                    ),
-                                    const SizedBox(height: 14),
-                                    Container(
-                                      padding: const EdgeInsets.symmetric(
-                                        horizontal: 12,
-                                        vertical: 10,
-                                      ),
-                                      decoration: BoxDecoration(
-                                        color: c.elevated,
-                                        borderRadius: const BorderRadius.all(
-                                          Radius.circular(10),
-                                        ),
-                                        border: Border.all(color: c.border),
-                                      ),
-                                      child: Text(
-                                        account.endpoint,
-                                        style: PosternTheme.monoStyle(
-                                          fontSize: 12.5,
-                                          color: c.textSecondary,
-                                        ),
-                                      ),
-                                    ),
-                                    if (vault.pending) ...[
-                                      _banner(
-                                        c,
-                                        '本机有改动待上传',
-                                        bg: c.warningSoft,
-                                        border: c.warning,
-                                        fg: c.warning,
-                                        icon: Icons.pending_outlined,
-                                      ),
-                                      const SizedBox(height: 10),
-                                      Container(
-                                        padding: const EdgeInsets.all(12),
-                                        decoration: BoxDecoration(
-                                          color: c.elevated,
-                                          borderRadius: const BorderRadius.all(
-                                            Radius.circular(10),
-                                          ),
-                                          border: Border.all(
-                                            color: c.borderSubtle,
-                                          ),
-                                        ),
-                                        child: Text(
-                                          vault.describeChanges(vault.changes),
-                                          style: TextStyle(
-                                            color: c.textSecondary,
-                                            fontSize: 13,
-                                            height: 1.45,
-                                          ),
-                                        ),
-                                      ),
-                                      const SizedBox(height: 10),
-                                      OutlinedButton.icon(
-                                        onPressed: busy
-                                            ? null
-                                            : exportDraftFile,
-                                        icon: const Icon(
-                                          Icons.file_upload_outlined,
-                                          size: 18,
-                                        ),
-                                        label: const Text('加密导出待上传修改'),
-                                      ),
-                                    ] else ...[
-                                      const SizedBox(height: 12),
-                                      FutureBuilder<String?>(
-                                        future: vault.archived(),
-                                        builder: (_, s) {
-                                          if (!s.hasData) {
-                                            return const SizedBox.shrink();
-                                          }
-                                          final drafts = List<String>.from(
-                                            jsonDecode(s.data!),
-                                          );
-                                          return Column(
-                                            crossAxisAlignment:
-                                                CrossAxisAlignment.stretch,
-                                            children: [
-                                              for (final (i, draft)
-                                                  in drafts.indexed)
-                                                Padding(
-                                                  padding:
-                                                      const EdgeInsets.only(
-                                                        bottom: 8,
-                                                      ),
-                                                  child: OutlinedButton.icon(
-                                                    onPressed: busy
-                                                        ? null
-                                                        : () => recover(
-                                                            content: draft,
-                                                          ),
-                                                    icon: const Icon(
-                                                      Icons.history_rounded,
-                                                      size: 18,
-                                                    ),
-                                                    label: Text(
-                                                      '查看本机离线副本 ${i + 1}',
-                                                    ),
-                                                  ),
-                                                ),
-                                            ],
-                                          );
-                                        },
-                                      ),
-                                      OutlinedButton.icon(
-                                        onPressed: busy ? null : () => recover(),
-                                        icon: const Icon(
-                                          Icons.file_download_outlined,
-                                          size: 18,
-                                        ),
-                                        label: const Text('导入加密离线修改'),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                              ),
-                            ),
-                          ],
-                          if (status != null)
-                            _banner(
-                              c,
-                              status!,
-                              bg: c.successSoft,
-                              border: c.success,
-                              fg: c.success,
-                              icon: Icons.check_circle_outline_rounded,
-                            ),
-                          if (error != null)
-                            _banner(
-                              c,
-                              error!,
-                              bg: c.dangerSoft,
-                              border: c.dangerBorder,
-                              fg: c.danger,
-                              icon: Icons.error_outline_rounded,
-                            ),
-                          const SizedBox(height: 16),
-                          SizedBox(
-                            width: double.infinity,
-                            height: 46,
-                            child: FilledButton.icon(
-                              onPressed: busy ? null : () => run(),
-                              icon: const Icon(Icons.sync_rounded, size: 19),
-                              label: Text(
-                                account == null
-                                    ? (register ? '注册并初始化加密工作区' : '登录并同步')
-                                    : '立即同步',
-                              ),
-                            ),
-                          ),
-                          if (account != null) ...[
-                            const SizedBox(height: 10),
-                            SizedBox(
-                              width: double.infinity,
-                              height: 44,
-                              child: OutlinedButton.icon(
-                                style: OutlinedButton.styleFrom(
-                                  foregroundColor: c.danger,
-                                  side: BorderSide(color: c.dangerBorder),
-                                  backgroundColor: c.dangerSoft,
-                                ),
-                                onPressed: busy
-                                    ? null
-                                    : () => run(logout: true),
-                                icon: const Icon(
-                                  Icons.logout_rounded,
-                                  size: 18,
-                                ),
-                                label: const Text('退出同步账号'),
-                              ),
-                            ),
-                          ],
-                        ],
-                        ),
-                      ),
-                    ),
-                  ],
-                ),
+    final message = error ?? status;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.all(16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          if (account == null)
+            ...loginFields(c)
+          else
+            ...accountDetails(account, c),
+          if (message != null) ...[
+            const SizedBox(height: 12),
+            Text(
+              message,
+              style: TextStyle(color: error == null ? c.success : c.danger),
+            ),
+          ],
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: busy ? null : () => run(),
+            child: Text(
+              account != null
+                  ? '立即同步'
+                  : register
+                  ? '注册并同步'
+                  : '登录并同步',
+            ),
+          ),
+          if (account != null) ...[
+            const SizedBox(height: 8),
+            if (vault.pending)
+              OutlinedButton(
+                onPressed: busy ? null : exportDraftFile,
+                child: const Text('加密导出待上传修改'),
+              )
+            else ...[
+              archivedDrafts(),
+              OutlinedButton(
+                onPressed: busy ? null : () => recover(),
+                child: const Text('导入加密离线修改'),
+              ),
+            ],
+            const SizedBox(height: 8),
+            TextButton(
+              style: TextButton.styleFrom(foregroundColor: c.danger),
+              onPressed: busy ? null : () => run(logout: true),
+              child: const Text('退出同步账号'),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: !busy,
+    child: Scaffold(
+      appBar: AppBar(title: const Text('加密同步')),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 560),
+            child: AbsorbPointer(
+              absorbing: busy,
+              child: Column(
+                children: [
+                  if (busy) const LinearProgressIndicator(minHeight: 2),
+                  Expanded(child: content(PosternColors.of(context))),
+                ],
               ),
             ),
           ),
         ),
       ),
-    );
-  }
+    ),
+  );
 }

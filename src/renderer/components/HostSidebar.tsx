@@ -1,6 +1,6 @@
 import { ancestors } from '../../shared/groups'
 import { memo, useMemo, useState, type RefObject, type MouseEvent, type KeyboardEvent } from 'react'
-import { ArrowUpRight, ChevronRight, CornerDownRight, Folder, Plus, Search, Star, X } from 'lucide-react'
+import { ArrowUpRight, ChevronRight, CornerDownRight, Folder, Search, Star, X } from 'lucide-react'
 import type { Host } from '../../shared/schema'
 import { useListMotion } from '../motion'
 import type { ContextMenuAnchor } from './ContextMenu'
@@ -24,7 +24,6 @@ type HostSidebarProps = {
   counts?: NavigationCounts
   onSelect: (id: string) => void
   onConnect: (host: Host) => void
-  onAdd: () => void
   onMenu: (menu: HostMenuAnchor) => void
 }
 
@@ -44,12 +43,11 @@ export function HostSidebar({ open, view, navigate, counts, ...directory }: Host
   function openSidebarMenu(event: MouseEvent<HTMLElement>) {
     if ((event.target as HTMLElement).closest('a, nav, button, input, textarea, select, [contenteditable]')) return
     event.preventDefault()
-    const trigger = event.currentTarget.querySelector<HTMLButtonElement>('.sidebar-add')!
-    directory.onMenu({ hostId: null, x: event.clientX, y: event.clientY, trigger })
+    directory.onMenu({ hostId: null, x: event.clientX, y: event.clientY, trigger: event.currentTarget })
   }
 
   return <div id="host-sidebar" className={`sidebar-slot ${open ? 'expanded' : 'collapsed'}`} inert={!open} aria-hidden={!open || undefined}>
-    <aside className="sidebar" aria-label="主机侧栏" onContextMenu={openSidebarMenu}>
+    <aside className="sidebar" aria-label="主机侧栏" tabIndex={-1} onContextMenu={openSidebarMenu}>
       <Navigation view={view} navigate={navigate} counts={counts ?? { hosts: directory.hosts.length }} />
       <HostDirectory {...directory} />
     </aside>
@@ -57,7 +55,7 @@ export function HostSidebar({ open, view, navigate, counts, ...directory }: Host
 }
 
 const HostDirectory = memo(function HostDirectory({
-  hosts, platform, searchRef, selected, connectedHostIds, menuHostId, onSelect, onConnect, onAdd, onMenu
+  hosts, platform, searchRef, selected, connectedHostIds, menuHostId, onSelect, onConnect, onMenu
 }: Omit<HostSidebarProps, 'open' | 'view' | 'navigate' | 'counts'>) {
   const [search, setSearch] = useState('')
   const [collapsed, setCollapsed] = useState<ReadonlySet<string>>(() => new Set())
@@ -155,13 +153,6 @@ const HostDirectory = memo(function HostDirectory({
           </section>
         })}
         {!!hosts.length && !visibleGroups.length && <div className="sidebar-empty">没有匹配的主机</div>}
-      </div>
-      <div className="sidebar-bottom">
-        <button className="sidebar-add" onClick={onAdd}>
-          <span className="sidebar-add-icon" aria-hidden="true"><Plus size={14} /></span>
-          <span>添加主机</span>
-          <kbd aria-hidden="true">{mac ? '⌘N' : 'Ctrl⇧N'}</kbd>
-        </button>
       </div>
   </>
 })

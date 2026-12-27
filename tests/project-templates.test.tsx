@@ -39,6 +39,23 @@ function editor(sessions: Session[], forwards: Forward[] = [], tunnels: Tunnel[]
 
 const pair = { local: 'web', remote: '/srv/dev', identity: 'a'.repeat(64), scope: 'b'.repeat(64) }
 
+it('keeps existing templates available without offering to save an empty or temporary layout', async () => {
+  vi.stubGlobal('crypto', webcrypto)
+  const workspace = { ...createWorkspace(), hosts: [host] }
+  const layout = await captureLayout([first], workspace.hosts, first.id, null)
+  localStorage.setItem('postern.templates.v1', JSON.stringify([{ name: '开发环境', layout }]))
+  const apply = vi.fn()
+  const dialog = (sessions: Session[]) => <Templates workspace={workspace} sessions={sessions} profiles={[local]}
+    active="home" split={null} close={() => {}} apply={apply} />
+  const { rerender } = render(dialog([]))
+  expect(screen.queryByLabelText('模板名称')).toBeNull()
+  expect(screen.getByRole('button', { name: '同步项目' })).toBeTruthy()
+  rerender(dialog([{ ...first, host: { ...host, temporary: true } }]))
+  expect(screen.queryByRole('button', { name: '保存当前布局' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: '打开' }))
+  await waitFor(() => expect(apply).toHaveBeenCalledOnce())
+})
+
 it('only saves explicitly selected pairs with a named template and restores without a folder grant', async () => {
   const open = editor([{ ...first, directoryPair: pair }, { ...second, directoryPair: pair, tool: 'files' }])
   fireEvent.click(screen.getByText(/目录配对/))

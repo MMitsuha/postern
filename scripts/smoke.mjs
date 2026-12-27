@@ -100,6 +100,7 @@ try {
   assert.deepEqual(fresh.workspace.snippets, [])
   assert.deepEqual(fresh.workspace.identities, [])
   await page.getByRole('heading', { name: '暂无主机', exact: true }).waitFor()
+  assert.equal(await page.getByRole('button', { name: /^添加主机/ }).count(), 1, 'Only one add-host button is shown on first launch')
   assert.equal(await page.getByText(/示例|演示/).count(), 0)
   assert.equal(await page.locator('.host-detail').count(), 0, 'An empty workspace does not reserve an unused detail column')
   console.log('PASS: first launch has no preloaded hosts, snippets, identities or demonstration UI')
@@ -199,7 +200,7 @@ try {
   await page.screenshot({ path: 'artifacts/identity-detail.png', scale: 'css', animations: 'disabled' })
   console.log('PASS: generate password-protected Ed25519 key; private data never returned to renderer')
 
-  await page.locator('.sidebar-add').click()
+  await titlebar.getByRole('button', { name: '添加主机', exact: true }).click()
   modal = page.getByRole('dialog')
   await modal.getByLabel('主机名称', { exact: true }).fill('Smoke host')
   await modal.getByLabel('主机地址', { exact: true }).fill('127.0.0.1')

@@ -1,46 +1,10 @@
-<p align="center">
-  <img src="docs/banner.svg" alt="Postern — 跨平台 SSH 工作区" width="100%">
-</p>
+![Postern](docs/banner.svg)
 
-<p align="center">
-  <strong>适用于 macOS、Windows、Linux、iOS 和 Android 的现代 SSH 工作区</strong><br>
-  端到端加密同步 · 多级分屏终端 · 远程开发预览 · 双栏 SFTP · 端口转发 · 团队实时协作
-</p>
+Postern 是一款适用于 macOS、Windows、Linux、iOS 和 Android 的 SSH 和 SFTP 客户端。无需注册即可在本机使用。跨设备同步和团队协作需要自托管同步服务。
 
-<p align="center">
-  <a href="#功能概览">功能概览</a> ·
-  <a href="#快速开始">快速开始</a> ·
-  <a href="#桌面端功能">桌面端功能</a> ·
-  <a href="#工具与团队">工具与团队</a> ·
-  <a href="#自托管配置同步">自托管同步</a> ·
-  <a href="#安全与隐私">安全与隐私</a> ·
-  <a href="#开发与打包">开发与打包</a>
-</p>
-
-<p align="center">
-  <a href="mobile/README.md">移动端说明</a> ·
-  <a href="DESIGN.md">界面设计</a> ·
-  <a href="docs/GITLAB-CI.md">GitLab CI/CD</a> ·
-  <a href="CHANGELOG.md">更新日志</a> ·
-  <a href="LICENSE">MIT 许可证</a>
-</p>
-
----
+[快速开始](#快速开始) · [桌面端功能](#桌面端功能) · [移动端](mobile/README.md) · [工具与团队](#工具与团队) · [自托管同步](#自托管配置同步) · [安全与隐私](#安全与隐私) · [开发与打包](#开发与打包)
 
 ## 功能概览
-
-Postern 围绕真实的日常运维与远程开发工作流设计：本机所有会话均基于原生 SSH2 或本地 PTY，支持离线使用与系统密钥库保护，也可连接自托管同步服务实现多端加密同步与团队协作。
-
-| 模块 | 核心能力 |
-| --- | --- |
-| **终端与分屏** | 多标签 SSH2 终端、本机登录 Shell（含 Windows PowerShell / CMD / WSL）、多级嵌套分屏、放大窗格、标签重命名、独立多窗口、会话布局恢复与具名工作区模板 |
-| **远程开发工作流** | Shell 集成（目录/命令边界/退出码/长任务通知）、`⌘/Ctrl` 点击回环链接转发预览、报错路径直达 SFTP 编辑器、命令块查看与复用、内置词表 + SFTP 路径补全 |
-| **SFTP 与端口转发** | 双栏文件浏览与拖放、递归传输与跨会话复制、加密断点续传、内置编辑与外部编辑差异对比；Local / Remote / 动态 SOCKS5 隧道规则持久化与复用 |
-| **主机、身份与网络** | 多级分组参数继承与标签筛选、OpenSSH 配置与 `known_hosts` 导入、SHA-256 指纹核验、跳板链（最多 6 跳）、HTTP CONNECT / SOCKS5 前置代理、证书 / FIDO2 / Mosh 专用终端、弱网自动重连 |
-| **工具与团队协作** | 本地 Ollama / 兼容 Chat Completions 的 AI 命令生成与选区分析、阿里云 ECS / AWS EC2 / DigitalOcean 云主机导入与巡检、Telnet & 串口终端、团队加密共享库与逐人凭据授权、WebSocket 实时终端协作 |
-| **加密备份与多端同步** | `.postern` 本地加密备份与 HTTPS WebDAV 备份；自托管 Node.js 24 + SQLite 同步服务，客户端 `scrypt + AES-256-GCM` 端到端加密、SSE 实时推送与三方智能合并 |
-
-### 跨平台支持矩阵
 
 | 能力 | 桌面端（macOS / Windows / Linux） | 移动端（iOS / Android） | 自托管同步服务（Node.js 24） |
 | --- | :---: | :---: | :---: |
@@ -82,7 +46,7 @@ npm run dev
 
 ### 移动端（iOS / Android）
 
-移动端基于 Flutter，详见 [移动端工程与运行说明](mobile/README.md)。支持独立注册并初始化加密工作区，或仅使用本机库，完整支持双向加密同步主机/身份/片段/隧道、HTTP CONNECT / SOCKS5 前置代理、直连 Mosh、SFTP 加密断点续传、SFTP 远程路径补全、终端输出搜索与选区 AI 分析、团队凭据轮换与版本恢复、生物识别应用锁以及平板双会话分屏。
+移动端基于 Flutter，可独立使用本机数据或登录同步服务器。构建和运行步骤见[移动端说明](mobile/README.md)。
 
 ### 首次连接
 
@@ -266,7 +230,7 @@ npm run dev
 
 | 角色 | 权限范围 |
 | --- | --- |
-| **只读成员** | 查看共享库条目、发起 SSH 连接、使用已获授权的凭据、受邀加入实时终端协作 |
+| **只读成员** | 查看共享内容、发起 SSH 连接、使用已获授权的凭据、受邀加入实时终端协作 |
 | **编辑者** | 包含只读成员全部权限，另可发布/编辑/移除普通主机与命令片段、发起实时终端协作 |
 | **所有者** | 包含编辑者全部权限，另可增删成员、变更角色、附带/轮换/逐人授权主机凭据、恢复版本历史、删除团队 |
 
@@ -275,7 +239,7 @@ npm run dev
 
 1. **服务端准备**：升级前先备份同步服务数据目录与 `server.key`；启动新版服务会自动在 SQLite 中初始化团队表。跨设备部署必须配置 HTTPS，反向代理需转发 `POST /v2/team`，为 `/v2/live` 开启 WebSocket Upgrade 并保留 `Authorization` 请求头；协作状态暂存于单进程内存，需保证同一团队请求路由至同一服务进程。
 2. **登记公钥与建团**：成员使用独立账号与各自同步口令登录同一服务，打开一次「团队工作区」登记公钥；所有者创建团队并添加成员，双方可离线核对公钥指纹。
-3. **发布与原位更新**：主动发布普通直连 SSH 主机快照（仅含名称、地址、端口、用户名、分组，不自动共享个人库、跳板、代理、启动命令或本机身份）或命令片段（片段原文对全体成员可见，请勿写入密码）。支持原位编辑更新。
+3. **发布和编辑**直连 SSH 主机或命令片段。主机快照仅含名称、地址、端口、用户名和分组，不含跳板、代理、启动命令或本机身份。团队全体成员都能看到片段原文，请勿写入密码。
 4. **逐人凭据授权与轮换**：仅所有者可为共享主机附带允许完整同步的密码或私钥，初始仅所有者可用，随后在「逐人管理此主机的凭据」中按人授权或撤销；更换个人身份即可轮换凭据并保留既有授权（不会修改 SSH 服务器侧密码/公钥；撤销阻止新连接，无法收回既有副本或中断已建立会话，彻底回收权限需同步轮换服务器凭据）。
 5. **版本历史恢复**：所有者可恢复最近 **30 次**变更前的团队快照（仅保留所有者的加密副本）。恢复会生成新版本，不回退成员与角色，历史凭据仅恢复给所有者，其他成员需重新授权。
 
@@ -412,7 +376,7 @@ Postern 将凭据保护与最小信任边界作为默认前提：
 
 ### 重新生成应用图标
 
-安装 ImageMagick 后，可从矢量源 [src/renderer/postern.svg](src/renderer/postern.svg) 一键生成 `build/icon.png`、`build/icon.ico` 和 `build/icon.icns`：
+安装 ImageMagick 后，可从矢量源 [src/renderer/postern.svg](src/renderer/postern.svg) 生成 `build/icon.png`、`build/icon.ico` 和 `build/icon.icns`：
 
 ```bash
 node scripts/generate-icons.mjs
@@ -421,7 +385,7 @@ node scripts/generate-icons.mjs
 ### 相关文档
 
 - [移动端工程与运行说明](mobile/README.md) — Flutter iOS / Android 构建、测试与功能详情
-- [界面设计规范](DESIGN.md) — Postern Vault 色彩 Token、排版、终端预设与动效约定
+- [界面设计规范](DESIGN.md) — 配色、排版、终端预设与动效
 - [GitLab CI/CD 与签名更新](docs/GITLAB-CI.md) — 三平台自动打包、公证签名、更新清单与同步服务部署
 - [发布验证记录](docs/RELEASE-VERIFICATION.md) — 发布校验流程与检查清单
 - [更新日志](CHANGELOG.md) — 完整版本变更历史

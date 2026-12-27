@@ -20,7 +20,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
   final Color accentSoft;
   final Color accentBorder;
   final Color primaryBg;
-  final Color primaryHover;
   final Color primaryFg;
   final Color success;
   final Color successSoft;
@@ -49,7 +48,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     required this.accentSoft,
     required this.accentBorder,
     required this.primaryBg,
-    required this.primaryHover,
     required this.primaryFg,
     required this.success,
     required this.successSoft,
@@ -60,7 +58,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     required this.dangerBorder,
   });
 
-  // Obsidian Slate Vault (Dark)
   static const dark = PosternColors(
     canvas: Color(0xFF0E1117),
     rail: Color(0xFF111622),
@@ -80,7 +77,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     accentSoft: Color(0x2414B8A6),
     accentBorder: Color(0x5C2DD4BF),
     primaryBg: Color(0xFF14B8A6),
-    primaryHover: Color(0xFF2DD4BF),
     primaryFg: Color(0xFF041F1E),
     success: Color(0xFF22C55E),
     successSoft: Color(0x2422C55E),
@@ -91,7 +87,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     dangerBorder: Color(0x73F87171),
   );
 
-  // Precision Daylight Vault (Light)
   static const light = PosternColors(
     canvas: Color(0xFFF3F5F9),
     rail: Color(0xFFEAEFF6),
@@ -111,7 +106,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     accentSoft: Color(0x1A0F766E),
     accentBorder: Color(0x590F766E),
     primaryBg: Color(0xFF0F766E),
-    primaryHover: Color(0xFF115E59),
     primaryFg: Color(0xFFFFFFFF),
     success: Color(0xFF15803D),
     successSoft: Color(0x1C15803D),
@@ -148,7 +142,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     Color? accentSoft,
     Color? accentBorder,
     Color? primaryBg,
-    Color? primaryHover,
     Color? primaryFg,
     Color? success,
     Color? successSoft,
@@ -176,7 +169,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
     accentSoft: accentSoft ?? this.accentSoft,
     accentBorder: accentBorder ?? this.accentBorder,
     primaryBg: primaryBg ?? this.primaryBg,
-    primaryHover: primaryHover ?? this.primaryHover,
     primaryFg: primaryFg ?? this.primaryFg,
     success: success ?? this.success,
     successSoft: successSoft ?? this.successSoft,
@@ -209,7 +201,6 @@ class PosternColors extends ThemeExtension<PosternColors> {
       accentSoft: Color.lerp(accentSoft, other.accentSoft, t)!,
       accentBorder: Color.lerp(accentBorder, other.accentBorder, t)!,
       primaryBg: Color.lerp(primaryBg, other.primaryBg, t)!,
-      primaryHover: Color.lerp(primaryHover, other.primaryHover, t)!,
       primaryFg: Color.lerp(primaryFg, other.primaryFg, t)!,
       success: Color.lerp(success, other.success, t)!,
       successSoft: Color.lerp(successSoft, other.successSoft, t)!,
@@ -280,7 +271,9 @@ abstract final class PosternTheme {
       outlineVariant: c.borderSubtle,
       shadow: isDark ? const Color(0x99000000) : const Color(0x1F0F172A),
       scrim: isDark ? const Color(0xAD06090F) : const Color(0x660F172A),
-      inverseSurface: isDark ? const Color(0xFFF0F4FC) : const Color(0xFF161B26),
+      inverseSurface: isDark
+          ? const Color(0xFFF0F4FC)
+          : const Color(0xFF161B26),
       onInverseSurface: isDark
           ? const Color(0xFF111827)
           : const Color(0xFFF0F4FC),

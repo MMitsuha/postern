@@ -1,19 +1,14 @@
-import { memo, useId, useState, type FormEvent, type ReactNode } from 'react'
-import { KeyRound, Plus, ArrowUpRight, Copy, Trash2, Upload, Fingerprint, Pencil, Lock, Terminal, Search, Server, User, CalendarDays, Link2, ShieldCheck } from 'lucide-react'
+import { memo, useId, useState, type FormEvent } from 'react'
+import { KeyRound, Plus, Copy, Trash2, Upload, Fingerprint, Pencil, Lock, Terminal } from 'lucide-react'
 import { sameIdentity } from '../../shared/edit'
 import type { Identity, IdentityInput, Workspace } from '../../shared/schema'
 import { api, errorMessage } from '../api'
 import { useListMotion } from '../motion'
 import type { Notify } from '../types'
-import { Badge, Button, Presence, Empty, Field, Modal, PageHeader, formatDate } from '../components/ui'
+import { Button, Presence, Empty, Field, Modal, PageHeader, formatDate } from '../components/ui'
 
 const identityKinds = { key: 'SSH 密钥', agent: 'SSH Agent', password: '登录密码' }
-
-function KindIcon({ kind, size = 16 }: { kind: Identity['kind']; size?: number }) {
-  if (kind === 'password') return <Lock size={size} />
-  if (kind === 'agent') return <Terminal size={size} />
-  return <KeyRound size={size} />
-}
+const identityIcons = { key: KeyRound, agent: Terminal, password: Lock }
 
 function keyAlgorithm(publicKey: string) {
   const type = publicKey.trim().split(/\s+/)[0] ?? ''
@@ -37,13 +32,6 @@ function Segmented<T extends string | number>({ label, value, options, onChange 
       {options.map(option => <button type="button" key={option.value} aria-pressed={value === option.value}
         className={value === option.value ? 'active' : ''} onClick={() => onChange(option.value)}>{option.label}</button>)}
     </div>
-  </div>
-}
-
-function Stat({ icon, label, value }: { icon: ReactNode; label: string; value: ReactNode }) {
-  return <div className="identity-stat">
-    <span className="identity-stat-label">{icon}{label}</span>
-    <strong>{value}</strong>
   </div>
 }
 
@@ -74,21 +62,19 @@ export const Identities = memo(function Identities({ workspace, update, notify }
       action={<Button variant="primary" onClick={() => setAdding(true)}><Plus size={16} />新建身份</Button>} />
     {identity ? <div className="identity-layout">
       <aside className="identity-index-panel">
-        <label className="vault-search">
-          <Search size={14} />
-          <input type="search" aria-label="搜索身份" placeholder="搜索名称、用户名或指纹" value={query} onChange={event => setQuery(event.target.value)} />
-        </label>
+        <input type="search" aria-label="搜索身份" placeholder="搜索名称、用户名或指纹" value={query} onChange={event => setQuery(event.target.value)} />
         <div className="identity-index" ref={listRef}>
           {visible.map(item => {
             const count = usage(item.id)
+            const Icon = identityIcons[item.kind]
             return <button type="button" key={item.id} data-motion-key={item.id} aria-pressed={identity.id === item.id}
-              className={`identity-index-item kind-${item.kind} ${identity.id === item.id ? 'selected' : ''}`} onClick={() => setSelected(item.id)}>
-              <span className="identity-kind-icon"><KindIcon kind={item.kind} /></span>
+              className={`identity-index-item ${identity.id === item.id ? 'selected' : ''}`} onClick={() => setSelected(item.id)}>
+              <Icon size={16} aria-hidden="true" />
               <span className="identity-index-copy">
                 <strong>{item.name}</strong>
                 <small>{identityKinds[item.kind]}{item.username ? ` · ${item.username}` : ''}</small>
               </span>
-              {count > 0 && <span className="identity-usage" title={`${count} 台主机使用`}>{count}</span>}
+              {count > 0 && <span className="muted small" title={`${count} 台主机使用`}>{count}</span>}
             </button>
           })}
           {!visible.length && <p className="identity-index-empty">没有匹配的身份</p>}
@@ -96,44 +82,37 @@ export const Identities = memo(function Identities({ workspace, update, notify }
       </aside>
       <article className="identity-folio" key={identity.id}>
         <header className="identity-title">
-          <span className={`identity-hero-icon kind-${identity.kind}`}><KindIcon kind={identity.kind} size={22} /></span>
           <div className="identity-title-copy">
             <h2>{identity.name}</h2>
-            <div className="identity-badges">
-              <Badge variant="accent">{identityKinds[identity.kind]}</Badge>
-              {identity.publicKey && keyAlgorithm(identity.publicKey) && <Badge>{keyAlgorithm(identity.publicKey)}</Badge>}
-              <Badge>同步范围 · {{ full: '完整凭据', metadata: '仅身份信息', local: '仅本机' }[identity.syncMode ?? 'full']}</Badge>
-            </div>
+            <span className="muted small">{[identityKinds[identity.kind], keyAlgorithm(identity.publicKey)].filter(Boolean).join(' · ')}</span>
           </div>
           <div className="header-actions">
             <Button onClick={() => setEditing(identity)}>编辑凭据</Button>
             <Button variant="ghost" onClick={() => setRenaming(identity.id)}><Pencil size={14} />重命名</Button>
           </div>
         </header>
-        <div className="identity-meta">
-          <Stat icon={<User size={13} />} label="用户名" value={identity.username || '由主机指定'} />
-          <Stat icon={<CalendarDays size={13} />} label="创建时间" value={formatDate(identity.createdAt)} />
-          <Stat icon={<Link2 size={13} />} label="关联主机" value={`${hosts.length} 台`} />
-        </div>
+        <dl className="identity-meta">
+          <div><dt>用户名</dt><dd>{identity.username || '由主机指定'}</dd></div>
+          <div><dt>同步范围</dt><dd>{{ full: '完整凭据', metadata: '仅身份信息', local: '仅本机' }[identity.syncMode ?? 'full']}</dd></div>
+          <div><dt>创建时间</dt><dd>{formatDate(identity.createdAt)}</dd></div>
+        </dl>
         {identity.publicKey ? <section className="identity-section">
           <div className="key-viewer">
             <div className="key-viewer-head">
-              <span className="key-viewer-title"><KeyRound size={13} />公钥</span>
+              <span className="field-label">公钥</span>
               <Button variant="ghost" onClick={() => { void navigator.clipboard.writeText(identity.publicKey).then(() => notify('公钥已复制')).catch(e => notify(errorMessage(e), 'error')) }}><Copy size={13} />复制公钥</Button>
             </div>
             <pre className="key-viewer-body">{identity.publicKey}</pre>
           </div>
           {identity.fingerprint && <div className="fingerprint" title="公钥指纹"><Fingerprint size={14} /><span>{identity.fingerprint}</span></div>}
-        </section> : <p className="inline-note"><ShieldCheck size={15} />{identity.kind === 'agent'
-          ? '连接时从系统 SSH Agent 读取密钥，Postern 不保存私钥。'
-          : '登录密码使用系统密钥库加密保存在本机，不会在界面中显示。'}</p>}
-        <section className="identity-section">
-          <div className="section-caption"><span><Server size={13} />关联主机</span></div>
-          <div className="tags">{hosts.length ? hosts.map(host => <span className="host-chip" key={host.id}><Server size={12} />{host.name}</span>) : <span className="muted small">暂无关联主机</span>}</div>
-        </section>
+        </section> : identity.kind === 'agent' && <p className="field-hint">由系统 SSH Agent 提供密钥，Postern 不保存私钥。</p>}
+        {hosts.length > 0 && <section className="identity-section">
+          <h3 className="field-label">关联主机（{hosts.length}）</h3>
+          <p className="muted small">{hosts.map(host => host.name).join('、')}</p>
+        </section>}
         <footer className="folio-footer">
-          <span>{hosts.length ? '删除前请先在主机设置中更换身份。' : '删除后凭据将从本机移除。'}</span>
-          <Button variant="danger" onClick={() => { setSelected(identity.id); setDeleting({ ...identity }) }}><Trash2 size={14} />删除身份</Button>
+          {hosts.length > 0 && <span>删除前请先在关联主机中更换身份。</span>}
+          <Button variant="danger" disabled={!!hosts.length} onClick={() => { setSelected(identity.id); setDeleting({ ...identity }) }}><Trash2 size={14} />删除身份</Button>
         </footer>
       </article>
     </div> : <Empty title="暂无身份" description="可添加 SSH 密钥、密码或 SSH Agent。" />}
@@ -190,11 +169,6 @@ const keyTypes = [
   { value: 'rsa' as const, label: 'RSA' },
   { value: 'ecdsa' as const, label: 'ECDSA' }
 ]
-const keyTypeHints = {
-  ed25519: '现代、快速的椭圆曲线密钥，适用于绝大多数 OpenSSH 服务器。',
-  rsa: '兼容较旧的 OpenSSH 版本与网络设备；位数越高越安全，生成也越慢。',
-  ecdsa: '基于 NIST 曲线，适合要求 NIST / FIPS 算法的环境。'
-}
 const rsaSizes = [
   { value: 2048, label: '2048 位' },
   { value: 3072, label: '3072 位（推荐）' },
@@ -236,7 +210,6 @@ function IdentityForm({ original, onSave, onClose }: { original?: Identity; onSa
         <Segmented label="密钥类型" value={keyType} options={keyTypes} onChange={setKeyType} />
         {keyType === 'rsa' && <Segmented label="密钥长度" value={keyBits} options={rsaSizes} onChange={setKeyBits} />}
         {keyType === 'ecdsa' && <Segmented label="椭圆曲线" value={ecdsaCurve} options={ecdsaCurves} onChange={setEcdsaCurve} />}
-        <p className="field-hint">{keyTypeHints[keyType]}</p>
       </div>}
       {kind === 'import' && <Field label="SSH 私钥">
         <textarea className="mono" required={!original} rows={5} placeholder="-----BEGIN OPENSSH PRIVATE KEY-----" value={privateKey} onChange={e => setPrivateKey(e.target.value)} />
@@ -244,11 +217,11 @@ function IdentityForm({ original, onSave, onClose }: { original?: Identity; onSa
       </Field>}
       {(kind === 'import' || kind === 'generate') && <Field label={kind === 'import' ? '私钥口令（如有）' : '私钥口令（可选）'}><input type="password" autoComplete="new-password" value={passphrase} onChange={e => setPassphrase(e.target.value)} /></Field>}
       {kind === 'password' && <Field label="登录密码"><input type="password" required={!original} autoComplete="new-password" value={password} onChange={e => setPassword(e.target.value)} /></Field>}
-      {kind === 'agent' && <div className="inline-note"><Terminal size={15} />使用系统 SSH Agent 中的密钥。请先将所需密钥加入 Agent。</div>}
+      {kind === 'agent' && <p className="field-hint">连接前请将密钥加入系统 SSH Agent。</p>}
       {error && <p className="form-error" role="alert">{error}</p>}
       <div className="modal-actions">
         <Button type="button" onClick={onClose}>取消</Button>
-        <Button type="submit" variant="primary" busy={busy}>{kind === 'generate' ? '生成并保存' : '保存身份'}<ArrowUpRight size={14} /></Button>
+        <Button type="submit" variant="primary" busy={busy}>{kind === 'generate' ? '生成并保存' : '保存身份'}</Button>
       </div>
     </form>
   </Modal>

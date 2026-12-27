@@ -13,7 +13,6 @@
 .icon-btn,
 .nav-link,
 .host-group-label,
-.sidebar-add,
 .context-menu-item,
 .filter-tabs > button,
 .segmented button,
@@ -40,7 +39,6 @@
 }
 
 .nav-link:active,
-.sidebar-add:active,
 .segmented button:active {
   transform: translateY(1px);
 }
@@ -477,7 +475,6 @@ textarea,
   .btn:active:not(:disabled),
   .icon-btn:active:not(:disabled),
   .nav-link:active,
-  .sidebar-add:active,
   .segmented button:active,
   .context-menu-item:active,
   .theme-option:active,
