@@ -477,6 +477,7 @@ try {
   await chooseTerminalAction('广播输入')
   await dialog().getByText('Target host', { exact: true }).click()
   await dialog().getByRole('button', { name: '开启广播' }).click()
+  await page.locator('dialog[open]').waitFor({ state: 'detached' })
   await page.locator('.broadcast-bar').waitFor()
   const activeTabLabel = page.locator('.session-tab.active')
   await activeTabLabel.press('F2')
