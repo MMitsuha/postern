@@ -8,6 +8,7 @@ import 'package:dart_mosh/dart_mosh.dart';
 import 'proxy.dart';
 import 'hosts.dart';
 import 'preview_session.dart';
+import 'tmux.dart';
 import 'tunnels.dart';
 
 class PinMismatch implements Exception {}
@@ -17,10 +18,13 @@ class TrustRejected implements Exception {}
 typedef Hop = ({Host host, String secret, String? privateKey});
 
 class Connection {
+  final bool personal;
+  Connection({this.personal = true});
+
   final List<SSHClient> _clients = [];
   final List<SSHSocket> _sockets = [];
   final _previews = <PreviewSession>{};
-  Host? _directHost;
+  Host? _shellHost;
   bool _closed = false;
   final _verified = <String>[];
   String get transferScope => jsonEncode(_verified);
@@ -95,9 +99,7 @@ class Connection {
       final session = await _clients.last
           .shell(pty: const SSHPtyConfig(type: 'xterm-256color'))
           .timeout(const Duration(seconds: 15));
-      if (route.length == 1 && route.single.host.proxy == null) {
-        _directHost = route.single.host;
-      }
+      _shellHost = route.last.host;
       return session;
     } catch (_) {
       close();
@@ -174,15 +176,29 @@ class Connection {
   }
 
   final tunnels = <Tunnel>[];
+  TmuxClient tmux(Host host, bool Function() current) => TmuxClient(() {
+    if (!personal ||
+        _closed ||
+        _shellHost?.id != host.id ||
+        _shellHost?.endpoint != host.endpoint ||
+        host.mosh ||
+        !current()) {
+      throw const FormatException('请使用当前个人 SSH 会话。');
+    }
+    return _clients.last;
+  });
+
   bool directSession(Host host) =>
+      personal &&
       !_closed &&
       _clients.length == 1 &&
       mosh == null &&
       !host.mosh &&
       host.proxy == null &&
       host.proxyJumpId.isEmpty &&
-      _directHost?.id == host.id &&
-      _directHost?.key == host.key;
+      _shellHost?.proxy == null &&
+      _shellHost?.id == host.id &&
+      _shellHost?.key == host.key;
 
   Future<PreviewSession> startPreview(
     Host host,

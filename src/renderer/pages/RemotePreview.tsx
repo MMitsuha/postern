@@ -1,12 +1,13 @@
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import { ChevronDown, ChevronUp, Pause, Radio, Search } from 'lucide-react'
 import { previewChunkBytes, type PreviewChunk } from '../../shared/remote-preview'
+import { searchLimits, searchPreview, type PreviewProgress } from '../../shared/remote-search'
 import { api, errorMessage } from '../api'
-import { Button, IconButton, Modal } from '../components/ui'
+import { Button, IconButton, Modal, formatBytes } from '../components/ui'
 import { usePresent } from '../motion'
 import './remote-preview.css'
 
-type Props = { sessionId: string; path: string; onClose: () => void }
+type Props = { sessionId: string; path: string; initialOffset?: number; onClose: () => void }
 type Read = { offset: number | 'tail'; follow: boolean }
 type View = { request?: Read; chunk?: PreviewChunk; error?: string; notice?: string }
 
@@ -66,19 +67,29 @@ function findMatches(chunk: PreviewChunk | undefined, query: string) {
 }
 
 export function RemotePreview(props: Props) {
-  return <PreviewDialog key={JSON.stringify([props.sessionId, props.path])} {...props} />
+  return <PreviewDialog key={JSON.stringify([props.sessionId, props.path, props.initialOffset])} {...props} />
 }
 
-function PreviewDialog({ sessionId, path, onClose }: Props) {
-  const [request, setRequest] = useState<Read | undefined>({ offset: 0, follow: false })
+function PreviewDialog({ sessionId, path, onClose, initialOffset = 0 }: Props) {
+  const [request, setRequest] = useState<Read | undefined>({ offset: initialOffset, follow: false })
   const { chunk, pending, error, notice } = usePreview(sessionId, path, request)
   const following = !!request?.follow && !error
   const [jump, setJump] = useState(''), [invalid, setInvalid] = useState(false)
   const [query, setQuery] = useState(''), [selected, setSelected] = useState(0)
-  const { items, more } = useMemo(() => findMatches(chunk, query), [chunk, query])
-  const match = items[selected]
+  const [whole, setWhole] = useState<Awaited<ReturnType<typeof searchPreview>>>()
+  const [progress, setProgress] = useState<PreviewProgress>(), [failure, setFailure] = useState('')
+  const search = useRef<AbortController | undefined>(undefined), present = usePresent()
+  const { items, more } = useMemo(() => whole
+    ? { items: whole.offsets.map(offset => ({ offset, index: 0 })), more: whole.matches > whole.offsets.length }
+    : findMatches(chunk, query), [chunk, query, whole])
+  const stale = !!(whole && items[selected] && !pending && !error &&
+    (chunk?.start !== items[selected].offset || !chunk.text.startsWith(query)))
+  const match = stale || progress || (whole && (pending || error)) ? undefined : items[selected]
   const output = useRef<HTMLPreElement>(null), mark = useRef<HTMLElement>(null)
-  useEffect(() => api.onLock(state => { if (state.locked) setRequest(undefined) }), [])
+  useEffect(() => () => search.current?.abort(), [present])
+  useEffect(() => api.onLock(state => {
+    if (state.locked) { resetSearch(); setQuery(''); setRequest(undefined) }
+  }), [])
   useLayoutEffect(() => {
     const pre = output.current
     if (!pre || pending || (!match && (error || !request))) return
@@ -95,10 +106,38 @@ function PreviewDialog({ sessionId, path, onClose }: Props) {
     return () => window.removeEventListener('resize', reveal)
   }, [chunk, match, request, pending, error])
 
-  function load(offset: Read['offset'], follow = false) {
+  function resetSearch() {
+    search.current?.abort()
+    search.current = undefined
+    setProgress(undefined)
+    setFailure('')
+    setWhole(undefined)
+    setSelected(0)
+  }
+  async function searchAll() {
+    if (!chunk || !query || pending || search.current) return
+    resetSearch()
     setInvalid(false)
     setJump('')
-    setSelected(0)
+    setRequest(undefined)
+    const controller = new AbortController()
+    search.current = controller
+    setProgress({ bytes: 0, size: chunk.size, matches: 0 })
+    try {
+      const result = await searchPreview(query, offset => api.readRemoteChunk(sessionId, path, offset), setProgress, controller.signal)
+      if (controller.signal.aborted) return
+      setWhole(result)
+      if (result.offsets.length) setRequest({ offset: result.offsets[0], follow: false })
+    } catch (e) {
+      if (!controller.signal.aborted) setFailure(errorMessage(e))
+    } finally {
+      if (!controller.signal.aborted) { search.current = undefined; setProgress(undefined) }
+    }
+  }
+  function load(offset: Read['offset'], follow = false) {
+    resetSearch()
+    setInvalid(false)
+    setJump('')
     if (follow) setQuery('')
     setRequest({ offset, follow })
   }
@@ -111,11 +150,16 @@ function PreviewDialog({ sessionId, path, onClose }: Props) {
     }
     load(offset)
   }
+  function choose(index: number) {
+    if (progress || pending || !items[index]) return
+    setSelected(index)
+    if (whole) setRequest({ offset: items[index].offset, follow: false })
+  }
   function move(step: number) {
-    if (items.length) setSelected((selected + step + items.length) % items.length)
+    if (items.length) choose((selected + step + items.length) % items.length)
   }
 
-  return <Modal title="只读预览" subtitle={path} wide onClose={() => { setRequest(undefined); onClose() }}>
+  return <Modal title="只读预览" subtitle={path} wide onClose={() => { resetSearch(); setRequest(undefined); onClose() }}>
     <div className="remote-preview">
       <div className="remote-preview-toolbar">
         <div role="group" aria-label="分块导航">
@@ -151,29 +195,43 @@ function PreviewDialog({ sessionId, path, onClose }: Props) {
           <div role="search">
             <label className="remote-preview-query">
               <Search size={14} />
-              <input type="search" aria-label="搜索当前块" placeholder="搜索当前块" maxLength={128} value={query} disabled={pending}
-                title="区分大小写，最多列出前 100 个匹配项" onChange={event => {
+              <input type="search" aria-label="搜索当前块" placeholder="搜索当前块" maxLength={searchLimits.query} value={query} disabled={pending}
+                title={'区分大小写。当前块列出前 100 处，整个文件列出前 ' + searchLimits.matches + ' 处。'} onChange={event => {
                   if (following) setRequest(undefined)
+                  resetSearch()
                   setQuery(event.target.value)
-                  setSelected(0)
                 }} onKeyDown={event => {
                   if (event.key === 'Enter' && !event.nativeEvent.isComposing) move(event.shiftKey ? -1 : 1)
                 }} />
             </label>
-            {query && (match ? <>
-              <select aria-label="跳转到匹配位置" value={selected} disabled={pending} onChange={event => setSelected(Number(event.target.value))}>
+            {progress ? <Button onClick={resetSearch}>取消搜索</Button> : whole ?
+              <Button onClick={resetSearch}>仅当前块</Button> :
+              <Button disabled={!query || pending || !chunk.size} onClick={() => void searchAll()}>搜索整个文件</Button>}
+            {query && !progress && (items.length ? <>
+              <select aria-label="跳转到匹配位置" value={selected} disabled={pending} onChange={event => choose(Number(event.target.value))}>
                 {items.map(({ offset }, index) => <option key={offset} value={index}>
                   {index + 1} / {items.length}{more && '+'} · 字节 {offset}
                 </option>)}
               </select>
               <IconButton label="上一个结果" disabled={pending} onClick={() => move(-1)}><ChevronUp size={15} /></IconButton>
               <IconButton label="下一个结果" disabled={pending} onClick={() => move(1)}><ChevronDown size={15} /></IconButton>
-            </> : <span role="status">当前块无匹配</span>)}
+            </> : <span role="status">{whole ? '整个文件无匹配' : '当前块无匹配'}</span>)}
           </div>
           {pending ? <span role="status">正在读取文件…</span> : <span className="remote-preview-range">
             {chunk.end > chunk.start && <>字节 {chunk.start}–{chunk.end - 1} · </>}共 {chunk.size} 字节
           </span>}
         </div>
+        {progress && <div className="remote-preview-progress" role="status">
+          <progress aria-label="整文件搜索进度" value={progress.bytes} max={Math.max(1, progress.size)} />
+          {formatBytes(progress.bytes)} / {formatBytes(progress.size)} · 已找到 {progress.matches} 处
+        </div>}
+        {failure && <p className="form-error" role="alert">{failure}</p>}
+        {stale && <p className="form-error" role="alert">该位置的内容已变化，请重新搜索。</p>}
+        {whole && (!!whole.matches || whole.grew || whole.incomplete) && <p className="field-hint" role="status">
+          {!!whole.matches && '整个文件共 ' + whole.matches + ' 处匹配' + (more ? '，仅列出前 ' + searchLimits.matches + ' 处。' : '。')}
+          {whole.grew && '按搜索开始时的文件长度统计，已忽略后续追加内容。'}
+          {whole.incomplete && '已忽略末尾未写完的字符。'}
+        </p>}
         {chunk.incomplete && chunk.text && <p className="field-hint">文件末尾的 UTF-8 字符尚未写完。</p>}
       </>}
     </div>

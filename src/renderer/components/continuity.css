@@ -1,0 +1,44 @@
+.continuity-actions, .continuity-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.continuity-note {
+  width: 100%;
+  text-align: left;
+  font-size: 13px;
+  border-top: 1px solid var(--border-subtle);
+  padding: 10px 4px;
+  color: var(--text-primary);
+}
+
+.continuity-note span {
+  flex: 1;
+  overflow-wrap: anywhere;
+}
+
+.continuity-note:hover { color: var(--accent-text); }
+.continuity-note small { color: var(--text-muted); }
+.continuity-target { font: 13px var(--font-mono); overflow-wrap: anywhere; user-select: text; }
+
+.sync-project-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 14px;
+  border-top: 1px solid var(--border-subtle);
+}
+.sync-project-row > div { min-width: 0; flex: 1 1 140px; }
+.sync-project-row strong, .sync-project-entry strong { font-size: 13px; }
+.sync-project-entry {
+  display: grid;
+  gap: 10px;
+  padding-top: 12px;
+  border-top: 1px solid var(--border-subtle);
+}
+.sync-project-snippets { max-height: 180px; overflow-y: auto; padding-block: 6px; }
+.sync-project-snippets label { padding-block: 5px; }
+.project-draft { display: grid; gap: 14px; min-width: 0; margin: 0; padding: 0; border: 0; }

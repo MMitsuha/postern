@@ -7,11 +7,15 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:xterm/xterm.dart';
 
+import 'app_lock.dart';
 import 'assistant.dart';
 import 'connection.dart';
+import 'continuity.dart';
+import 'device_notes.dart';
 import 'dialogs.dart';
 import 'files.dart';
 import 'hosts.dart';
+import 'projects.dart';
 import 'session_tools.dart';
 import 'shortcut_editor.dart';
 import 'shortcut_layout.dart';
@@ -22,6 +26,8 @@ import 'terminal_gestures.dart';
 import 'terminal_shortcuts.dart';
 import 'terminal_tools.dart';
 import 'theme.dart';
+import 'tmux.dart';
+import 'tmux_page.dart';
 import 'vault.dart';
 import 'workspace.dart';
 
@@ -121,7 +127,7 @@ class Console extends StatefulWidget {
   final List<Hop> route;
   final Vault vault;
   final bool active, teamSession, visible;
-  final String? alias;
+  final String? alias, initialProjectId;
   final ShortcutPreferences? shortcuts;
   final VoidCallback home, close;
   const Console(
@@ -132,6 +138,7 @@ class Console extends StatefulWidget {
     this.teamSession = false,
     this.visible = true,
     this.alias,
+    this.initialProjectId,
     this.shortcuts,
     required this.home,
     required this.close,
@@ -157,6 +164,12 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   Connection? connection;
   LiveLink? sharing;
   SSHSession? channel;
+  SSHSession? _tmux;
+  Terminal? _tmuxTerminal;
+  String? _tmuxTarget;
+  bool _entering = false;
+  bool _openedProject = false;
+  Terminal get _input => _tmuxTerminal ?? terminal;
   List<Json> participants = [];
   List<String> history = [], hints = [];
   bool remember = false;
@@ -182,6 +195,226 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   double fontSize = 13.0;
 
   Host get host => widget.route.last.host;
+
+  SessionAccess? _sessionAccess() {
+    final current = connection;
+    final attached = _tmux;
+    return SessionAccess.forSession(
+      widget.vault,
+      host,
+      current,
+      () =>
+          mounted &&
+          widget.visible &&
+          connected &&
+          !widget.teamSession &&
+          sharing == null &&
+          connection == current &&
+          _tmux == attached,
+    );
+  }
+
+  Future<void> _receive(DeviceNotes notes) async {
+    await notes.receive(
+      context,
+      insert: (text) {
+        _skipHistory = true;
+        terminal.paste(text);
+        if (widget.active) focus.requestFocus();
+      },
+      attach: (name, current) => _enterTmux(
+        _tmuxClient(notes.session.connection, claimCurrent: current),
+        name,
+      ),
+    );
+  }
+
+  Future<void> _openProjects(
+    SessionAccess session, {
+    String? initialProjectId,
+  }) async {
+    if (!session.available ||
+        ModalRoute.isCurrentOf(context) != true ||
+        AppLock.of(context)?.locked == true) {
+      return;
+    }
+    final choice = await Navigator.push<ProjectChoice>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ProjectsPage(
+          session.vault,
+          session.account,
+          session: session,
+          cwd: cwd,
+          initialProjectId: initialProjectId,
+          bracketedPaste: () => terminal.bracketedPasteMode,
+        ),
+      ),
+    );
+    if (!mounted || choice == null) return;
+    final command = choice.command;
+    if (command == null ||
+        !session.available ||
+        !choice.foreground.active ||
+        ModalRoute.isCurrentOf(context) != true ||
+        !matchesHost(host, hostRef(choice.host))) {
+      return;
+    }
+    final issue = snippetIssue(
+      command,
+      bracketedPaste: terminal.bracketedPasteMode,
+    );
+    if (issue != null) {
+      ScaffoldMessenger.of(context)
+          .showSnackBar(SnackBar(content: Text(issue)));
+      return;
+    }
+    _skipHistory = true;
+    terminal.paste(command);
+    if (widget.active) focus.requestFocus();
+  }
+
+  TmuxClient _tmuxClient(Connection client, {bool Function()? claimCurrent}) {
+    final account = widget.vault.account;
+    final foreground = ForegroundAction(context);
+    return client.tmux(
+      host,
+      () =>
+          mounted &&
+          widget.visible &&
+          connected &&
+          !widget.teamSession &&
+          sharing == null &&
+          connection == client &&
+          identical(widget.vault.account, account) &&
+          foreground.active &&
+          (claimCurrent?.call() ?? true),
+    );
+  }
+
+  void _detach({bool interrupted = false}) {
+    final session = _tmux;
+    _tmux = null;
+    _tmuxTerminal?.onOutput = null;
+    _tmuxTerminal?.onResize = null;
+    _tmuxTerminal = null;
+    if (!interrupted) _tmuxTarget = null;
+    if (session != null) {
+      detachTmux(session);
+      terminalController.clearSelection();
+      _modifiers.reset();
+      focus.unfocus();
+    }
+  }
+
+  Future<void> _enterTmux(TmuxClient client, String name) async {
+    if (_tmux != null || _entering || !mounted) return;
+    setState(() => _entering = true);
+    try {
+      final session = await client.attach(name);
+      if (!mounted || ModalRoute.isCurrentOf(context) != true) {
+        detachTmux(session);
+        return;
+      }
+      final view = Terminal(maxLines: 5000, inputHandler: _modifiers);
+      _modifiers.reset();
+      terminalController.clearSelection();
+      remotePaths.cancel();
+      setState(() {
+        _tmuxTarget = name;
+        _tmux = session;
+        _tmuxTerminal = view;
+      });
+      view.onOutput = (data) {
+        if (_tmux == session) session.write(utf8.encode(data));
+      };
+      view.onResize = session.resizeTerminal;
+      void ended() {
+        if (!mounted || _tmux != session) return;
+        final code = session.exitCode;
+        setState(() => _detach(interrupted: code == null));
+        if (code != null && code != 0) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(content: Text('无法进入 tmux 会话，请确认它仍然存在。')),
+          );
+        }
+      }
+
+      for (final stream in [session.stdout, session.stderr]) {
+        stream
+            .cast<List<int>>()
+            .transform(const Utf8Decoder(allowMalformed: true))
+            .listen((data) {
+              if (_tmux == session) view.write(data);
+            }, onError: (_) => ended());
+      }
+      session.done.then((_) => ended(), onError: (_) => ended());
+      if (widget.active) focus.requestFocus();
+    } catch (e) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: Text(
+              e is FormatException ? e.message : '无法进入 tmux 会话，请检查连接。',
+            ),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _entering = false);
+    }
+  }
+
+  Future<void> _chooseTmux({bool resume = false}) async {
+    final current = connection;
+    if (!mounted ||
+        current == null ||
+        !connected ||
+        _entering ||
+        widget.teamSession ||
+        sharing != null ||
+        _tmux != null ||
+        !widget.visible ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    if (resume) {
+      final name = _tmuxTarget;
+      if (name == null || AppLock.of(context)?.locked == true) return;
+      final client = _tmuxClient(current);
+      final accepted = await confirm(
+        context,
+        '恢复 tmux 会话？',
+        '${host.endpoint}\n$name',
+        '恢复',
+      );
+      if (!mounted || connection != current) return;
+      setState(() => _tmuxTarget = null);
+      if (accepted && ModalRoute.isCurrentOf(context) == true) {
+        await _enterTmux(client, name);
+      }
+      return;
+    }
+    final account = widget.vault.account;
+    final choice = await Navigator.push<TmuxChoice>(
+      context,
+      MaterialPageRoute(
+        builder: (_) => TmuxPage(
+          host,
+          () => _tmuxClient(
+            current,
+            claimCurrent: () => identical(widget.vault.account, account),
+          ),
+        ),
+      ),
+    );
+    if (mounted &&
+        current == connection &&
+        choice != null &&
+        ModalRoute.isCurrentOf(context) == true) {
+      await _enterTmux(choice.client, choice.name);
+    }
+  }
 
   Future<void> share() async {
     final ch = channel;
@@ -281,7 +514,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   }
 
   void updateHints() {
-    if (!mounted || !connected) return;
+    if (!mounted || !connected || _tmux != null) return;
     final text = line();
     if (prefix == text) return;
     prefix = text;
@@ -420,7 +653,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
       _modifiers.toggleAlt();
     } else if (shortcut.key case final key?) {
       if (shortcut.control) _modifiers.clear();
-      terminal.keyInput(key, ctrl: shortcut.control);
+      _input.keyInput(key, ctrl: shortcut.control);
     } else {
       _sendSymbol(shortcut.label);
     }
@@ -434,6 +667,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   }
 
   void _sendSymbol(String symbol) {
+    final terminal = _input;
     if (_modifiers.ctrl) {
       if (symbol == '_' || symbol == '/') {
         terminal.textInput('\x1f');
@@ -516,7 +750,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   }
 
   Future<void> connect() async {
-    final current = Connection();
+    final current = Connection(personal: !widget.teamSession);
     connection = current;
     if (!busy) {
       setState(() {
@@ -528,6 +762,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
       if (!mounted || connection != current) return;
       connection = null;
       channel = null;
+      _detach(interrupted: true);
       remotePaths.cancel();
       prefix = '';
       hints = [];
@@ -638,6 +873,17 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         status = '已连接';
       });
       if (widget.active) focus.requestFocus();
+      if (_tmuxTarget != null) {
+        unawaited(_chooseTmux(resume: true));
+      } else if (!_openedProject && widget.initialProjectId != null) {
+        _openedProject = true;
+        final session = _sessionAccess();
+        if (session != null) {
+          unawaited(
+            _openProjects(session, initialProjectId: widget.initialProjectId),
+          );
+        }
+      }
       await shell.done;
       finish('连接已关闭');
     } catch (e) {
@@ -677,6 +923,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
 
   Future<void> paste() async {
     final current = connection;
+    final terminal = _input;
     final text = (await Clipboard.getData(Clipboard.kTextPlain))?.text;
     if (!mounted ||
         text == null ||
@@ -719,7 +966,11 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         ],
       ),
     );
-    if (mounted && connected && current == connection && allowed == true) {
+    if (mounted &&
+        connected &&
+        current == connection &&
+        terminal == _input &&
+        allowed == true) {
       terminal.paste(text);
     }
   }
@@ -729,6 +980,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     final previous = sharing;
     sharing = null;
     previous?.stop();
+    _detach();
     connection?.close();
     connection = null;
     WidgetsBinding.instance.removeObserver(this);
@@ -795,7 +1047,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     return ValueListenableBuilder(
       valueListenable: shortcuts,
       builder: (_, layouts, _) => TerminalShortcuts(
-        key: ObjectKey(connection),
+        key: ObjectKey(_tmux ?? connection),
         layouts: layouts,
         ctrl: _modifiers.ctrl,
         alt: _modifiers.alt,
@@ -882,6 +1134,8 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     const dark = PosternColors.dark;
+    final session = _sessionAccess();
+    final notes = session == null ? null : DeviceNotes(session);
     final moshWarning = connected && status == 'Mosh 网络波动';
     final stateColor = moshWarning
         ? dark.warning
@@ -900,7 +1154,11 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
     final stateLabel = moshWarning
         ? '网络波动'
         : connected
-        ? (host.mosh ? 'Mosh' : '已连接')
+        ? (_tmux != null
+              ? 'tmux'
+              : host.mosh
+              ? 'Mosh'
+              : '已连接')
         : busy
         ? '连接中'
         : '已断开';
@@ -938,7 +1196,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                   const SizedBox(width: 6),
                   Flexible(
                     child: Text(
-                      widget.alias ?? host.name,
+                      _tmux != null ? _tmuxTarget! : widget.alias ?? host.name,
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style: TextStyle(
@@ -1001,206 +1259,260 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                             client,
                             host.name,
                             widget.vault.storage,
+                            sendLocation: notes?.sendLocation,
                           ),
                         ),
                       );
                     },
             ),
-          PopupMenuButton<String>(
-            tooltip: '会话操作',
-            itemBuilder: (_) => [
-              PopupMenuItem(
-                value: 'tools',
-                enabled: connected,
-                child: const Text('命令片段与端口转发'),
-              ),
-              const PopupMenuItem(value: 'search', child: Text('搜索终端输出')),
-              const PopupMenuItem(value: 'shortcuts', child: Text('快捷键布局')),
-              PopupMenuItem(
-                value: 'toggle',
-                child: Text(_toolsCollapsed ? '展开工具栏' : '收起工具栏'),
-              ),
-              if (!host.mosh)
+          if (_tmux != null && notes != null)
+            IconButton(
+              tooltip: '发送 tmux 会话',
+              icon: const Icon(Icons.send_outlined),
+              onPressed: () => notes.sendTmux(context, _tmuxTarget!),
+            ),
+          if (_tmux != null)
+            IconButton(
+              tooltip: '分离 tmux',
+              icon: const Icon(Icons.exit_to_app),
+              onPressed: () => setState(() => _detach()),
+            )
+          else
+            PopupMenuButton<String>(
+              tooltip: '会话操作',
+              enabled: !_entering,
+              itemBuilder: (_) => [
                 PopupMenuItem(
-                  value: 'paths',
+                  value: 'tools',
                   enabled: connected,
-                  child: Text(pathsEnabled ? '关闭路径补全' : '开启 SFTP 路径补全'),
+                  child: const Text('命令片段与端口转发'),
                 ),
-              if (terminalController.selection != null)
-                const PopupMenuItem(value: 'selection', child: Text('分析选中内容')),
-              PopupMenuItem(
-                value: 'ai',
-                enabled: connected,
-                child: const Text('终端 AI'),
-              ),
-              PopupMenuItem(
-                value: 'history',
-                child: Text(remember ? '关闭并清除本机历史' : '开启本机历史'),
-              ),
-              if (remember)
-                const PopupMenuItem(value: 'commands', child: Text('历史命令')),
-              if (widget.vault.account != null &&
-                  !widget.teamSession &&
-                  !host.mosh &&
-                  sharing == null)
+                if (!host.mosh && !widget.teamSession && sharing == null)
+                  PopupMenuItem(
+                    value: 'tmux',
+                    enabled: connected,
+                    child: const Text('tmux 会话'),
+                  ),
+                if (connected && _tmuxTarget != null && sharing == null)
+                  const PopupMenuItem(
+                    value: 'resume',
+                    child: Text('恢复 tmux 会话'),
+                  ),
+                if (notes != null) ...[
+                  const PopupMenuItem(value: 'receive', child: Text('接收接力')),
+                  const PopupMenuItem(value: 'draft', child: Text('发送命令草稿')),
+                  const PopupMenuItem(value: 'projects', child: Text('同步项目')),
+                ],
+                const PopupMenuItem(value: 'search', child: Text('搜索终端输出')),
+                const PopupMenuItem(value: 'shortcuts', child: Text('快捷键布局')),
                 PopupMenuItem(
-                  value: 'share',
+                  value: 'toggle',
+                  child: Text(_toolsCollapsed ? '展开工具栏' : '收起工具栏'),
+                ),
+                if (!host.mosh)
+                  PopupMenuItem(
+                    value: 'paths',
+                    enabled: connected,
+                    child: Text(pathsEnabled ? '关闭路径补全' : '开启 SFTP 路径补全'),
+                  ),
+                if (terminalController.selection != null)
+                  const PopupMenuItem(
+                    value: 'selection',
+                    child: Text('分析选中内容'),
+                  ),
+                PopupMenuItem(
+                  value: 'ai',
                   enabled: connected,
-                  child: const Text('共享终端'),
+                  child: const Text('终端 AI'),
                 ),
-              if (host.mosh)
-                const PopupMenuItem(value: 'roam', child: Text('重新绑定 Mosh 网络')),
-              PopupMenuItem(
-                value: 'font_up',
-                enabled: fontSize < _maxFontSize,
-                child: Text('增大字号（${fontSize.toInt()}pt）'),
-              ),
-              PopupMenuItem(
-                value: 'font_down',
-                enabled: fontSize > _minFontSize,
-                child: const Text('减小字号'),
-              ),
-              const PopupMenuItem(value: 'close', child: Text('断开连接')),
-            ],
-            onSelected: (value) async {
-              if (value == 'close') {
-                widget.close();
-                return;
-              }
-              if (value == 'shortcuts') {
-                await _editShortcuts();
-                return;
-              }
-              if (value == 'toggle') {
-                _toggleTools();
-                return;
-              }
-              if (value == 'font_up') {
-                _adjustFontSize(1);
-                return;
-              }
-              if (value == 'font_down') {
-                _adjustFontSize(-1);
-                return;
-              }
-              if (value == 'share') {
-                await share();
-                return;
-              }
-              if (value == 'history') {
-                if (!remember && !await confirmHistory()) return;
-                final next = !remember;
-                await widget.vault.storage.write(
-                  key: historyKey,
-                  value: next ? '[]' : null,
-                );
-                if (mounted) {
-                  setState(() {
-                    history = [];
-                    remember = next;
-                    hints = [];
-                  });
-                }
-                return;
-              }
-              if (value == 'commands') {
-                final current = connection;
-                final cmd = await showDialog<String>(
-                  context: context,
-                  builder: (ctx) => SimpleDialog(
-                    title: const Text('历史命令'),
-                    children: [
-                      if (history.isEmpty)
-                        const Padding(
-                          padding: EdgeInsets.symmetric(
-                            horizontal: 24,
-                            vertical: 12,
-                          ),
-                          child: Text('暂无命令'),
-                        ),
-                      for (final row in history)
-                        SimpleDialogOption(
-                          onPressed: () => Navigator.pop(ctx, row),
-                          child: Text(
-                            row,
-                            style: PosternTheme.monoStyle(fontSize: 13),
-                          ),
-                        ),
-                    ],
-                  ),
-                );
-                if (mounted &&
-                    connected &&
-                    current == connection &&
-                    cmd != null) {
-                  terminal.paste(cmd);
-                }
-                return;
-              }
-              if (value == 'roam') {
-                await connection?.mosh?.rehome();
-                return;
-              }
-              if (value == 'search') {
-                await search();
-                return;
-              }
-              if (value == 'paths') {
-                remotePaths.cancel();
-                setState(() {
-                  pathsEnabled = !pathsEnabled;
-                  prefix = '';
-                  hints = [];
-                });
-                updateHints();
-                return;
-              }
-              if (value == 'selection') {
-                final selection = terminalController.selection;
-                if (selection != null) {
-                  await assistant(terminal.buffer.getText(selection));
-                }
-                return;
-              }
-              if (value == 'ai') {
-                await assistant();
-                return;
-              }
-              final current = connection;
-              if (current == null) return;
-              final text = await Navigator.push<String>(
-                context,
-                MaterialPageRoute(
-                  builder: (_) => SessionTools(
-                    current,
-                    widget.vault,
-                    host,
-                    personal: !widget.teamSession && sharing == null,
-                    bracketedPaste: () =>
-                        connected &&
-                        connection == current &&
-                        terminal.bracketedPasteMode,
-                  ),
+                PopupMenuItem(
+                  value: 'history',
+                  child: Text(remember ? '关闭并清除本机历史' : '开启本机历史'),
                 ),
-              );
-              if (context.mounted &&
-                  connected &&
-                  connection == current &&
-                  sharing?.writable != false &&
-                  text != null) {
-                if (requiresMultilineConfirmation(text) &&
-                    !terminal.bracketedPasteMode) {
-                  ScaffoldMessenger.of(context).showSnackBar(
-                    const SnackBar(content: Text('终端已退出括号粘贴模式，未插入多行命令。')),
-                  );
+                if (remember)
+                  const PopupMenuItem(value: 'commands', child: Text('历史命令')),
+                if (widget.vault.account != null &&
+                    !widget.teamSession &&
+                    !host.mosh &&
+                    sharing == null)
+                  PopupMenuItem(
+                    value: 'share',
+                    enabled: connected,
+                    child: const Text('共享终端'),
+                  ),
+                if (host.mosh)
+                  const PopupMenuItem(
+                    value: 'roam',
+                    child: Text('重新绑定 Mosh 网络'),
+                  ),
+                PopupMenuItem(
+                  value: 'font_up',
+                  enabled: fontSize < _maxFontSize,
+                  child: Text('增大字号（${fontSize.toInt()}pt）'),
+                ),
+                PopupMenuItem(
+                  value: 'font_down',
+                  enabled: fontSize > _minFontSize,
+                  child: const Text('减小字号'),
+                ),
+                const PopupMenuItem(value: 'close', child: Text('断开连接')),
+              ],
+              onSelected: (value) async {
+                if (value == 'projects') {
+                  if (session != null) await _openProjects(session);
                   return;
                 }
-                // A rendered snippet may contain private parameter values.
-                _skipHistory = true;
-                terminal.paste(text);
-              }
-            },
-          ),
+                if (value == 'receive' || value == 'draft') {
+                  if (notes == null) return;
+                  if (value == 'draft') {
+                    await notes.sendCommand(context);
+                  } else {
+                    await _receive(notes);
+                  }
+                  return;
+                }
+                if (value == 'tmux' || value == 'resume') {
+                  await _chooseTmux(resume: value == 'resume');
+                  return;
+                }
+                if (value == 'close') {
+                  widget.close();
+                  return;
+                }
+                if (value == 'shortcuts') {
+                  await _editShortcuts();
+                  return;
+                }
+                if (value == 'toggle') {
+                  _toggleTools();
+                  return;
+                }
+                if (value == 'font_up') {
+                  _adjustFontSize(1);
+                  return;
+                }
+                if (value == 'font_down') {
+                  _adjustFontSize(-1);
+                  return;
+                }
+                if (value == 'share') {
+                  await share();
+                  return;
+                }
+                if (value == 'history') {
+                  if (!remember && !await confirmHistory()) return;
+                  final next = !remember;
+                  await widget.vault.storage.write(
+                    key: historyKey,
+                    value: next ? '[]' : null,
+                  );
+                  if (mounted) {
+                    setState(() {
+                      history = [];
+                      remember = next;
+                      hints = [];
+                    });
+                  }
+                  return;
+                }
+                if (value == 'commands') {
+                  final current = connection;
+                  final cmd = await showDialog<String>(
+                    context: context,
+                    builder: (ctx) => SimpleDialog(
+                      title: const Text('历史命令'),
+                      children: [
+                        if (history.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.symmetric(
+                              horizontal: 24,
+                              vertical: 12,
+                            ),
+                            child: Text('暂无命令'),
+                          ),
+                        for (final row in history)
+                          SimpleDialogOption(
+                            onPressed: () => Navigator.pop(ctx, row),
+                            child: Text(
+                              row,
+                              style: PosternTheme.monoStyle(fontSize: 13),
+                            ),
+                          ),
+                      ],
+                    ),
+                  );
+                  if (mounted &&
+                      connected &&
+                      current == connection &&
+                      cmd != null) {
+                    terminal.paste(cmd);
+                  }
+                  return;
+                }
+                if (value == 'roam') {
+                  await connection?.mosh?.rehome();
+                  return;
+                }
+                if (value == 'search') {
+                  await search();
+                  return;
+                }
+                if (value == 'paths') {
+                  remotePaths.cancel();
+                  setState(() {
+                    pathsEnabled = !pathsEnabled;
+                    prefix = '';
+                    hints = [];
+                  });
+                  updateHints();
+                  return;
+                }
+                if (value == 'selection') {
+                  final selection = terminalController.selection;
+                  if (selection != null) {
+                    await assistant(terminal.buffer.getText(selection));
+                  }
+                  return;
+                }
+                if (value == 'ai') {
+                  await assistant();
+                  return;
+                }
+                final current = connection;
+                if (current == null) return;
+                final text = await Navigator.push<String>(
+                  context,
+                  MaterialPageRoute(
+                    builder: (_) => SessionTools(
+                      current,
+                      widget.vault,
+                      host,
+                      personal: !widget.teamSession && sharing == null,
+                      bracketedPaste: () =>
+                          connected &&
+                          connection == current &&
+                          terminal.bracketedPasteMode,
+                    ),
+                  ),
+                );
+                if (context.mounted &&
+                    connected &&
+                    connection == current &&
+                    sharing?.writable != false &&
+                    text != null) {
+                  if (requiresMultilineConfirmation(text) &&
+                      !terminal.bracketedPasteMode) {
+                    ScaffoldMessenger.of(context).showSnackBar(
+                      const SnackBar(content: Text('终端已退出括号粘贴模式，未插入多行命令。')),
+                    );
+                    return;
+                  }
+                  // A rendered snippet may contain private parameter values.
+                  _skipHistory = true;
+                  terminal.paste(text);
+                }
+              },
+            ),
           if (!_toolsCollapsed)
             IconButton(
               tooltip: '粘贴',
@@ -1214,7 +1526,7 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
         child: Column(
           children: [
             if (sharing case final link?) _buildSharingBar(link),
-            if (busy)
+            if (busy || _entering)
               LinearProgressIndicator(
                 minHeight: 2,
                 color: dark.accent,
@@ -1237,10 +1549,12 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                         ),
                   },
                   child: TerminalView(
-                    terminal,
+                    _input,
+                    key: ObjectKey(_input),
                     controller: terminalController,
                     focusNode: focus,
-                    readOnly: !connected || sharing?.writable == false,
+                    readOnly:
+                        !connected || _entering || sharing?.writable == false,
                     theme: _obsidianTerminalTheme,
                     textStyle: TerminalStyle(fontSize: fontSize),
                   ),
@@ -1299,8 +1613,8 @@ class _ConsoleState extends State<Console> with WidgetsBindingObserver {
                   ],
                 ),
               ),
-            if (connected && !_toolsCollapsed) ...[
-              if (hints.isNotEmpty) _buildHintsBar(),
+            if (connected && !_toolsCollapsed && !_entering) ...[
+              if (_tmux == null && hints.isNotEmpty) _buildHintsBar(),
               _buildVirtualKeyboard(),
             ],
           ],

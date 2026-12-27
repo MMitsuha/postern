@@ -1,5 +1,10 @@
 import type { Candidate,ModelInput,Peripheral,Provider } from './integrations'
 import type { DirectoryAPI } from './directory'
+import type { FileHistoryAPI } from './file-history'
+import type { RemoteSearchAPI } from './remote-search'
+import type { RemoteTrashAPI } from './remote-trash'
+import type { TmuxAPI } from './tmux'
+import type { ContinuityAPI } from './continuity'
 import type { ConnectInput, ForwardInput, Group, Host, Identity, IdentityInput, Settings, Snippet, Workspace } from './schema'
 import type { SyncServerInfo } from './sync-protocol'
 import type { Tunnel } from './schema'
@@ -13,6 +18,7 @@ export type SnippetResult = {
   code: number | null; output: string; truncated: boolean; cancelled: boolean; timedOut: boolean
 }
 export type SessionEvent =
+  | { sessionId: string; type: 'diagnostics'; stages: import('./connection-diagnostics').ConnectionStage[] }
   | { type:'access'; sessionId:string;sharing:boolean;writable:boolean;team?:string;room?:string;cols?:number;rows?:number }
   | { sessionId: string; type: 'data'; data?: string }
   | { sessionId: string; type: 'ready'; logPath?: string }
@@ -46,7 +52,7 @@ export type InitialState = { primary?:boolean;workspace: Workspace; platform: st
 export type UpdateStatus = { configured: boolean; currentVersion: string; target: string }
 export type UpdateProgress = { transferred: number; total: number }
 export type SyncLogin = { endpoint: string; username: string; password: string; passphrase?: string }
-export type SyncStatus = { endpoint: string; username: string; loggedIn: boolean; revision: number | null; lastSynced: string; protocol?: 2; deviceName?: string }
+export type SyncStatus = { endpoint: string; username: string; loggedIn: boolean; revision: number | null; lastSynced: string; protocol?: 2; deviceName?: string; workspaceId?: string }
 export type SyncOutcome = { workspace: Workspace; status: SyncStatus; conflicts: string[] }
 export type SyncEvent = ({ type: 'synced' } & SyncOutcome)
   | { type: 'switched'; status: SyncStatus; workspace: Workspace }
@@ -56,7 +62,8 @@ export const outputAlerts = {
   keyword: '检测到关键词', regex: '检测到匹配的输出', quiet: '终端已停止输出', resume: '终端已恢复输出'
 }
 export type OutputAlert = keyof typeof outputAlerts
-export interface PosternAPI extends DirectoryAPI {
+export interface PosternAPI extends DirectoryAPI, RemoteSearchAPI, FileHistoryAPI, RemoteTrashAPI, TmuxAPI, ContinuityAPI {
+  editorDirty(dirty: boolean): void
   readRemoteChunk(sessionId: string, path: string, offset: number | 'tail'): Promise<import('./remote-preview').PreviewChunk>
   outputAlert(sessionId: string, kind: OutputAlert): Promise<void>
   sendPreview(input: import('./preview-invite').PreviewInviteRequest): Promise<number>

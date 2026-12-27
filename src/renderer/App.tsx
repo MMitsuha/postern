@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type FormEvent } from 'react'
 import {
   ArrowLeft, ArrowRight, PanelLeftClose, PanelLeftOpen, PanelsTopLeft, Columns2, Copy, Download, HardDrive, KeyRound, Maximize2, Minus, Monitor, Moon, Pencil, Plus,
-  Radio, Search, Server, Settings2, SquareTerminal, Star, Sun, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey, Zap, Bookmark, Bell
+  Radio, Search, Server, Settings2, SquareTerminal, Star, Sun, Trash2, X, FolderOpen, ArrowLeftRight, ScrollText, RotateCw, FileKey, Zap, Bookmark, Bell,
+  Activity, Smartphone, ListTree, FolderSync
 } from 'lucide-react'
 import type { Workspace, Host } from '../shared/schema'
 import type { Forward, SessionEvent } from '../shared/api'
@@ -22,6 +23,11 @@ import { quickHost } from '../shared/quick-connect'
 import { Collection } from './components/Collection'
 import { TerminalPane, type TerminalActions } from './components/TerminalPane'
 import { TerminalNavigation } from './components/TerminalNavigation'
+import { MergedLogDialog } from './components/MergedLogDialog'
+import { ConnectionDiagnostics } from './components/ConnectionDiagnostics'
+import type { ConnectionStage } from '../shared/connection-diagnostics'
+import { allowsMobilePreview } from '../shared/preview-invite'
+import { useFileEditorCache } from './pages/FileDialogs'
 import type { NavigationRequest } from './terminal-navigation'
 import type { DirectoryPair } from '../shared/directory'
 import { quoteRemotePaths, remoteDragType, takeRemoteDrag, type FileTarget } from './terminal-files'
@@ -75,6 +81,11 @@ export function App() {
   const [aiSelection,setAiSelection]=useState('')
   const [tools,setTools]=useState<ToolPage|null>(null)
   const [templates,setTemplates]=useState(false)
+  const [projects, setProjects] = useState(false)
+  const [mergedLogs, setMergedLogs] = useState(false)
+  const traces = useRef(new Map<string, ConnectionStage[]>())
+  const [diagnostic, setDiagnostic] = useState<string>()
+  const [, refreshTrace] = useState(0)
   const [options,setOptions]=useState(initialDesktop)
   useEffect(()=>{
     if (!isDesktop) return
@@ -105,6 +116,13 @@ export function App() {
   const [toolSessionId, setToolSessionId] = useState(''), [selected, setSelected] = useState('')
   const [fileRequest, setFileRequest] = useState<FileRequest>()
   const [sessions, setSessions] = useState<Session[]>([]), [forwards, setForwards] = useState<Forward[]>([])
+  const editorCache = useFileEditorCache(sessions)
+  useLayoutEffect(() => {
+    const active = new Set(sessions.map(s => s.id))
+    for (const id of traces.current.keys()) if (!active.has(id)) traces.current.delete(id)
+    if (diagnostic && !active.has(diagnostic)) setDiagnostic(undefined)
+  }, [sessions, diagnostic])
+  useEffect(() => { setMergedLogs(false); setProjects(false) }, [workspaceRevision])
   const usage = useHostUsage(sessions, workspace?.hosts, workspaceRevision)
   const [splitLayout, setSplitLayout] = useState<SplitLayout | null>(null)
   const [zoomedId, setZoomedId] = useState<string>()
@@ -241,7 +259,12 @@ export function App() {
     setPasswordRequest(null)
     notify('主机连接配置已更改，请重新选择主机。', 'error')
   }, [workspace, passwordHost, passwordRequest, notify])
+  const acceptTrace = useEventCallback((id: string, stages: ConnectionStage[]) => {
+    traces.current.set(id, stages)
+    if (id === diagnostic) refreshTrace(v => v + 1)
+  })
   useEffect(() => api.onSession(event => {
+    if (event.type === 'diagnostics') { acceptTrace(event.sessionId, event.stages); return }
     if (event.type === 'prompt') { setPaletteOpen(false); setPrompts(current => [...current.filter(item => item.requestId !== event.requestId), event]) }
     else if (event.type === 'prompt-end') setPrompts(current => current.filter(item => item.requestId !== event.requestId))
   }), [])
@@ -391,6 +414,7 @@ export function App() {
     try { route = gatewayRoute(host, workspace?.hosts ?? []) }
     catch (error) { notify(errorMessage(error), 'error'); return }
     if (retry) {
+      traces.current.delete(retry)
       setSessions(list => list.map(s => s.id === retry && (s.status === 'closed' || s.status === 'error' || s.status === 'restored')
         ? { ...s, host, route, password, attempt: (s.attempt ?? 0) + 1, status: 'connecting', error: undefined } : s))
       focusSession(retry)
@@ -510,7 +534,7 @@ export function App() {
     setCloseSession(null)
   }
   function requestClose(session: Session) {
-    if ((session.status === 'connected' || session.status === 'connecting') && workspace?.settings.confirmClose) setCloseSession(session)
+    if (editorCache.isDirty(session.id) || ((session.status === 'connected' || session.status === 'connecting') && workspace?.settings.confirmClose)) setCloseSession(session)
     else removeSession(session)
   }
   function closeMany(list: Session[]) {
@@ -702,6 +726,19 @@ export function App() {
   const paletteItems: PaletteItem[] = paletteOpen ? [
     {id:'new-window',label:'新建窗口',group:'操作',icon:<PanelsTopLeft size={15}/>,run:()=>void api.newWindow()},
     { id: 'templates', label: '工作区模板', hint: '项目端口与启动配置', group: '操作', icon: <Columns2 size={15} />, run: () => setTemplates(true) },
+    { id: 'projects', label: '同步项目', hint: 'Projects', group: '操作', icon: <FolderSync size={15} />, run: () => setProjects(true) },
+    ...(remoteSessions.some(s => !s.tool && s.status === 'connected') ? [
+      { id: 'logs', label: '合并终端日志', hint: 'Logs', group: '操作', icon: <ListTree size={15} />, run: () => setMergedLogs(true) }
+    ] : []),
+    ...(currentSession && traces.current.has(currentSession.id) ? [
+      { id: 'connection', label: '连接诊断', hint: 'SSH', group: '当前会话', icon: <Activity size={15} />, run: () => setDiagnostic(currentSession.id) }
+    ] : []),
+    ...(focusedSession && fileTerminal && !focusedSession.host.team && !focusedSession.host.sharedCredential && !broadcasting ? [
+      { id: 'tmux', label: 'tmux 会话', group: '当前会话', icon: <SquareTerminal size={15} />, run: () => terminals.current.get(focusedSession.id)?.openTmux() },
+      ...(allowsMobilePreview(focusedSession.host) ? [
+        { id: 'handoff', label: '跨设备接力', hint: '发送命令草稿', group: '当前会话', icon: <Smartphone size={15} />, run: () => terminals.current.get(focusedSession.id)?.openHandoff() }
+      ] : [])
+    ] : []),
     ...(focusedSession ? [{ id: 'rename-tab', label: '重命名标签', group: '当前会话', icon: <Pencil size={15} />, run: () => setRenamingId(focusedSession.id) }] : []),
     ...(searchable ? [{ id: 'search-all', label: '搜索所有终端', hint: 'Search all terminals', group: '操作',
       icon: <Search size={15} />, run: () => setNavigation({ mode: 'search', sessionId: searchable.id }) }] : []),
@@ -886,6 +923,7 @@ export function App() {
             settings={{ ...workspace.settings, ...workspace.hosts.find(h => h.id === session.host.id)?.appearance }}
             workspace={workspace} update={setWorkspace} forwards={forwards} setForwards={setForwards}
             notify={notify} onStatus={onStatus} registerActions={registerActions} peers={commandPeers} onNavigate={setNavigation}
+            onDiagnostics={() => setDiagnostic(session.id)} onMergedLogs={() => setMergedLogs(true)}
             broadcast={broadcast?.targets.some(s => s.id === session.id) ? broadcast : null}
             onBroadcast={() => toggleBroadcast(session.id)}
             onFocus={() => focusSession(session.id)} onToggleSplit={() => openSplit(session)}
@@ -898,12 +936,13 @@ export function App() {
         {(['files', 'forwards'] as const).map(tool => <PagePanel key={`${tool}-${workspaceRevision}`} active={view === tool}>
           {remoteSessions.length > 0 && <div className="context-session"><span>当前会话</span><select aria-label="选择工具使用的会话" value={remoteSession?.id || ''} onChange={event => setToolSessionId(event.target.value)}><option value="" disabled>选择一个 SSH 会话</option>{remoteSessions.map(session => <option key={session.id} value={session.id}>{sessionLabel(session)} · {session.status === 'connected' ? '已连接' : '未连接'}</option>)}</select></div>}
           {remoteSession?.tool && remoteSession.status !== 'connected' && remoteSession.status !== 'restored' && <div className="context-session">
+            <Button variant="ghost" onClick={() => setDiagnostic(remoteSession.id)}>连接诊断</Button>
             {remoteSession.status === 'connecting' ? '正在连接…' : <><span>{remoteSession.error || '会话已结束。'}</span>
               <Button onClick={() => reconnect(remoteSession)}><RotateCw size={14} />重新连接</Button></>}
           </div>}
           {tool === 'files' && remoteSession?.status === 'restored' ? <RestoredPane session={remoteSession} visible onReconnect={() => reconnect(remoteSession)} />
             : tool === 'files' ? <FilesPage sessions={remoteSessions} session={remoteSession} notify={notify} onConnect={showHosts}
-              pair={remoteSession?.directoryPair} onPairChange={pairChanged}
+              editorCache={editorCache} pair={remoteSession?.directoryPair} onPairChange={pairChanged}
               target={target} onTargetHandled={fileHandled} onInsertPaths={fileTerminal ? insertPaths : undefined}
               onSplitDirectory={fileTerminal ? splitDirectory : undefined} />
               : <ForwardsPage workspace={workspace} update={setWorkspace} onConnect={onConnectTunnel} session={remoteSession} sessions={remoteSessions} forwards={forwards} setForwards={setForwards} notify={notify} />}
@@ -951,8 +990,8 @@ export function App() {
         requestAnimationFrame(()=>terminals.current.get(sessionId)?.paste(text))
       }}
       open={host=>{setTools(null);setAiSelection('');connect(host)}}/>}
-    {templates && <Templates workspace={workspace} sessions={sessions} active={layoutFocus} profiles={localProfiles} split={splitLayout} forwards={forwards}
-      close={()=>setTemplates(false)} apply={layout=>{
+    {(templates || projects) && <Templates workspace={workspace} sessions={sessions} active={layoutFocus} profiles={localProfiles} split={splitLayout} forwards={forwards}
+      showProjects={projects} close={()=>{setTemplates(false);setProjects(false)}} apply={layout=>{
         const current=layout.sessions.find(s=>s.id===layout.active) ?? layout.sessions[0]
         setSessions(existing=>[...existing,...layout.sessions]);setSplitLayout(layout.split);setToolSessionId(current.id)
         navigate(current.tool ?? 'workspace',current.tool ? undefined : current.id)
@@ -961,11 +1000,19 @@ export function App() {
     <Presence>{deleteHost && <Modal title="移除此主机？" subtitle={`“${deleteHost.name}”将从工作区移除。远程 SSH 主机上的文件会保留。`} onClose={() => setDeleteHost(null)}><div className="modal-actions"><Button onClick={() => setDeleteHost(null)}>取消</Button><Button variant="danger" onClick={async () => { try { setWorkspace(await api.deleteHost(deleteHost.id)); setDeleteHost(null); notify('主机已移除') } catch (e) { notify(errorMessage(e), 'error') } }}>移除主机</Button></div></Modal>}</Presence>
     <Presence>{passwordRequest && <PasswordDialog key={passwordRequest.host.id} host={passwordRequest.host} onClose={() => setPasswordRequest(null)} onConnect={continueLogin} />}</Presence>
     {splitDraft && <SplitSessionDialog sessions={sessions.filter(s => !s.tool)} anchors={splitActive ? splitIds : undefined} pair={splitDraft} onChange={setSplitDraft} onClose={() => setSplitDraft(null)} onConfirm={confirmSplit} />}
-    <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={closeSession.host.local ? `本地 ${sessionLabel(closeSession)} 会话将结束。` : `${sessionLabel(closeSession)} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}><div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div></Modal>}</Presence>
-    <Presence>{bulkClose && bulkClose.length > 0 && <Modal title="关闭这些会话？" subtitle={`${bulkClose.length} 个会话及关联隧道将断开。`} onClose={() => setBulkClose(null)}><div className="modal-actions"><Button onClick={() => setBulkClose(null)}>继续工作</Button><Button variant="danger" onClick={() => closeMany(bulkClose)}>关闭 {bulkClose.length} 个会话</Button></div></Modal>}</Presence>
+    <Presence>{closeSession && <Modal title="关闭此连接？" subtitle={closeSession.host.local ? `本地 ${sessionLabel(closeSession)} 会话将结束。` : `${sessionLabel(closeSession)} 上的会话及关联隧道将断开。`} onClose={() => setCloseSession(null)}>
+      {editorCache.isDirty(closeSession.id) && <p role="alert" className="form-body form-error">关闭后将丢弃此会话未保存的远程文件草稿。</p>}
+      <div className="modal-actions"><Button onClick={() => setCloseSession(null)}>继续工作</Button><Button variant="danger" onClick={() => removeSession(closeSession)}>关闭连接</Button></div>
+    </Modal>}</Presence>
+    <Presence>{bulkClose && bulkClose.length > 0 && <Modal title="关闭这些会话？" subtitle={`${bulkClose.length} 个会话及关联隧道将断开。`} onClose={() => setBulkClose(null)}>
+      {bulkClose.some(s => editorCache.isDirty(s.id)) && <p role="alert" className="form-body form-error">关闭后将丢弃这些会话未保存的远程文件草稿。</p>}
+      <div className="modal-actions"><Button onClick={() => setBulkClose(null)}>继续工作</Button><Button variant="danger" onClick={() => closeMany(bulkClose)}>关闭 {bulkClose.length} 个会话</Button></div>
+    </Modal>}</Presence>
     <Presence>{multilineSnippet && <Modal title="插入多行命令？" subtitle="多行命令在粘贴时可能立即执行，请先检查内容。" onClose={() => setMultilineSnippet(null)}><div className="form-body command-preview"><pre className="code-block">{multilineSnippet}</pre></div><div className="modal-actions"><Button onClick={() => setMultilineSnippet(null)}>取消</Button><Button variant="primary" onClick={() => pasteSnippet(multilineSnippet)}>插入这些命令</Button></div></Modal>}</Presence>
     <Presence>{prompt && <KeyboardPromptDialog key={prompt.requestId} request={prompt} onClose={() => setPrompts(current => current.filter(item => item.requestId !== prompt.requestId))} />}</Presence>
     {paletteOpen && <CommandPalette items={paletteItems} onClose={() => setPaletteOpen(false)} />}
+    {mergedLogs && <MergedLogDialog key={workspaceRevision} sessions={sessions} onClose={() => setMergedLogs(false)} />}
+    {diagnostic && <ConnectionDiagnostics stages={traces.current.get(diagnostic) ?? []} onClose={() => setDiagnostic(undefined)} />}
     {navigation && <TerminalNavigation request={navigation} sessions={sessions} getNavigator={getNavigator}
       focusSession={focusSession} notify={notify} onClose={closeNavigation} />}
     <Presence>{resumeGroup && <Modal title="批量重新连接" subtitle="仅连接已有身份、未使用跳板机、启动命令或 Agent 转发的会话。" onClose={() => setResumeGroup(null)}>

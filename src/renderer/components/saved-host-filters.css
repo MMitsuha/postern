@@ -1,0 +1,59 @@
+.saved-host-filters ul {
+  margin: 0;
+  padding: 0;
+  max-height: min(320px, 35vh);
+  overflow-y: auto;
+  list-style: none;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.saved-host-filters li {
+  display: flex;
+  align-items: center;
+  padding-right: 6px;
+}
+
+.saved-host-filters li + li {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.saved-host-filters .saved-filter-apply {
+  flex: 1;
+  display: grid;
+  gap: 3px;
+  min-width: 0;
+  padding: 10px 12px;
+  font-size: 13px;
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+
+.saved-host-filters .saved-filter-apply:focus-visible {
+  outline-offset: -2px;
+}
+
+.saved-host-filters .saved-filter-apply:hover {
+  background: var(--bg-hover);
+}
+
+.saved-host-filters .field-hint {
+  overflow-wrap: anywhere;
+}
+
+.saved-host-filters .icon-btn:hover {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+@container (max-width: 400px) {
+  .collection-tools .collection-query {
+    flex-wrap: wrap;
+    min-width: 0;
+  }
+
+  .collection-tools .collection-group-filter {
+    max-width: 100%;
+    flex-basis: 100%;
+  }
+}

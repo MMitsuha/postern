@@ -29,6 +29,7 @@ async function remote() {
     void work.then(value => callback(undefined, value), error => callback(error.code === 'ENOENT' ? { ...error, code: 2 } : error))
   }
   const sftp = {
+    realpath: (path, cb) => finish(realpath(local(path)), cb),
     lstat: (path, cb) => finish(lstat(local(path)).then(info => ({ ...info, mtime: info.mtimeMs,
       isFile: () => info.isFile(), isDirectory: () => info.isDirectory() })), cb),
     mkdir: (path, _attrs, cb) => finish(mkdir(local(path)), cb),
@@ -67,6 +68,60 @@ describe('resuming uploads',()=>{
 })
 
 describe('recursive SFTP', () => {
+  it('never reads nested remote trash while downloading or copying a folder to another host', async () => {
+    const source = await remote(), target = await remote(), dir = await directory()
+    const transfers = new Transfers(() => {})
+    for (const hidden of ['.postern-trash', '.POSTERN-TRASH']) {
+      const parent = hidden === '.postern-trash' ? '/docs' : '/docs/sub'
+      await mkdir(source.local(parent + '/' + hidden + '/batch'), { recursive: true })
+      await writeFile(source.local(parent + '/' + hidden + '/batch/secret'), 'private')
+    }
+    await writeFile(source.local('/docs/sub/.postern-trash.previous'), 'regular')
+    const listing = vi.spyOn(source.sftp, 'readdir')
+    const reads = vi.spyOn(source.sftp, 'createReadStream')
+    const copy = { direction: 'copy', from: source.sftp, to: target.sftp, targetSessionId: 'other' } as const
+    const download = { direction: 'download', from: source.sftp, to: null } as const
+    expect((await transferFiles(transfers, 's', copy, ['/docs'], '/')).failed).toEqual([])
+    expect((await transferFiles(transfers, 's', download, ['/docs'], dir)).failed).toEqual([])
+    for (const root of [target.local('/docs'), join(dir, 'docs')]) {
+      expect(await readdir(root)).toEqual(['sub'])
+      expect(await readdir(join(root, 'sub'))).toEqual(['.postern-trash.previous'])
+      expect(await readFile(join(root, 'sub', '.postern-trash.previous'), 'utf8')).toBe('regular')
+    }
+    expect(listing.mock.calls.map(call => call[0])).toEqual(['/docs', '/docs/sub', '/docs', '/docs/sub'])
+    expect(reads.mock.calls.map(call => call[0])).toEqual(['/docs/sub/.postern-trash.previous', '/docs/sub/.postern-trash.previous'])
+    for (const path of ['/.postern-trash', '/docs/.postern-trash/batch/secret', '/docs/sub/.POSTERN-TRASH/']) {
+      await expect(transferFiles(transfers, 's', copy, [path], '/')).rejects.toThrow('回收站')
+      await expect(transferFiles(transfers, 's', download, [path], dir)).rejects.toThrow('回收站')
+    }
+    await expect(transferFiles(transfers, 's', copy, ['/docs'], '/.postern-trash/batch')).rejects.toThrow('回收站')
+  })
+  it('protects the reserved remote upload destination even when a local tree contains the same name', async () => {
+    const { sftp, local } = await remote(), dir = await directory()
+    const transfers = new Transfers(() => {})
+    const route = { direction: 'upload', from: null, to: sftp } as const
+    const tree = join(dir, 'docs'), bin = join(tree, '.postern-trash')
+    await mkdir(bin, { recursive: true })
+    await writeFile(join(bin, 'private'), 'incoming')
+    await writeFile(join(tree, 'active'), 'ordinary')
+    await mkdir(local('/docs/.postern-trash'), { recursive: true })
+    await writeFile(local('/docs/.postern-trash/private'), 'original')
+    await expect(transferFiles(transfers, 's', route, [bin], '/docs')).rejects.toThrow('回收站')
+    await expect(transferFiles(transfers, 's', route, [tree], '/docs/.postern-trash')).rejects.toThrow('回收站')
+    expect((await transferFiles(transfers, 's', route, [tree], '/', 'overwrite')).failed).toEqual([])
+    expect(await readFile(local('/docs/.postern-trash/private'), 'utf8')).toBe('original')
+    expect(await readFile(local('/docs/active'), 'utf8')).toBe('ordinary')
+  })
+  it.skipIf(process.platform === 'win32')('blocks a typed source below a symlink to a remote trash folder', async () => {
+    const { sftp, local } = await remote(), dir = await directory()
+    await mkdir(local('/.postern-trash'))
+    await writeFile(local('/.postern-trash/hidden'), 'retained')
+    await symlink(local('/.postern-trash'), local('/shortcut'))
+    const route = { direction: 'download', from: sftp, to: null } as const
+    const result = await transferFiles(new Transfers(() => {}), 's', route, ['/shortcut/hidden'], dir)
+    expect(result.failed[0].error).toContain('回收站')
+    expect(await readdir(dir)).toEqual([])
+  })
   it('renames a conflicting save-dialog target using the chosen basename only', async () => {
     const dir = await directory(), { sftp, local } = await remote()
     const target = join(dir, 'report.txt')

@@ -396,6 +396,9 @@ void main() {
       expect(mobile.items('snippets'), isEmpty);
       expect(mobile.items('tunnels'), isEmpty);
       await command('preview');
+      await command('desktop-notes');
+      expect(await mobile.account!.deviceNotes(), isEmpty);
+      expect((await mobile.account!.loadProjects()).items, isEmpty);
       expect(await mobile.account!.previewInvites(), isEmpty);
       await mobile.logout();
       final vault = Vault();
@@ -433,6 +436,36 @@ void main() {
       expect(invite.protocol, 'http');
       expect(invite.host, '127.0.0.1');
       expect(invite.expiresAt.isAfter(DateTime.now()), isTrue);
+      final notes = await vault.account!.deviceNotes();
+      expect(notes.first['name'], 'build');
+      expect(notes.last['line'], 72);
+      expect(notes.last['path'], '/var/日志.txt');
+      expect(notes.last['hostId'], a.id);
+      await vault.account!.sendDeviceNote(a, {
+        'kind': 'command',
+        'text': 'echo 早上好',
+      });
+      await expectLater(
+        vault.account!.sendDeviceNote(b, {'kind': 'tmux', 'name': 'bad'}),
+        throwsA(isA<SyncError>()),
+      );
+      await expectLater(
+        vault.account!.sendDeviceNote(a, {'kind': 'command', 'text': 'a\nb'}),
+        throwsA(isA<SyncError>()),
+      );
+      final projects = await vault.account!.loadProjects();
+      expect(projects.items.single['name'], '示例');
+      expect(projects.items.single['entries'][0]['cwd'], '/srv/site');
+      projects.items.single['name'] = '手机更新';
+      expect(
+        await vault.account!.saveProjects(projects.revision, projects.items),
+        2,
+      );
+      await expectLater(
+        vault.account!.saveProjects(1, []),
+        throwsA(isA<SyncError>()),
+      );
+      await command('phone-notes');
       expect(vault.account!.revision, 1);
       expect(vault.route(b), [a, b]);
       expect(vault.credential(a)?.login.secret, 'ssh-only-secret');

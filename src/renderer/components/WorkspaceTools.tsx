@@ -20,6 +20,7 @@ import {
   type LaunchConfig, type ProjectPort
 } from '../session-layout'
 import { ProjectPortEditor } from './ProjectPortEditor'
+import { SyncedProjects } from './SyncedProjects'
 import { Button, Field, Modal } from './ui'
 
 const storageKey = 'postern.templates.v1'
@@ -34,6 +35,7 @@ function readTemplates() {
 
 export function Templates({
   workspace,
+  showProjects = false,
   sessions,
   forwards = [],
   profiles,
@@ -43,6 +45,7 @@ export function Templates({
   apply
 }: {
   workspace: Workspace
+  showProjects?: boolean
   sessions: Session[]
   forwards?: Forward[]
   profiles: LocalProfile[]
@@ -59,6 +62,7 @@ export function Templates({
     [name, setName] = useState(''),
     [error, setError] = useState('')
   const portTabs = sessions.filter(supportsProjectPorts)
+  const [projects, setProjects] = useState(showProjects)
   const paired = sessions.filter(s => s.directoryPair && supportsDirectoryPair(s))
   const [included, setIncluded] = useState<string[]>([])
   const [ports, setPorts] = useState<Record<string, ProjectPort[]>>(() =>
@@ -102,6 +106,8 @@ export function Templates({
     apply(layout)
     close()
   }
+  if (projects) return <SyncedProjects workspace={workspace} sessions={sessions} active={active} split={split}
+    forwards={forwards} apply={apply} close={close} back={showProjects ? undefined : () => setProjects(false)} />
   return (
     <Modal
       title="工作区模板"
@@ -117,6 +123,10 @@ export function Templates({
           void save().catch((e) => setError(errorMessage(e)))
         }}
       >
+        <div className="continuity-actions">
+          <strong>本机模板</strong>
+          <Button type="button" variant="ghost" onClick={() => setProjects(true)}>同步项目</Button>
+        </div>
         <Field label="模板名称">
           <input value={name} maxLength={64} placeholder="例如 生产巡检" onChange={(e) => setName(e.target.value)} />
         </Field>

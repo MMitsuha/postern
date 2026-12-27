@@ -1,10 +1,28 @@
 import { contextBridge, ipcRenderer, webUtils } from 'electron'
 import { terminalInputLimit } from '../src/shared/terminal-input'
 import { directoryBridge } from './directory-bridge'
+import { fileHistoryBridge } from './file-history-bridge'
+import { remoteSearchBridge } from './remote-search-bridge'
+import { remoteTrashBridge } from './remote-trash-bridge'
+import { tmuxBridge } from './tmux-bridge'
 import type { PosternAPI, SessionEvent, SyncEvent, TransferEvent, UpdateProgress } from '../src/shared/api'
 
 const api: PosternAPI = {
   ...directoryBridge,
+  ...fileHistoryBridge,
+  ...remoteSearchBridge,
+  ...remoteTrashBridge,
+  ...tmuxBridge,
+  editorDirty: dirty => ipcRenderer.send('edit:dirty', dirty),
+  onAccountReset: callback => {
+    const reset = () => callback()
+    ipcRenderer.on('sync:account-reset', reset)
+    return () => { ipcRenderer.removeListener('sync:account-reset', reset) }
+  },
+  deviceNotes: (sessionId, workspaceId) => ipcRenderer.invoke('handoff:list', { sessionId, workspaceId }),
+  sendDeviceNote: (sessionId, item, workspaceId) => ipcRenderer.invoke('handoff:send', { sessionId, item, workspaceId }),
+  loadProjects: () => ipcRenderer.invoke('projects:load'),
+  saveProjects: input => ipcRenderer.invoke('projects:save', input),
   readRemoteChunk: (sessionId, path, offset) => ipcRenderer.invoke('sftp:read-chunk', { sessionId, path, offset }),
   outputAlert: (sessionId, kind) => ipcRenderer.invoke('terminal:alert', { sessionId, kind }),
   sendPreview: input => ipcRenderer.invoke('preview:send', input),

@@ -5,16 +5,27 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { maxTextBytes } from './sftp-remote'
 
+type Draft = {
+  sessionId: string
+  owner?: object
+  directory: string
+  timer?: NodeJS.Timeout
+  snapshot?: Promise<string>
+}
+
 // A fixed .txt extension prevents a remote filename from selecting an executable handler.
 export class ExternalEdits {
-  private drafts = new Map<string, { sessionId: string; directory: string; timer?: NodeJS.Timeout }>()
+  private drafts = new Map<string, Draft>()
+  private generation = 0
   constructor(private launch: (path: string) => Promise<string>) {}
-  async start(sessionId: string, text: string, changed?: (id: string) => void) {
+  async start(sessionId: string, text: string, changed?: (id: string) => void, owner?: object) {
     if (Buffer.byteLength(text) > maxTextBytes || text.includes('\0')) throw new Error('仅支持 1 MiB 以内的文本。')
+    const generation = this.generation
     const directory = await mkdtemp(join(tmpdir(), 'postern-edit-'))
     const path = join(directory, 'draft.txt'),
       id = randomUUID()
-    const entry: { sessionId: string; directory: string; timer?: NodeJS.Timeout } = { directory, sessionId }
+    const entry: Draft = { directory, sessionId, owner }
+    const current = () => generation === this.generation && this.drafts.get(id) === entry
     this.drafts.set(id, entry)
     try {
       await writeFile(path, text, { flag: 'wx', mode: 0o600 })
@@ -27,7 +38,7 @@ export class ExternalEdits {
         let previous = await version()
         const check = async () => {
           const now = await version().catch(() => undefined)
-          if (!this.drafts.has(id)) return
+          if (!current()) return
           if (now && now !== previous) {
             previous = now
             changed(id)
@@ -36,6 +47,7 @@ export class ExternalEdits {
         }
         entry.timer = setTimeout(check, 500).unref()
       }
+      if (!current()) throw new Error('外部编辑已取消。')
       const error = await this.launch(path)
       if (error) throw new Error(error)
       return id
@@ -47,6 +59,7 @@ export class ExternalEdits {
   async read(sessionId: string, id: string) {
     const draft = this.drafts.get(id)
     if (!draft || draft.sessionId !== sessionId) throw new Error('外部草稿已关闭。')
+    if (draft.snapshot) return draft.snapshot
     const file = await open(
       join(draft.directory, 'draft.txt'),
       constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK
@@ -65,8 +78,30 @@ export class ExternalEdits {
       await file.close()
     }
   }
+  // IPC reads are disabled while locked. Capture the latest validated text in
+  // memory before deleting the plaintext file, even between watcher ticks.
+  async lock() {
+    this.generation++
+    await Promise.all([...this.drafts].map(async ([id, draft]) => {
+      clearTimeout(draft.timer)
+      if (draft.snapshot) return
+      draft.snapshot = this.read(draft.sessionId, id)
+      // An editor may be midway through an atomic replacement or UTF-8 write.
+      // Keep the private copy for retry instead of deleting the only saved text.
+      try { await draft.snapshot } catch { draft.snapshot = undefined; return }
+      await rm(draft.directory, { recursive: true, force: true }).catch(() => {})
+    }))
+  }
   sessionFor(id: string) {
     return this.drafts.get(id)?.sessionId
+  }
+  belongsTo(id: string, owner: object) {
+    return this.drafts.get(id)?.owner === owner
+  }
+  clearOwner(owner: object) {
+    for (const [id, entry] of this.drafts) {
+      if (entry.owner === owner) void this.close(id).catch(() => {})
+    }
   }
   async close(id: string) {
     const draft = this.drafts.get(id)

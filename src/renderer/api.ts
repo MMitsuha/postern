@@ -23,6 +23,15 @@ let preview = initial()
 function save() { localStorage.setItem(storageKey, JSON.stringify(preview)); return structuredClone(preview) }
 function desktop(): never { throw new Error('请在 Postern 桌面应用中使用此功能。') }
 const browserAPI: PosternAPI = {
+  editorDirty: () => {},
+  fileHistory: async () => desktop(), setFileHistory: async () => desktop(),
+  readFileVersion: async () => desktop(), clearFileHistory: async () => desktop(),
+  searchRemoteDirectory: async () => desktop(), cancelRemoteSearch: async () => desktop(), readRemoteSearchFile: async () => desktop(),
+  saveRemoteSearchFile: async () => desktop(),
+  listRemoteTrash: async () => desktop(), moveToRemoteTrash: async () => desktop(), restoreRemoteTrash: async () => desktop(),
+  tmux: async () => desktop(), onTmux: () => () => {},
+  deviceNotes: async () => desktop(), sendDeviceNote: async () => desktop(), onAccountReset: () => () => {},
+  loadProjects: async () => desktop(), saveProjects: async () => desktop(),
   outputAlert: async () => desktop(), sendPreview: async () => desktop(), readRemoteChunk: async () => desktop(),
   pairDirectories: async () => desktop(), authorizeDirectory: async () => desktop(),
   compareDirectories: async () => desktop(), cancelDirectoryScan: async () => desktop(),

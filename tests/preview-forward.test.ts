@@ -1,6 +1,7 @@
 import { once } from 'node:events'
 import { connect, createServer, type AddressInfo } from 'node:net'
-import { Server, utils } from 'ssh2'
+import { Server } from 'ssh2'
+import { generateKey } from '../electron/keys'
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest'
 import { SSHService } from '../electron/ssh'
 import type { Store } from '../electron/store'
@@ -16,7 +17,7 @@ let server: Server, occupied: number, service: SSHService, store: Store
 let deferChannel: ((accept: () => Promise<unknown>) => void) | undefined
 
 beforeAll(async () => {
-  server = new Server({ hostKeys: [utils.generateKeyPairSync('ed25519').private] }, client => {
+  server = new Server({ hostKeys: [(await generateKey({type: 'ed25519'})).private] }, client => {
     client.on('authentication', auth => auth.method === 'password' && auth.password === 'test' ? auth.accept() : auth.reject())
     client.on('session', accept => {
       const session = accept()

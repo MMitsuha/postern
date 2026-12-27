@@ -5,8 +5,10 @@ import 'dart:typed_data';
 
 import 'package:pointycastle/export.dart';
 import 'package:crypto/crypto.dart' as hash;
+import 'package:uuid/uuid.dart';
 
 import 'hosts.dart';
+import 'sync_continuity.dart';
 import 'workspace.dart';
 
 const _limit = 20 * 1024 * 1024;
@@ -103,10 +105,14 @@ Future<dynamic> _request(
       case 403:
         throw SyncError(path == '/v1/register' ? '服务器未开放注册。' : '无权执行此操作。');
       case 404:
+        if (path == '/v2/handoffs' || path == '/v2/projects') {
+          throw const SyncError('请升级同步服务以使用跨设备接力与项目同步。');
+        }
         if (path == '/v2/previews') throw const SyncError('请先升级同步服务以接收电脑预览。');
         if (path == '/v2/team') throw const SyncError('团队条目或版本已失效，请刷新。');
         throw const SyncError('找不到同步服务接口。');
       case 409:
+        if (path == '/v2/projects') throw const SyncError('另一台设备已更新项目，请重新加载。');
         if (path == '/v1/register') throw const SyncError('账号已存在，请直接登录。');
         if (path == '/v2/push') throw _Conflict();
         throw const SyncError('同步版本冲突，请刷新后重试。');
@@ -116,7 +122,11 @@ Future<dynamic> _request(
         throw SyncError('同步请求失败（HTTP ${response.statusCode}）。');
     }
     final data = BytesBuilder();
-    final limit = token == null ? 8192 : _limit;
+    final limit = switch (path) {
+      '/v2/handoffs' => 550000,
+      '/v2/projects' => 2 * 1024 * 1024 + 200,
+      _ => token == null ? 8192 : _limit,
+    };
     await for (final chunk in response) {
       if (data.length + chunk.length > limit) {
         throw const SyncError('服务器响应超过大小限制。');
@@ -317,6 +327,142 @@ class SyncAccount {
     } catch (_) {
       throw const SyncError('离线文件损坏或属于其他账号。');
     }
+  }
+
+  T _withKey<T>(String domain, T Function(Uint8List) action) {
+    if (workspaceId.isEmpty) throw const SyncError('请先登录加密工作区。');
+    final key = Uint8List.fromList(
+      hash.Hmac(
+        hash.sha256,
+        _key,
+      ).convert(utf8.encode('postern/$domain/v1/$workspaceId')).bytes,
+    );
+    try {
+      return action(key);
+    } finally {
+      key.fillRange(0, key.length, 0);
+    }
+  }
+
+  Json _unseal(String box, Uint8List key) {
+    final bytes = base64Decode(box);
+    final data = _crypt(false, key, bytes.sublist(0, 12), bytes.sublist(12));
+    return jsonDecode(utf8.decode(data)) as Json;
+  }
+
+  Future<List<Json>> deviceNotes() async {
+    if (workspaceId.isEmpty) throw const SyncError('请先登录加密工作区。');
+    final response = await _request(endpoint, '/v2/handoffs', {
+      'op': 'list',
+    }, token: _token);
+    if (response is! Json ||
+        response['items'] is! List ||
+        response['items'].length > 16) {
+      throw const SyncError('同步服务返回的接力列表无效。');
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return _withKey('handoff', (key) {
+      final items = <Json>[];
+      for (final row in response['items']) {
+        try {
+          if (row is! Json ||
+              row['box'] is! String ||
+              row['box'].length > 32768) {
+            continue;
+          }
+          final note = readDeviceNote(_unseal(row['box'], key), row, now);
+          if (note != null) items.add(note);
+        } catch (_) {
+          // Discard malformed or obsolete messages individually.
+        }
+      }
+      return items;
+    });
+  }
+
+  Future<void> sendDeviceNote(Host host, Json item) async {
+    final saved = base.hosts[host.id];
+    if (saved == null ||
+        saved.endpoint != host.endpoint ||
+        saved.mosh ||
+        saved.proxy != null ||
+        saved.proxyJumpId.isNotEmpty ||
+        host.mosh ||
+        host.proxy != null ||
+        host.proxyJumpId.isNotEmpty) {
+      throw const SyncError('请连接已同步的个人直连主机。');
+    }
+    if (!validDeviceItem(item)) throw const SyncError('请检查接力内容。命令草稿只支持单行。');
+    final id = const Uuid().v4();
+    final expiresAt = DateTime.now()
+        .add(const Duration(minutes: 15))
+        .millisecondsSinceEpoch;
+    final box = _withKey(
+      'handoff',
+      (key) => _seal({
+        'version': 1,
+        'id': id,
+        'expiresAt': expiresAt,
+        'hostId': host.id,
+        'address': host.address,
+        'sshPort': host.port,
+        'username': host.username,
+        'item': item,
+      }, key),
+    );
+    final result = await _request(endpoint, '/v2/handoffs', {
+      'op': 'send',
+      'id': id,
+      'expiresAt': expiresAt,
+      'box': box,
+    }, token: _token);
+    if (result is! Json || result['id'] != id) {
+      throw const SyncError('同步服务未确认接力内容。');
+    }
+  }
+
+  Future<({int revision, List<Json> items})> loadProjects() async {
+    if (workspaceId.isEmpty) throw const SyncError('请先登录加密工作区。');
+    final result = await _request(endpoint, '/v2/projects', {
+      'op': 'load',
+    }, token: _token);
+    if (result is Json && result.length == 1 && result['revision'] == 0) {
+      return (revision: 0, items: <Json>[]);
+    }
+    try {
+      final revision = result['revision'] as int;
+      final doc = _withKey('projects', (key) => _unseal(result['box'], key));
+      final items = List<Json>.from(doc['items']);
+      if (revision > 0 &&
+          revision == doc['revision'] &&
+          doc.length == 2 &&
+          validProjects(items)) {
+        return (revision: revision, items: items);
+      }
+    } catch (_) {
+      // Do not surface decrypted project data in diagnostics.
+    }
+    throw const SyncError('同步口令有误或项目数据已损坏。未替换任何项目。');
+  }
+
+  Future<int> saveProjects(int revision, List<Json> items) async {
+    if (revision < 0 || !validProjects(items)) {
+      throw const SyncError('请检查项目内容和数量。');
+    }
+    final box = _withKey(
+      'projects',
+      (key) => _seal({'revision': revision + 1, 'items': items}, key),
+    );
+    if (box.length > 2 * 1024 * 1024) throw const SyncError('项目数据过大，请精简后重试。');
+    final result = await _request(endpoint, '/v2/projects', {
+      'op': 'save',
+      'revision': revision,
+      'box': box,
+    }, token: _token);
+    if (result is! Json || result['revision'] != revision + 1) {
+      throw const SyncError('项目同步未确认，请重新加载。');
+    }
+    return revision + 1;
   }
 
   Future<List<PreviewInvite>> previewInvites() async {

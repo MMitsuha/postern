@@ -1,6 +1,9 @@
 import {environment} from '../src/shared/environment'
 import { openProxy } from './proxy'
+import { ConnectionTrace } from './connection-diagnostics'
 import { nativeSSH, startMosh, type NativeTerminal } from './native'
+import { TmuxClient } from './tmux'
+import type { TmuxEvent, TmuxRequest } from '../src/shared/tmux'
 import { Client, type ClientChannel, type SFTPWrapper, type Stats } from 'ssh2'
 import { createHash, randomUUID } from 'node:crypto'
 import { once } from 'node:events'
@@ -20,6 +23,7 @@ type Prompt = { id: string; respond: (responses: string[]) => void; timer: NodeJ
 type LocalForward = Extract<Forward, { kind: 'local' }>
 type Session = {
   client: Client
+  trace?: ConnectionTrace
   host: Host
   route?: Host[]
   trustRecords: Store['knownHosts']
@@ -27,6 +31,7 @@ type Session = {
   stream?: ClientChannel
   sftp?: SFTPWrapper
   run?: { id: string; cancel: () => void }
+  tmux?: TmuxClient
   pendingLocal?: Set<{ info: LocalForward; preview: boolean; start: Promise<Forward> }>
   ready: boolean
   prompt?: Prompt
@@ -35,6 +40,7 @@ type Session = {
   connection?: Socket
   abort?: AbortController
 }
+type ConnectingSession = Session & { trace: ConnectionTrace }
 type ForwardEntry =
   | { info: Forward; kind: 'local'; close: () => void }
   | { info: Forward; kind: 'remote'; close: () => void; stop: () => Promise<void> }
@@ -62,6 +68,14 @@ export class SSHService {
 
   async connect(input: ConnectInput, granted?:Secret): Promise<void> {
     if (this.sessions.has(input.sessionId)) throw new Error('此会话已经打开。')
+    const { sessionId } = input
+    const trace = new ConnectionTrace(stages => this.emit({ sessionId, type: 'diagnostics', stages }))
+    trace.begin('prepare')
+    try { await this.establish(input, trace, granted) }
+    catch (error) { trace.finish('failed'); throw error }
+  }
+
+  private async establish(input: ConnectInput, trace: ConnectionTrace, granted?: Secret): Promise<void> {
     if (this.sessions.size >= 20) throw new Error('最多同时打开 20 个连接。')
     const host = 'quickTarget' in input ? quickHost(input.sessionId, input.quickTarget)
       : this.store.workspace.hosts.find(h => h.id === input.hostId)
@@ -83,12 +97,13 @@ export class SSHService {
     const client = new Client()
     const trustRecords: Store['knownHosts'] = {}
     for (const address of chain.map(knownHostAddress)) trustRecords[address] = this.store.knownHosts[address]
-    const session: Session = { client, host, granted:!!granted, route: structuredClone(route), trustRecords, hops: [], ready: false }
+    const session: ConnectingSession = { client, trace, host, granted:!!granted, route: structuredClone(route), trustRecords, hops: [], ready: false }
     this.sessions.set(input.sessionId, session)
     let pendingSock: import('node:stream').Readable | undefined
     try {
       const first = chain[0]
       if (first.proxy) {
+        trace.begin(first.proxy.kind)
         session.abort = new AbortController()
         const secret = first.proxy.user ? await this.proxyPassword(input.sessionId, session, first.proxy) : ''
         pendingSock = session.connection = await openProxy(first.proxy, first, secret, session.abort.signal)
@@ -101,7 +116,10 @@ export class SSHService {
         const hopClient = target ? client : new Client()
         if (!target) session.hops.push(hopClient)
         await this.openClient(hopClient, hosts[index], pendingSock, session, input, target)
-        if (!target) pendingSock = await this.forwardStream(hopClient, hosts[index + 1].host)
+        if (!target) {
+          trace.begin('forward', index + 1)
+          pendingSock = await this.forwardStream(hopClient, hosts[index + 1].host)
+        }
       }
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error)
@@ -159,8 +177,11 @@ export class SSHService {
     })
   }
 
-  private openClient(client: Client, entry: ChainHost, sock: import('node:stream').Readable | undefined, session: Session, input: ConnectInput, target: boolean): Promise<void> {
+  private openClient(client: Client, entry: ChainHost, sock: import('node:stream').Readable | undefined, session: ConnectingSession, input: ConnectInput, target: boolean): Promise<void> {
     const { host, auth } = entry
+    const { trace } = session
+    const gateway = target ? undefined : session.hops.length
+    trace.begin('connect', gateway)
     const label = `${host.name}${target ? '' : '（跳板机）'} · ${host.username}@${host.address}:${host.port}`
     const address = knownHostAddress(host)
     let verificationError = ''
@@ -179,15 +200,22 @@ export class SSHService {
               this.store.knownHosts[address] !== session.trustRecords[address]) throw new Error('连接配置或信任状态已改变，请重试。')
             this.native!.open(input,terminal)
           } catch (e) { terminal.cleanup?.(); throw e }
+          trace.finish('done')
           finish()
           this.disconnectSession(input.sessionId,session)
         } catch (e) { finish(e as Error) }
       }
+      // Rekeys and already connected jumps must not restart the attempt.
+      client.once('handshake', () => {
+        if (!settled && this.isCurrent(input.sessionId, session)) trace.begin('authenticate', gateway)
+      })
       client.on('error', (error: Error & { level?: string }) => {
         const message = session.cancelReason || verificationError || (error.level === 'client-authentication'
           ? (target ? '身份验证失败，请检查用户名、密码或服务器上的公钥。' : `跳板机“${host.name}”身份验证失败。`)
           : error.message)
         if (this.isCurrent(input.sessionId, session)) {
+          // The owning window is released as soon as it receives an error.
+          trace.finish('failed')
           this.emit({ sessionId: input.sessionId, type: 'error', data: message, ...(session.ready && !verificationError && !session.cancelReason && /ECONN|ETIMEDOUT|EPIPE|ENET|EHOST|keepalive|timeout|socket/i.test(message) && { interrupted:true }) })
           this.disconnectSession(input.sessionId, session)
         }
@@ -195,6 +223,7 @@ export class SSHService {
       })
       client.on('close', () => {
         if (!this.isCurrent(input.sessionId, session)) { finish(new Error('连接已由另一会话替换。')); return }
+        trace.finish('failed')
         const message = session.cancelReason || verificationError
           || (target ? '连接已关闭。' : `跳板机“${host.name}”的连接已断开。`)
         if (!target) this.emit({ sessionId: input.sessionId, type: 'error', data: message })
@@ -226,22 +255,28 @@ export class SSHService {
         if (!target) { finish(); return }
         if ('transportOnly' in input && input.transportOnly) {
           session.ready = true
+          trace.finish('done')
           this.emit({ sessionId: input.sessionId, type: 'ready' })
           finish()
           return
         }
         if (host.transport === 'mosh') {
+          trace.begin('native')
           void launch(startMosh(client,session.connection?.remoteAddress ?? ''))
           return
         }
+        trace.begin('terminal')
         client.shell({ term: 'xterm-256color', cols: input.cols, rows: input.rows }, {env:environment(host.environment)}, (error, stream) => {
           if (error) {
+            if (!this.isCurrent(input.sessionId, session)) { finish(error); return }
+            trace.finish('failed')
             this.emit({ sessionId: input.sessionId, type: 'error', data: error.message })
             this.disconnectSession(input.sessionId, session)
             finish(error); return
           }
           if (!this.isCurrent(input.sessionId, session)) { stream.close(); finish(new Error('连接已取消。')); return }
           session.stream = stream; session.ready = true
+          trace.finish('done')
           this.emit({ sessionId: input.sessionId, type: 'ready' })
           const decoder = new StringDecoder('utf8'), errorDecoder = new StringDecoder('utf8')
           stream.on('data', (data: Buffer) => { if (this.isCurrent(input.sessionId, session)) this.emit({ sessionId: input.sessionId, type: 'data', data: decoder.write(data) }) })
@@ -280,8 +315,10 @@ export class SSHService {
           keepaliveCountMax: 3,
           hostVerifier: (raw: Buffer, accept: (valid: boolean) => void) => {
             if (!this.isCurrent(input.sessionId, session)) { verificationError = '连接已取消。'; accept(false); return }
+            if (!settled) trace.begin('verify', gateway)
             const verified = (ok:boolean) => {
               if (ok && (host.transport === 'certificate' || host.transport === 'fido2')) {
+                trace.begin('native')
                 void launch(nativeSSH(host,raw,this.native!.pick)).finally(() => accept(false))
               } else accept(ok)
             }
@@ -294,7 +331,12 @@ export class SSHService {
               verified(known.includes(fingerprint)); return
             }
             void this.confirmHost(address, fingerprint, target ? undefined : `${host.name}（跳板机）`).then(async allowed => {
-              if (!allowed || !this.isCurrent(input.sessionId, session)) { verificationError = '已取消信任此服务器。'; accept(false); return }
+              if (!allowed || !this.isCurrent(input.sessionId, session)) {
+                verificationError = '已取消信任此服务器。'
+                trace.finish('cancelled')
+                accept(false)
+                return
+              }
               await this.store.transaction(() => {
                 if (!this.isCurrent(input.sessionId, session) || expectedTrust !== this.store.knownHosts[address]) {
                   verificationError = TRUST_CHANGED
@@ -327,13 +369,18 @@ export class SSHService {
     const session = this.sessions.get(sessionId)
     if (!session?.prompt || session.prompt.id !== requestId) return
     session.cancelReason = '已取消身份验证。'
+    session.trace?.finish('cancelled')
     session.prompt.respond([])
     this.disconnectSession(sessionId, session)
   }
   private isCurrent(id: string, session: Session): boolean { return this.sessions.get(id) === session }
   canShare(id:string){
     const session=this.sessions.get(id)
-    return !!session?.stream && session.ready && !session.granted
+    return !!session?.stream && session.ready && !session.granted && !session.tmux?.busy
+  }
+  personalConnection(id: string): boolean {
+    const session = this.sessions.get(id)
+    return !!session?.ready && !session.granted
   }
   forwardSession(id:string){return this.forwards.get(id)?.info.sessionId}
   transferScope(id:string) {
@@ -342,6 +389,15 @@ export class SSHService {
     return JSON.stringify([...(s.route ?? []),s.host].map(h=>[h.address,h.port,h.username,h.proxy,s.trustRecords[knownHostAddress(h)]]))
   }
   describe(id: string): Host | undefined { return this.sessions.get(id)?.host }
+  async tmux(input: TmuxRequest, emit: (event: TmuxEvent) => void) {
+    const session = this.sessions.get(input.sessionId)
+    if (!session?.stream || !this.personalConnection(input.sessionId)) throw new Error('请先连接个人 SSH 终端。')
+    session.tmux ??= new TmuxClient(session.client)
+    return session.tmux.run(input, emit)
+  }
+  lockTmux() {
+    for (const session of this.sessions.values()) session.tmux?.close()
+  }
   async runSnippet({ sessionId, requestId, snippetId, command }: SnippetRun): Promise<SnippetResult> {
     const session = this.sessions.get(sessionId)
     if (!session?.ready || !session.stream) throw new Error('终端未连接。')
@@ -397,14 +453,17 @@ export class SSHService {
   resize(id: string, cols: number, rows: number): void { this.sessions.get(id)?.stream?.setWindow(rows, cols, 0, 0) }
   disconnect(id: string): void {
     const session = this.sessions.get(id)
+    session?.trace?.finish('cancelled')
     if (session) this.disconnectSession(id, session)
   }
   private disconnectSession(id: string, session: Session): void {
     if (!this.isCurrent(id, session)) return
+    session.trace?.finish('failed')
     this.sessions.delete(id)
     session.abort?.abort()
     session.connection?.destroy()
     session.run?.cancel()
+    session.tmux?.close()
     session.prompt?.respond([])
     for (const [key, value] of this.forwards) if (value.info.sessionId === id) this.disposeForward(key)
     session.sftp?.end(); session.stream?.close(); session.client.end()

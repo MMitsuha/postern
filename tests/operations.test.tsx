@@ -117,6 +117,60 @@ it('requires review and runs exactly the checked terminals, retaining partial fa
   expect(run.mock.calls.map(([input]) => input.sessionId)).toEqual(['alpha', 'beta'])
 })
 
+it('groups only exact complete outputs with matching exit status and keeps individual results available', async () => {
+  const ids = ['first', 'second', 'newline', 'failed', 'failed2', 'timeout', 'cancel', 'clipped', 'clipped2', 'unknown', 'error']
+  const targets = ids.map(id => ({ ...sessions[0], id, host: { ...sessions[0].host, id, name: id, address: id + '.local' } }))
+  vi.spyOn(api, 'runSnippet').mockImplementation(async ({ sessionId }) => {
+    if (sessionId === 'error') throw new Error('ready')
+    return {
+      code: sessionId === 'unknown' ? null : sessionId.startsWith('failed') ? 1 : 0,
+      output: sessionId === 'newline' ? 'ready\n' : 'ready',
+      cancelled: sessionId === 'cancel', timedOut: sessionId === 'timeout', truncated: sessionId.startsWith('clipped')
+    }
+  })
+  const view = render(<OperationsDialog sessions={targets} snippet={snippet} onClose={vi.fn()} />)
+  for (const label of ['全选', '核对目标', '执行到 11 个终端']) fireEvent.click(screen.getByText(label))
+  await screen.findByText('完成')
+  const outputs = () => [...view.container.querySelectorAll('pre')].map(output => output.textContent)
+  expect(outputs()).toEqual(['ready', 'ready\n', 'ready', 'ready', 'ready', 'ready', 'ready', 'ready', 'ready'])
+  expect(screen.getByText(/first.+second/)).toBeTruthy()
+  expect(screen.getByText(/failed.+failed2/)).toBeTruthy()
+  expect(screen.getByText('退出码 1')).toBeTruthy()
+  expect(screen.getByText('已超时')).toBeTruthy()
+  expect(screen.getByText('已取消')).toBeTruthy()
+  expect(screen.getAllByText(/成功.*已截断/)).toHaveLength(2)
+  expect(screen.getAllByText(/仅显示前/)).toHaveLength(2)
+  expect(screen.getByText('未返回退出码')).toBeTruthy()
+  expect(screen.getByText('失败')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '逐台查看' }))
+  expect(outputs()).toHaveLength(11)
+  expect(screen.getAllByText('退出码 1')).toHaveLength(2)
+  for (const id of ids) expect(screen.getByText('alice@' + id + '.local:22')).toBeTruthy()
+})
+
+it('keeps matching same-name terminals distinguishable by their original numbers after a tab disappears', async () => {
+  vi.spyOn(api, 'runSnippet').mockResolvedValue({ code: 0, output: 'same', cancelled: false, timedOut: false, truncated: false })
+  const targets = sessions.slice(0, 2).map(session => ({ ...session, host: { ...session.host, name: 'API' } }))
+  const props = { snippet, onClose: vi.fn() }
+  const view = render(<OperationsDialog sessions={targets} {...props} />)
+  for (const label of ['全选', '核对目标', '执行到 2 个终端']) fireEvent.click(screen.getByText(label))
+  await screen.findByText('完成')
+  view.rerender(<OperationsDialog sessions={[targets[1]]} {...props} />)
+  expect(screen.getByText(/01.*API.*02.*API/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: '逐台查看' }))
+  expect(screen.getByText('01')).toBeTruthy()
+  expect(screen.getByText('02')).toBeTruthy()
+})
+
+it('groups successful empty output without hiding the absence of output', async () => {
+  vi.spyOn(api, 'runSnippet').mockResolvedValue({ code: 0, output: '', cancelled: false, timedOut: false, truncated: false })
+  render(<OperationsDialog sessions={sessions} snippet={snippet} onClose={vi.fn()} />)
+  for (const label of ['全选', '核对目标', '执行到 3 个终端']) fireEvent.click(screen.getByText(label))
+  await screen.findByText('完成')
+  expect(screen.getByText('成功')).toBeTruthy()
+  expect(screen.getByText('无输出')).toBeTruthy()
+})
+
 it('invalidates a reviewed target on reconnect rather than silently using its replacement', () => {
   const props = { snippet, onClose: vi.fn() }
   const view = render(<OperationsDialog sessions={sessions} {...props} />)

@@ -862,6 +862,11 @@ label.ops-row.is-source {
   color: var(--success);
 }
 
+.ops-results .ops-clipped {
+  background: var(--warning-soft);
+  color: var(--warning);
+}
+
 .ops-fail {
   background: var(--danger-soft);
   color: var(--danger);

@@ -22,10 +22,11 @@ export function onOutputLock(cancel: () => void) {
 
 // The SSH stream can split a control sequence at any byte. Keep only parser
 // state and the short protocol prefix needed for erase and end-of-job markers.
-class OutputText {
+export class OutputText {
   private mode: 'text' | 'escape' | 'charset' | 'csi' | 'string' | 'terminator' = 'text'
   private prefix = ''
   private cr = false
+  constructor(private readonly purpose: 'watch' | 'log' = 'watch') {}
 
   read(data: string, currentOnly = false) {
     let text = ''
@@ -55,14 +56,14 @@ class OutputText {
         continue
       }
       if (this.mode === 'escape' || this.mode === 'charset') {
-        if (this.mode === 'escape' && c === 'c') return
+        if (this.purpose === 'watch' && this.mode === 'escape' && c === 'c') return
         this.mode = c >= ' ' && c <= '/' ? 'charset' : 'text'
         continue
       }
       if (this.mode === 'csi') {
         if (c >= '@' && c <= '~') {
           this.mode = 'text'
-          if (c === 'J' && /^[23](;|$)/.test(this.prefix)) return
+          if (this.purpose === 'watch' && c === 'J' && /^[23](;|$)/.test(this.prefix)) return
         } else if (this.prefix.length < 2) this.prefix += c
         continue
       }

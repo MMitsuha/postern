@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import { ArrowLeft, ArrowRight, FolderCog, GitCompare, Link2, ListChecks, Save, Trash2 } from 'lucide-react'
+import { ArrowLeft, ArrowRight, FolderCog, GitCompare, Link2, ListChecks, Save, Trash2, Search } from 'lucide-react'
 import { directoryOptionsSchema, maxVerifyFile, maxVerifyTotal,
   type DirectoryInfo, type DirectoryJob, type DirectoryOptions, type DirectoryPair,
   type DirectoryReview, type DirectoryRow, type DirectoryTransfer } from '../../shared/directory'
@@ -8,9 +8,10 @@ import { api, errorMessage } from '../api'
 import { Button, Field, IconButton, Modal, Presence, formatBytes } from '../components/ui'
 import { ContextMenu, type ContextMenuAnchor } from '../components/ContextMenu'
 
-export function DirectoryMenu({ ready, busy, paired, canSave, onPair, onCompare, onJobs }: {
+export function DirectoryMenu({ ready, busy, paired, canSave, onPair, onCompare, onJobs, onSearch, onTrash }: {
   ready: boolean; busy: boolean; paired?: DirectoryPair; canSave: boolean
   onPair: () => void; onCompare: () => void; onJobs: () => void
+  onSearch?: () => void; onTrash?: () => void
 }) {
   const [anchor, setAnchor] = useState<ContextMenuAnchor | null>(null)
   return <>
@@ -23,11 +24,13 @@ export function DirectoryMenu({ ready, busy, paired, canSave, onPair, onCompare,
       {paired ? <Link2 size={16} /> : <FolderCog size={16} />}
     </IconButton>
     <Presence>{anchor && <ContextMenu anchor={anchor} label="目录工具" onClose={() => setAnchor(null)}
-      description={paired ? paired.local + ' ↔ ' + paired.remote : !ready ? '请先选择本地文件夹' : undefined}
+      description={paired ? paired.local + ' ↔ ' + paired.remote : !ready ? '配对和比较需要本地文件夹' : undefined}
       items={[
         { id: 'pair', label: paired ? '解除目录配对' : '配对当前目录', icon: <Link2 size={15} />, disabled: busy || (!ready && !paired), onSelect: onPair },
         { id: 'compare', label: '比较目录与增量传输', icon: <GitCompare size={15} />, disabled: busy || !ready, onSelect: onCompare },
-        { id: 'jobs', label: '已保存的传输任务', icon: <ListChecks size={15} />, disabled: busy || !canSave, onSelect: onJobs }
+        { id: 'jobs', label: '已保存的传输任务', icon: <ListChecks size={15} />, disabled: busy || !canSave, onSelect: onJobs },
+        ...(onSearch ? [{ id: 'search', label: '搜索与替换', icon: <Search size={15} />, disabled: busy, separatorBefore: true, onSelect: onSearch }] : []),
+        ...(onTrash ? [{ id: 'trash', label: '远程回收站', icon: <Trash2 size={15} />, disabled: busy, onSelect: onTrash }] : [])
       ]} />}</Presence>
   </>
 }

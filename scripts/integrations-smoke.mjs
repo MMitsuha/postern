@@ -9,6 +9,7 @@ import { createServer } from 'node:net'
 import { createServer as http } from 'node:http'
 import assert from 'node:assert/strict'
 import ssh2 from 'ssh2'
+import { fixtureHostKey } from './fixture-key.mjs'
 
 const root = await mkdtemp(join(tmpdir(), 'postern-integration-'))
 const apps = [],
@@ -29,7 +30,7 @@ const model = http(async (req, res) => {
   const message=JSON.parse(request).messages.at(-1).content
   res.writeHead(200, { 'Content-Type': 'application/json' }).end(JSON.stringify({ message: { content: message.includes('file not found')?'请核对路径和当前目录。':'pwd' } }))
 })
-const ssh = new ssh2.Server({ hostKeys: [ssh2.utils.generateKeyPairSync('ed25519').private] }, (client) => {
+const ssh = new ssh2.Server({ hostKeys: [fixtureHostKey()] }, (client) => {
   sockets.add(client)
   client.on('error', () => {})
   client.on('authentication', (ctx) =>

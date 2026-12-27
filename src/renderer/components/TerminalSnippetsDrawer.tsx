@@ -19,8 +19,9 @@ export function isSnippetShortcut(event: { key: string; metaKey: boolean; ctrlKe
   return (mac ? event.metaKey && !event.ctrlKey : event.ctrlKey && !event.metaKey) && event.shiftKey && !event.altKey && event.key.toLowerCase() === 's'
 }
 
-export function TerminalSnippetsDrawer({ snippets, platform, canInsert, onInsert, onClose }: {
+export function TerminalSnippetsDrawer({ snippets, projectSnippetIds, platform, canInsert, onInsert, onClose }: {
   snippets: Snippet[]
+  projectSnippetIds?: string[]
   platform: string
   canInsert: boolean
   onInsert: (command: string) => void
@@ -37,12 +38,14 @@ export function TerminalSnippetsDrawer({ snippets, platform, canInsert, onInsert
   const filtered = useMemo(() => snippets.filter(snippet => matches(snippet, query.trim())), [snippets, query])
   const groups = useMemo(() => {
     const map = new Map<string, Snippet[]>()
+    const pinned = new Set(projectSnippetIds)
     for (const snippet of filtered) {
-      const name = snippet.group.trim() || ungrouped
+      const name = pinned.has(snippet.id) ? '项目片段' : snippet.group.trim() || ungrouped
       map.set(name, [...(map.get(name) ?? []), snippet])
     }
-    return [...map.entries()].sort(([a], [b]) => a === ungrouped ? 1 : b === ungrouped ? -1 : a.localeCompare(b, 'zh-CN'))
-  }, [filtered])
+    return [...map.entries()].sort(([a], [b]) => a === '项目片段' ? -1 : b === '项目片段' ? 1
+      : a === ungrouped ? 1 : b === ungrouped ? -1 : a.localeCompare(b, 'zh-CN'))
+  }, [filtered, projectSnippetIds])
   const ordered = useMemo(() => groups.flatMap(([, items]) => items), [groups])
   const active = ordered[Math.min(cursor, ordered.length - 1)]
   const variables = useMemo(() => editing ? extractSnippetVariables(editing.command) : [], [editing])

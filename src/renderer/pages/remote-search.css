@@ -1,0 +1,174 @@
+.modal-wide:has(> .remote-search) {
+  width: 840px;
+}
+
+.modal-wide:has(> .remote-search) .modal-head p {
+  max-height: 4.8em;
+  overflow: auto;
+}
+
+.remote-search {
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.remote-search-fields {
+  display: grid;
+  grid-template-columns: minmax(0, 2fr) minmax(0, 1.25fr) minmax(105px, 1fr) auto;
+  align-items: end;
+  gap: 10px;
+}
+
+.remote-search-fields .btn {
+  min-height: 36px;
+}
+
+.remote-search-summary,
+.remote-search-tools,
+.remote-search-file,
+.remote-search-hit,
+.remote-search-diff > div {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.remote-search-summary,
+.remote-search-tools {
+  flex-wrap: wrap;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+
+.remote-search-tools strong,
+.remote-search-summary p:first-child {
+  margin-right: auto;
+  color: var(--text-secondary);
+}
+
+.remote-search-summary details[open],
+.remote-search-summary .remote-search-warning {
+  width: 100%;
+}
+
+.remote-search-summary summary {
+  cursor: pointer;
+}
+
+.remote-search-summary ul {
+  margin-top: 6px;
+  padding-inline-start: 18px;
+  max-height: 108px;
+  overflow: auto;
+  overflow-wrap: anywhere;
+}
+
+.remote-search-warning,
+.remote-search-summary summary {
+  color: var(--warning);
+}
+
+.remote-search-files {
+  max-height: clamp(148px, 100dvh - 390px, 520px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scroll-padding-block: 40px;
+}
+
+.remote-search-file {
+  flex-wrap: wrap;
+  padding: 8px 12px;
+  background: var(--bg-elevated);
+  color: var(--text-muted);
+  font-size: 12px;
+  overflow-wrap: anywhere;
+}
+
+.remote-search-file b {
+  flex: 1 1 160px;
+  color: var(--text-primary);
+  font-family: var(--font-mono);
+  font-weight: 600;
+  text-align: left;
+}
+
+.remote-search-files section + section,
+.remote-search-files > div + div {
+  border-top: 1px solid var(--border-subtle);
+}
+
+.remote-search-files section > :is(label, div).remote-search-file {
+  position: sticky;
+  top: 0;
+}
+
+.remote-search-files button {
+  width: 100%;
+  text-align: left;
+}
+
+.remote-search-files button:hover,
+.remote-search-files label:has(:checked) {
+  background: var(--bg-hover);
+}
+
+.remote-search-files button:focus-visible {
+  outline-offset: -2px;
+}
+
+.remote-search-hit,
+.remote-search-diff > div {
+  align-items: baseline;
+  padding: 5px 12px;
+  font: 12px/1.65 var(--font-mono);
+}
+
+.remote-search-hit > span,
+.remote-search-diff span {
+  flex: 0 0 8ch;
+  text-align: right;
+  color: var(--text-muted);
+}
+
+.remote-search-files code {
+  font: inherit;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  tab-size: 4;
+}
+
+.remote-search-files mark {
+  color: var(--accent-text);
+  background: var(--accent-soft);
+}
+
+.remote-search-diff > div:first-child mark {
+  color: var(--danger);
+  background: var(--danger-soft);
+}
+
+.remote-search-diff > div:last-child mark {
+  color: var(--success);
+  background: var(--success-soft);
+}
+
+.remote-search-replacement {
+  flex: 1 1 180px;
+  flex-direction: row;
+  align-items: center;
+  margin-right: 16px;
+}
+
+.remote-search-replacement .field-label {
+  flex: none;
+}
+
+@media (max-width: 700px) {
+  .remote-search-fields {
+    grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  }
+}

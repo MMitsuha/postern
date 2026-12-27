@@ -9,7 +9,8 @@ import { createServer as createHttpServer } from 'node:http'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
-const { Server, utils } = ssh2
+import { fixtureHostKey } from './fixture-key.mjs'
+const { Server } = ssh2
 await mkdir('artifacts', { recursive: true })
 const profile = await mkdtemp(resolve('artifacts/features-'))
 const logFile = resolve(profile, 'session.log')
@@ -82,8 +83,7 @@ const webdavPort = webdav.address().port
 const echo = createTcpServer(socket => socket.pipe(socket))
 await new Promise(resolve => echo.listen(0, '127.0.0.1', resolve))
 const echoPort = echo.address().port
-const pair = utils.generateKeyPairSync('ed25519')
-const ssh = new Server({ hostKeys: [pair.private] }, client => {
+const ssh = new Server({ hostKeys: [fixtureHostKey()] }, client => {
   clients.add(client); client.on('close', () => clients.delete(client)); client.on('error', () => {})
   client.on('authentication', context => {
     if (context.method === 'password' && context.username === 'tester' && context.password === 'feature-secret') { context.accept(); return }
@@ -162,10 +162,14 @@ const ssh = new Server({ hostKeys: [pair.private] }, client => {
         const respondAttrs = (id, path) => exists(path) ? sftp.attrs(id, attrs(path)) : sftp.status(id, 2)
         sftp.on('STAT', respondAttrs); sftp.on('LSTAT', respondAttrs)
         sftp.on('FSTAT', (id, key) => { const state = handles.get(key.toString()); if (state?.path) sftp.attrs(id, attrs(state.path)); else sftp.status(id, 4) })
-        sftp.on('MKDIR', (id, path) => {
+        sftp.on('MKDIR', (id, path, options) => {
           if (!directories.has(parent(path))) sftp.status(id, 2)
           else if (exists(path)) sftp.status(id, 4)
-          else { directories.add(path); sftp.status(id, 0) }
+          else {
+            directories.add(path)
+            if (options.mode !== undefined) permissions.set(path, options.mode & 0o7777)
+            sftp.status(id, 0)
+          }
         })
         sftp.on('RENAME', (id, from, to) => {
           if (!directories.has(parent(to))) { sftp.status(id, 2); return }
@@ -402,7 +406,10 @@ try {
   await activateSession('Jump host')
   directories.add('/src')
   fileSystem.set('/src/app.ts', Buffer.from('first\nabcde\nlast'))
-  await checkRemoteDevelopment({ app, page, client: latestConnection, echoPort, echoThrough, until })
+  await checkRemoteDevelopment({ app, page, client: latestConnection, echoPort, echoThrough, until, fileSystem })
+  assert.ok(![...directories, ...fileSystem.keys()].some(path => path.startsWith('/src/.postern-trash/')))
+  directories.delete('/src/.postern-trash')
+  permissions.delete('/src/.postern-trash')
   directories.delete('/src')
   fileSystem.delete('/src/app.ts')
   await closeActiveSession()

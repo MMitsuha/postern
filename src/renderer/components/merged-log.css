@@ -1,0 +1,134 @@
+.modal-wide:has(> .merged-log) {
+  width: 840px;
+}
+
+.form-body.merged-log {
+  gap: 12px;
+}
+
+.merged-log .merged-sources {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(290px, 100%), 1fr));
+  gap: 2px;
+  padding: 4px;
+  max-height: max(128px, 18vh);
+  overflow-y: auto;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+}
+
+.merged-sources label {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  align-items: center;
+  gap: 2px 9px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  overflow-wrap: anywhere;
+  cursor: pointer;
+  font-size: 13px;
+}
+
+.merged-sources label:hover {
+  background: var(--bg-hover);
+}
+
+.merged-sources label:has(:checked) {
+  background: var(--bg-active);
+  color: var(--accent-text);
+}
+
+.merged-sources input {
+  grid-row: span 2;
+  margin: 0;
+}
+
+.merged-sources small {
+  font: 12px/1.4 var(--font-mono);
+  color: var(--text-muted);
+}
+
+.merged-log .merged-tools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.merged-tools input[type="search"] {
+  flex: 1;
+  min-width: 0;
+}
+
+.merged-log ol,
+.merged-log .merged-empty {
+  height: clamp(160px, 40vh, 480px);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-md);
+  background: var(--bg-elevated);
+}
+
+.merged-log .merged-empty {
+  display: grid;
+  place-items: center;
+  font-size: 13px;
+  color: var(--text-muted);
+}
+
+.merged-log ol {
+  margin: 0;
+  padding: 8px 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  list-style: none;
+  font: 12px/1.65 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  user-select: text;
+}
+
+.merged-log li {
+  display: grid;
+  grid-template-columns: 12ch minmax(12ch, 22%) minmax(0, 1fr);
+  gap: 0 12px;
+  padding: 2px 12px;
+}
+
+.merged-log li:hover {
+  background: var(--bg-hover);
+}
+
+.merged-log time {
+  color: var(--text-muted);
+}
+
+.merged-log li > span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--accent-text);
+}
+
+.merged-log code {
+  overflow-wrap: anywhere;
+  white-space: pre-wrap;
+  unicode-bidi: plaintext;
+}
+
+.merged-log code small {
+  color: var(--warning);
+  font: 12px var(--font-ui);
+}
+
+@media (max-width: 560px) {
+  .merged-log li {
+    grid-template-columns: 12ch minmax(0, 1fr);
+    padding-block: 4px;
+  }
+
+  .merged-log code {
+    grid-column: 1 / -1;
+  }
+
+  .merged-log .merged-tools .btn {
+    padding-inline: 9px;
+  }
+}

@@ -41,6 +41,9 @@ export class Collaboration {
     private canShare: (id: string) => boolean,
     private unlocked: () => boolean
   ) {}
+  sharing(session: string) {
+    return this.links.has(session)
+  }
   guest(session: string) {
     return this.links.get(session)?.host === false
   }

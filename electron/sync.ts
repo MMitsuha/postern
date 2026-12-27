@@ -42,6 +42,8 @@ async function request(endpoint: string, path: string, { body, token, signal, de
   if (!response.ok) {
     await response.body?.cancel()
     if (path === '/v2/previews' && [404, 405].includes(response.status)) throw new Error('请升级同步服务以发送预览邀请。')
+    if (['/v2/projects', '/v2/handoffs'].includes(path) && [404, 405].includes(response.status)) throw new Error('请升级同步服务以使用跨设备接力与项目同步。')
+    if (path === '/v2/projects' && response.status === 409) throw new RevisionConflict('另一台设备已更新项目，请重新加载。')
     if ((path.endsWith('/changes') || path === '/v2/info') && (response.status === 404 || response.status === 405)) throw new Unsupported()
     if (response.status === 429) throw new Error('请求过于频繁，请稍后再试。')
     if (path === '/v1/register') {
@@ -60,7 +62,8 @@ async function request(endpoint: string, path: string, { body, token, signal, de
   const reader = response.body?.getReader()
   if (!reader) throw new Error('同步服务器返回了空响应。')
   const chunks: Uint8Array[] = []
-  const limit = ['/v2/pull', '/v2/push', '/v1/sync'].includes(path) ? documentLimit : 8192
+  const limit = path === '/v2/projects' ? 2 * 1024 * 1024 + 200 : path === '/v2/handoffs' ? 550_000
+    : ['/v2/pull', '/v2/push', '/v1/sync'].includes(path) ? documentLimit : 8192
   let size = 0
   try {
     for (;;) {
@@ -73,6 +76,10 @@ async function request(endpoint: string, path: string, { body, token, signal, de
     return JSON.parse(Buffer.concat(chunks).toString('utf8'))
   } catch { throw new Error('同步服务器响应不完整、过大或格式无效。') }
   finally { await reader.cancel().catch(() => {}) }
+}
+
+export function continuityRequest(endpoint: string, token: string, path: '/v2/projects' | '/v2/handoffs', body: unknown) {
+  return request(endpoint, path, { token, body })
 }
 
 export async function publishPreview(endpoint: string, token: string, invitation: { id: string; box: string; expiresAt: number }) {

@@ -107,6 +107,15 @@ describe('paired directory scope', () => {
 })
 
 describe('bounded incremental directory review', () => {
+  it('keeps the remote trash out of the incremental transfer list even without exclusion rules', async () => {
+    const { remote, scan } = await setup()
+    await mkdir(join(remote, '.postern-trash'))
+    await writeFile(join(remote, '.postern-trash', 'removed'), 'discarded')
+    const result = await scan({ direction: 'download', exclude: [] })
+    expect(result.excluded).toBe(1)
+    expect(result.rows).toEqual([])
+  })
+
   it('requires explicit parent rows and creates empty directories before dependent downloads', async () => {
     const { local, remote, scan, apply } = await setup()
     await mkdir(join(remote, 'project', 'docs', 'archive'), { recursive: true })

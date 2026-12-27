@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type FormEvent } from 'react'
-import { ArrowUpFromLine, Columns2, Download, Eye, FilePenLine, FolderOpen, FolderPlus, FolderUp, KeyRound, LocateFixed, Pencil, Server, ServerCog, SquareTerminal, Trash2, Upload } from 'lucide-react'
+import { ArrowUpFromLine, Columns2, Download, Eye, FilePenLine, FolderOpen, FolderPlus, FolderUp, GitCompare, KeyRound, LocateFixed, Pencil, Server, ServerCog, SquareTerminal, Trash2, Upload } from 'lucide-react'
 import { maxFileSelection } from '../../shared/schema'
 import type { ConflictPolicy, LocalFolder, LocalLocation, RemoteFile, UploadResult } from '../../shared/api'
 import { counterpart, type DirectoryJob, type DirectoryOptions, type DirectoryPair, type DirectoryTransfer } from '../../shared/directory'
@@ -8,13 +8,19 @@ import { isRemoteTerminal, validRemotePath, type FileTarget } from '../terminal-
 import { api, errorMessage } from '../api'
 import { Button, Empty, IconButton, Modal, PageHeader, Presence } from '../components/ui'
 import { FilePane } from './FilePane'
-import { TextEditor, PermissionsDialog, CopyDialog } from './FileDialogs'
+import { CompareFilesDialog, PermissionsDialog, CopyDialog, useFileEditors, type FileEditorCache } from './FileDialogs'
+import { canTrashSelection, trashDirectory } from '../../shared/remote-trash'
+import { allowsMobilePreview } from '../../shared/preview-invite'
+import { RemoteSearchDialog } from './RemoteSearchDialog'
+import { RemoteTrashDialog } from './RemoteTrash'
+import { DeviceHandoff } from '../components/DeviceHandoff'
 import { TransferQueue } from './TransferQueue'
 import { DirectoryMenu, DirectoryDialog, DirectoryJobsDialog, type DirectoryContext } from './DirectoryTools'
 import { RemotePreview } from './RemotePreview'
 import './files.css'
 
 type TerminalNavigation = {
+  editorCache?: FileEditorCache
   pair?: DirectoryPair
   onPairChange?: (pair: DirectoryPair | null) => void
   target?: FileTarget
@@ -34,13 +40,17 @@ export const FilesPage = memo(function FilesPage({ session, sessions = [], notif
   return <SessionFiles key={session.id + ':' + (session.attempt ?? 0)} session={session} targets={targets} notify={notify} {...navigation} />
 })
 
-function SessionFiles({ session, targets, notify, target, onTargetHandled, onInsertPaths, onSplitDirectory, pair, onPairChange }:
+function SessionFiles({ session, targets, notify, target, onTargetHandled, onInsertPaths, onSplitDirectory, pair, onPairChange, editorCache }:
   TerminalNavigation & { session: Session; targets: Session[]; notify: Notify }) {
   const [path, setPath] = useState('/'), [files, setFiles] = useState<RemoteFile[]>([]), [busy, setBusy] = useState(false), [error, setError] = useState('')
   const [selected, setSelected] = useState<string[]>([])
   const [creating, setCreating] = useState<{ path: string } | null>(null)
   const [renaming, setRenaming] = useState<RemoteFile | null>(null), [deleting, setDeleting] = useState<RemoteFile[] | null>(null)
-  const [operation, setOperation] = useState<{ kind: 'edit' | 'preview' | 'chmod' | 'copy'; items: RemoteFile[]; target?: FileTarget } | null>(null)
+  const [operation, setOperation] = useState<{ kind: 'compare' | 'chmod' | 'copy'; items: RemoteFile[] }
+    | { kind: 'preview'; path: string; offset?: number } | { kind: 'trash'; items?: RemoteFile[] } | { kind: 'search' } | null>(null)
+  const [reveal, setReveal] = useState<FileTarget>()
+  const replacementRefresh = useRef<ReturnType<typeof setTimeout>>(undefined)
+  const [sending, setSending] = useState<{ path: string; line: number }>()
   const [conflict, setConflict] = useState<ConflictPolicy>('skip')
   const [overwrite, setOverwrite] = useState<{ run: () => void } | null>(null)
   const [local, setLocal] = useState<LocalFolder>(), [localBusy, setLocalBusy] = useState(false)
@@ -62,6 +72,14 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
   const terminal = isRemoteTerminal(session) ? session : undefined
   const cwd = terminal?.shell?.cwd
   const canSave = !session.host.temporary
+  const editors = useFileEditors({
+    sessionId, session, cache: editorCache,
+    saved: file => {
+      notify('已保存文件')
+      refreshAfterChange(file.slice(0, file.lastIndexOf('/')) || '/')
+    },
+    onSend: allowsMobilePreview(session.host) ? (path, line) => setSending({ path, line }) : undefined
+  })
 
   function unlink() {
     setBinding(undefined)
@@ -173,7 +191,9 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
         setCreating(null)
         setRenaming(null)
         setDeleting(null)
-        setOperation(item && !item.isSymlink ? { kind: 'edit', items: [item], target: link } : null)
+        setOperation(null)
+        setReveal(link)
+        if (link && item && !item.isSymlink) editors.open([link])
         if (item?.isSymlink) setError('无法编辑符号链接。')
         setOverwrite(null)
       }
@@ -240,6 +260,7 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
     }
     return () => {
       current.mounted = false
+      clearTimeout(replacementRefresh.current)
       current.sequence++
       localListing.current.sequence++
     }
@@ -354,13 +375,16 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
   }
   function closeOperation() { setOperation(null) }
   function saved() {
-    notify(operation?.kind === 'edit' ? '已保存文件' : '已修改权限')
+    notify('已修改权限')
     closeOperation()
     refreshAfterChange(path)
   }
   return <div className="page files-page">
     <PageHeader title="SFTP 文件" subtitle={sessionEndpoint(session)} action={<div className="header-actions file-actions">
+      {editors.resume}
       <DirectoryMenu ready={!!local && listing.current.loaded} busy={busy || localBusy || pairing} paired={binding?.pair}
+        onSearch={() => setOperation({ kind: 'search' })}
+        onTrash={trashDirectory.safeParse(path).success ? () => setOperation({ kind: 'trash' }) : undefined}
         canSave={canSave} onPair={() => void togglePair()} onJobs={() => setTools('jobs')}
         onCompare={() => {
           if (location && local) setTools({ local: location, label: local.label + (local.path ? '/' + local.path : ''), remote: path })
@@ -372,9 +396,12 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
       </label>
       {selected.length > 0 ? <>
         <Button disabled={tooMany} onClick={() => download(selectedFiles)}><Download size={14} />下载</Button>
+        {!!selectedFiles.length && selectedFiles.every(file => !file.isDirectory && !file.isSymlink) &&
+          <IconButton label={single ? '编辑文本' : '批量打开文本'} disabled={tooMany}
+            onClick={() => editors.open(selectedFiles.map(file => ({ path: child(file.name) })))}><FilePenLine size={16} /></IconButton>}
         {single && <>
-          {!single.isDirectory && !single.isSymlink && <IconButton label="预览文件" onClick={() => setOperation({ kind: 'preview', items: [single] })}><Eye size={16} /></IconButton>}
-          {!single.isDirectory && !single.isSymlink && <IconButton label="编辑文本" onClick={() => setOperation({ kind: 'edit', items: [single] })}><FilePenLine size={16} /></IconButton>}
+          {!single.isDirectory && !single.isSymlink && <IconButton label="预览文件" onClick={() => setOperation({ kind: 'preview', path: child(single.name) })}><Eye size={16} /></IconButton>}
+          {!single.isDirectory && !single.isSymlink && targets.length > 0 && <IconButton label="跨主机对比" onClick={() => setOperation({ kind: 'compare', items: [single] })}><GitCompare size={16} /></IconButton>}
           {!single.isSymlink && <IconButton label="修改权限" onClick={() => setOperation({ kind: 'chmod', items: [single] })}><KeyRound size={16} /></IconButton>}
           <IconButton label="重命名" onClick={() => setRenaming(single)}><Pencil size={16} /></IconButton>
         </>}
@@ -410,7 +437,7 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
         </div> : undefined}
       </FilePane>
       <FilePane label={session.host.name} hostId={session.host.id} path={path} files={files} busy={busy} error={error}
-        terminal={onInsertPaths ? terminal : undefined} onSplitDirectory={terminal && onSplitDirectory} reveal={operation?.target}
+        terminal={onInsertPaths ? terminal : undefined} onSplitDirectory={terminal && onSplitDirectory} reveal={reveal}
         selected={selected} setSelected={setSelected} load={load} transfer={download}
         onDrag={items => { drag.current = items && { local: false, path, files: items } }}
         onDrop={items => drop(false, items)}
@@ -431,9 +458,22 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
       onOpen={job => restorePair(job.pair, job)} />}</Presence>
     <Presence>{tools && tools !== 'jobs' && <DirectoryDialog sessionId={sessionId} context={tools} canSave={canSave}
       onClose={() => setTools(undefined)} onStart={startReviewed} />}</Presence>
-    <Presence>{operation?.kind === 'preview' && <RemotePreview sessionId={sessionId} path={child(operation.items[0].name)} onClose={closeOperation} />}</Presence>
-    <Presence>{operation?.kind === 'edit' && <TextEditor key={child(operation.items[0].name)} sessionId={sessionId}
-      path={child(operation.items[0].name)} target={operation.target} close={closeOperation} saved={saved} />}</Presence>
+    {editors.dialog}
+    {sending && <DeviceHandoff session={session} initial={{ kind: 'file', ...sending }} notify={notify} onClose={() => setSending(undefined)} />}
+    <Presence>{operation?.kind === 'preview' && <RemotePreview sessionId={sessionId} path={operation.path} initialOffset={operation.offset} onClose={closeOperation} />}</Presence>
+    <Presence>{operation?.kind === 'compare' && <CompareFilesDialog session={session} path={child(operation.items[0].name)} targets={targets} close={closeOperation} />}</Presence>
+    <Presence>{operation?.kind === 'trash' && <RemoteTrashDialog sessionId={sessionId} directory={path} items={operation.items}
+      onClose={closeOperation} onChanged={() => { setSelected([]); refreshAfterChange(path) }} />}</Presence>
+    <Presence>{operation?.kind === 'search' && <RemoteSearchDialog sessionId={sessionId} path={path}
+      onClose={closeOperation} onSaved={paths => {
+        if (!listing.current.mounted) return
+        editors.changed(paths)
+        clearTimeout(replacementRefresh.current)
+        replacementRefresh.current = setTimeout(() => refreshAfterChange(path), 250)
+      }} onOpen={(file, line, size, offset) => {
+        if (size > 1024 * 1024) setOperation({ kind: 'preview', path: file, offset })
+        else { closeOperation(); editors.open([{ path: file, line }]) }
+      }} />}</Presence>
     <Presence>{operation?.kind === 'chmod' && <PermissionsDialog sessionId={sessionId} path={child(operation.items[0].name)} mode={operation.items[0].mode} close={closeOperation} saved={saved} />}</Presence>
     <Presence>{operation?.kind === 'copy' && <CopyDialog targets={targets} count={operation.items.length} close={closeOperation} copy={(target, destination) => {
       closeOperation()
@@ -446,6 +486,17 @@ function SessionFiles({ session, targets, notify, target, onTargetHandled, onIns
     </Modal>}</Presence>
     <Presence>{creating && <Modal title="新建文件夹" subtitle={`在 ${creating.path} 中创建。`} onClose={() => setCreating(null)}><form className="form-body" onSubmit={createFolder}><label className="field"><span className="field-label">文件夹名称</span><input autoFocus name="name" required maxLength={255} /></label><div className="modal-actions"><Button type="button" onClick={() => setCreating(null)}>取消</Button><Button type="submit" variant="primary">创建</Button></div></form></Modal>}</Presence>
     <Presence>{renaming && <Modal title="重命名" subtitle={renaming.name} onClose={() => setRenaming(null)}><form className="form-body" onSubmit={rename}><label className="field"><span className="field-label">新名称</span><input autoFocus name="name" required maxLength={255} defaultValue={renaming.name} /></label><div className="modal-actions"><Button type="button" onClick={() => setRenaming(null)}>取消</Button><Button type="submit" variant="primary">重命名</Button></div></form></Modal>}</Presence>
-    <Presence>{deleting && <Modal title="删除所选项目？" subtitle={deleting.length === 1 ? `“${deleting[0].name}”${deleting[0].isDirectory ? '及其中的全部内容' : ''}将被永久删除。` : `${deleting.length} 个项目将被永久删除；文件夹会递归删除其中的内容。`} onClose={() => setDeleting(null)}><div className="modal-actions"><Button onClick={() => setDeleting(null)}>取消</Button><Button variant="danger" onClick={() => void remove()}>永久删除</Button></div></Modal>}</Presence>
+    <Presence>{deleting && <Modal title="删除所选项目？"
+      subtitle={(deleting.length === 1 ? `“${deleting[0].name}”` : `已选择 ${deleting.length} 个项目`) + '。永久删除包含文件夹内的全部内容，无法撤销。'}
+      onClose={() => setDeleting(null)}>
+      <div className="modal-actions">
+        <Button onClick={() => setDeleting(null)}>取消</Button>
+        <Button variant="danger" onClick={() => void remove()}>永久删除</Button>
+        {canTrashSelection(path, deleting) && <Button variant="primary" onClick={() => {
+          setOperation({ kind: 'trash', items: deleting })
+          setDeleting(null)
+        }}>移到回收站…</Button>}
+      </div>
+    </Modal>}</Presence>
   </div>
 }

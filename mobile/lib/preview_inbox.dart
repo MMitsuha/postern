@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app_lock.dart';
 import 'connection.dart';
+import 'continuity.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
 import 'preview_browser.dart';
@@ -30,28 +31,9 @@ class PreviewInbox {
     return inbox._available ? inbox : null;
   }
 
-  bool get _available {
-    if (!identical(vault.account, account) ||
-        account.workspaceId.isEmpty ||
-        !connection.directSession(host)) {
-      return false;
-    }
-    final row = account.base.rows[host.id];
-    if (row == null ||
-        row.containsKey('temporary') ||
-        row.containsKey('team')) {
-      return false;
-    }
-    bool matches(Host? saved) =>
-        saved != null &&
-        saved.id == host.id &&
-        saved.endpoint == host.endpoint &&
-        !saved.mosh &&
-        saved.proxy == null &&
-        saved.proxyJumpId.isEmpty;
-    return matches(account.base.hosts[host.id]) &&
-        matches(vault.hosts.where((h) => h.id == host.id).firstOrNull);
-  }
+  bool get _available =>
+      connection.directSession(host) &&
+      savedHost(vault, account, hostRef(host)) != null;
 
   bool _matches(PreviewInvite item) =>
       item.matches(host) && item.expiresAt.isAfter(DateTime.now());

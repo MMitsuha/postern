@@ -43,6 +43,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
   })
   const { accounts } = store
   const previews = new PreviewInbox()
+  const handoffs = new PreviewInbox('handoff')
   const limiter = new AccountLimiter({ trustProxy: config.trustProxy })
   const notifications = new SyncNotifications(user => store.revision(user), {
     maxSubscribers: config.maxSubscribers,
@@ -73,6 +74,7 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
     try {
       const expiredSessions = accounts.pruneExpiredSessions()
       previews.sweep()
+      handoffs.sweep()
       const sweptBuckets = limiter.sweep()
       if (expiredSessions > 0 || sweptBuckets > 0) {
         logger.debug('maintenance.sweep', { expiredSessions, sweptBuckets })
@@ -106,11 +108,21 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
     if (request.method !== 'POST') throw new RequestError(path.startsWith('/v') ? 405 : 404, '接口或请求方式无效。')
 
     switch (path) {
-      case '/v2/previews': {
+      case '/v2/projects': {
         authenticate()
-        const body = await readJson(request, 8192)
+        if (reading >= 8) throw new RequestError(429, '同步服务繁忙。', 1)
+        reading++
+        try {
+          const body = await readJson(request, 2 * 1024 * 1024 + 200)
+          return send(response, 200, store.projects.run(authenticate().user, body))
+        } finally { reading-- }
+      }
+      case '/v2/handoffs': case '/v2/previews': {
+        authenticate()
+        const inbox = path === '/v2/previews' ? previews : handoffs
+        const body = await readJson(request, inbox === previews ? 8192 : 33792)
         const actor = authenticate()
-        return send(response, 200, previews.run(actor, body, id => accounts.deviceActive(actor.user, id)))
+        return send(response, 200, inbox.run(actor, body, id => accounts.deviceActive(actor.user, id)))
       }
       // Negotiate at the existing sign-in endpoint, without retrying passwords or registrations.
       case '/v2/team': {
@@ -208,9 +220,11 @@ export function createSyncServer(directory: string, options: SyncServerOptions =
         } finally { reading-- }
       }
       case '/v2/pull': case '/v2/changes': case '/v1/changes': {
-        authenticate()
-        const { revision } = revisionQuerySchema.parse(await readJson(request, 1024))
+        // Finish this small, bounded upload before replying. A revoked device
+        // can otherwise get a socket reset mid-write instead of the 401.
+        const body = await readJson(request, 1024)
         const actor = authenticate()
+        const { revision } = revisionQuerySchema.parse(body)
         const { user } = actor
         if (path === '/v2/pull') {
           const result = store.pull(user, revision)

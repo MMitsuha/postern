@@ -12,7 +12,7 @@ type Props = { sessions: Session[]; onClose: () => void } & (
   { snippet: Snippet; sourceId?: never; onBroadcast?: never } |
   { snippet?: never; sourceId: string; onBroadcast: (ids: string[]) => void }
 )
-type Run = { requestId: string; session: Session; result?: SnippetResult; error?: string }
+type Run = { requestId: string; session: Session; index: number; result?: SnippetResult; error?: string }
 
 function resultLabel({ result, error }: Run) {
   if (error) return '失败'
@@ -25,16 +25,70 @@ function resultLabel({ result, error }: Run) {
 function resultTone({ result, error }: Run) {
   if (error) return 'ops-fail'
   if (!result) return 'ops-pending'
-  return result.code === 0 && !result.cancelled && !result.timedOut ? 'ops-ok' : 'ops-fail'
+  if (result.code !== 0 || result.cancelled || result.timedOut) return 'ops-fail'
+  return result.truncated ? 'ops-clipped' : 'ops-ok'
 }
+
+const terminalNumber = (index: number) => String(index + 1).padStart(2, '0')
 
 function Target({ session, index }: { session: Session; index: number }) {
   const gateways = session.route?.map(host => sessionEndpoint({ host })).join(' → ') ?? session.host.proxyJumpId
-  return <><span className="ops-number">{String(index + 1).padStart(2, '0')}</span>
+  return <><span className="ops-number">{terminalNumber(index)}</span>
     <span className="ops-host"><strong>{sessionLabel(session)}</strong>
       <small>{sessionEndpoint(session)}</small>
       {gateways && <small>经由 {gateways}</small>}
     </span></>
+}
+
+function groupResults(runs: Run[]) {
+  const groups: Run[][] = []
+  const byCode = new Map<number, Map<string, Run[]>>()
+  for (const run of runs) {
+    const { result } = run
+    // Matching prefixes do not establish that two incomplete outputs agree.
+    if (!result || run.error || result.truncated || result.timedOut || result.cancelled || result.code === null) {
+      groups.push([run])
+      continue
+    }
+    const outputs = byCode.get(result.code) ?? new Map<string, Run[]>()
+    byCode.set(result.code, outputs)
+    const match = outputs.get(result.output)
+    if (match) match.push(run)
+    else {
+      const group = [run]
+      outputs.set(result.output, group)
+      groups.push(group)
+    }
+  }
+  return groups
+}
+
+function Results({ runs, busy }: { runs: Run[]; busy: boolean }) {
+  const [individual, setIndividual] = useState(false)
+  const groups = useMemo(() => busy ? runs.map(run => [run]) : groupResults(runs), [runs, busy])
+  const visible = individual ? runs.map(run => [run]) : groups
+  return <>
+    {groups.length < runs.length && <div className="segmented" role="group" aria-label="结果视图">
+      <button className={!individual ? 'active' : ''} aria-pressed={!individual} onClick={() => setIndividual(false)}>按结果分组 · {groups.length} 组</button>
+      <button className={individual ? 'active' : ''} aria-pressed={individual} onClick={() => setIndividual(true)}>逐台查看</button>
+    </div>}
+    <div className="ops-results">{visible.map(group => {
+      const run = group[0]
+      return <div key={run.requestId} className="ops-result">
+        <div className="ops-row">
+          {group.length === 1 ? <Target session={run.session} index={run.index} /> :
+            <span className="ops-host">
+              <strong>{group.length} 个终端</strong>
+              <small>{group.map(member => terminalNumber(member.index) + ' · ' + sessionLabel(member.session)).join('、')}</small>
+            </span>}
+          <strong className={`ops-status ${resultTone(run)}`}>{resultLabel(run)}{run.result?.truncated && ' · 已截断'}</strong>
+        </div>
+        {(run.error || run.result?.output) && <pre className={`code-block${run.error ? ' ops-error-output' : ''}`}>{run.error || run.result?.output}</pre>}
+        {run.result && !run.result.output && <small className="ops-note">无输出</small>}
+        {run.result?.truncated && <small className="ops-note">仅显示前 64 KiB 输出。</small>}
+      </div>
+    })}</div>
+  </>
 }
 
 function pasteSize(text: string) {
@@ -99,7 +153,9 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
 
   function execute() {
     if (!snippet || !valid || !selection.length || requests.current.size) return
-    const tasks = execution.map(session => ({ session, requestId: crypto.randomUUID() }))
+    const tasks = execution.map(session => ({
+      session, requestId: crypto.randomUUID(), index: sessions.findIndex(item => item.id === session.id)
+    }))
     setRuns(tasks)
     for (const { session, requestId } of tasks) {
       requests.current.set(session.id, requestId)
@@ -121,14 +177,7 @@ export function OperationsDialog({ sessions, snippet, sourceId, onBroadcast, onC
           <div role="status">已完成 {finished} / {runs.length}</div>
           <div className="ops-progress" aria-hidden="true"><span style={{ width: `${Math.round(100 * finished / runs.length)}%` }} /></div>
         </div>
-        <div className="ops-results">{runs.map(run => <div key={run.requestId} className="ops-result">
-          <div className="ops-row">
-            <Target session={run.session} index={sessions.findIndex(s => s.id === run.session.id)} />
-            <strong className={`ops-status ${resultTone(run)}`}>{resultLabel(run)}</strong>
-          </div>
-          {(run.error || run.result?.output) && <pre className={`code-block${run.error ? ' ops-error-output' : ''}`}>{run.error || run.result?.output}</pre>}
-          {run.result?.truncated && <small className="ops-note">仅显示前 64 KiB 输出。</small>}
-        </div>)}</div>
+        <Results runs={runs} busy={busy} />
         {runs.some(r => r.result?.cancelled || r.result?.timedOut) && <p className="field-hint">已关闭命令通道，远端进程可能仍在运行。</p>}
         <div className="modal-actions">{busy ? <Button onClick={cancel}><Square size={14} />取消执行</Button>
           : <Button variant="primary" onClick={onClose}>完成</Button>}</div>

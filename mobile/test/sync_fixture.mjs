@@ -50,7 +50,25 @@ console.log(server.address().port)
 try {
   for await (const command of createInterface({ input: process.stdin })) {
     if (command === 'stop') break
-    if (command === 'preview') {
+    if (command === 'desktop-notes' || command === 'phone-notes') {
+      const {deviceNotes, sendDeviceNote, loadProjects, saveProjects} = await import('../../electron/continuity.ts')
+      const {hostRef} = await import('../../src/shared/continuity.ts')
+      const session = await store.accounts.login('tester', password, {kind:'desktop', label:'Mac'})
+      const source = { endpoint:'http://127.0.0.1:' + server.address().port, workspace:workspaceId, key, token:session.token }
+      if (command === 'desktop-notes') {
+        await sendDeviceNote(source, host, { kind:'file', path:'/var/日志.txt', line:72 })
+        await sendDeviceNote(source, host, { kind:'tmux', name:'build' })
+        await saveProjects(source, 0, [{id:crypto.randomUUID(), name:'示例', snippetIds:['c'],
+          entries:[{...hostRef(host), cwd:'/srv/site', ports:[{ name:'web', host:'::1', port:5173, protocol:'http' }]}]}])
+      } else {
+        const [command] = await deviceNotes(source)
+        assert.equal(command.text,'echo 早上好')
+        const projects = await loadProjects(source)
+        assert.equal(projects.revision, 2)
+        assert.equal(projects.items[0].name, '手机更新')
+        assert.equal(projects.items[0].entries[0].ports[0].port, 5173)
+      }
+    } else if (command === 'preview') {
       const { sendPreviewInvite } = await import('../../electron/preview-invite.ts')
       const session = await store.accounts.login('tester',password,{kind:'desktop',label:'Mac'})
       await sendPreviewInvite({ endpoint: 'http://127.0.0.1:' + server.address().port, token: session.token, workspace: workspaceId, key },

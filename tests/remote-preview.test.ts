@@ -5,6 +5,7 @@ import { Client, Server, type SFTPWrapper } from 'ssh2'
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest'
 import { readRemoteChunk, registerRemotePreview } from '../electron/remote-preview'
 import { previewChunkBytes as block } from '../src/shared/remote-preview'
+import { searchPreview } from '../src/shared/remote-search'
 
 // Exercise ssh2's actual offset encoding, including files whose prefix doesn't fit in 32 bits.
 const client = new Client()
@@ -53,6 +54,18 @@ beforeEach(() => {
 })
 
 describe('read-only remote preview', () => {
+  it('finds a word split through a four-byte character across actual SFTP pages and reopens the exact hit', async () => {
+    const prefix = '\uFEFF' + 'x'.repeat(block - 9)
+    file.body = Buffer.from(prefix + '日🌍 和 日🌍')
+    const progress = vi.fn()
+    const found = await searchPreview('日🌍', offset => readRemoteChunk(sftp, '/log', offset), progress, new AbortController().signal)
+    expect(found.offsets).toEqual([block - 6, block + 6])
+    expect(progress.mock.calls.map(([page]) => page.bytes)).toEqual([block - 3, file.body.length])
+    expect((await readRemoteChunk(sftp, '/log', found.offsets[0])).text).toBe('日🌍 和 日🌍')
+    expect(opens).toEqual([1, 1, 1])
+    expect(closed).toBe(3)
+  })
+
   it('reads just one tail window at a 5 GiB offset over SFTP and includes the split character', async () => {
     const base = 5 * 1024 ** 3
     file = { base, body: Buffer.from('🪶' + 'x'.repeat(block - 1)) }

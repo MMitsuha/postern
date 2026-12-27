@@ -2,6 +2,7 @@ import { lstat, mkdir, readdir } from 'node:fs/promises'
 import { basename, dirname, join, posix } from 'node:path'
 import type { SFTPWrapper } from 'ssh2'
 import type { ConflictPolicy, UploadResult } from '../src/shared/api'
+import { isTrashPath, trashPathError } from '../src/shared/remote-trash'
 import { planDownloadTargets, type DownloadTarget } from './download-paths'
 import { TransferCancelled, uploadFile, writeRemoteStream, type TransferOptions } from './file-transfer'
 import { checkLocalDirectory, downloadParts, localChild } from './sftp-local'
@@ -19,18 +20,49 @@ export function validRemoteName(name: string): boolean {
   return !!name && name !== '.' && name !== '..' && !/[\/\0]/.test(name)
 }
 
-async function children(from: SFTPWrapper | null, source: string): Promise<string[]> {
-  if (!from) {
-    await checkLocalDirectory(source)
-    return (await readdir(source)).map(name => localChild(source, name)).filter(path => !downloadParts.has(path))
+// The user can type a path below a symlink without navigating through its
+// parent listing. Check where the server actually resolves that directory.
+export async function checkRemoteFolder(sftp: SFTPWrapper, path: string) {
+  if (path === '/') return
+  if (isTrashPath(path)) throw new Error(trashPathError)
+  const resolved = await new Promise<string | undefined>((resolve, reject) =>
+    sftp.realpath(path, (error, value) => {
+      if ((error as { code?: number })?.code === 8) resolve(undefined)
+      else if (error) reject(error)
+      else resolve(value)
+    }))
+  if (resolved) {
+    if (isTrashPath(resolved)) throw new Error(trashPathError)
+    return
   }
+  // If REALPATH is unsupported, ordinary directories remain usable but
+  // links cannot be resolved safely.
+  let current = ''
+  for (const part of path.split('/').filter(Boolean)) {
+    current += '/' + part
+    if (!(await remoteInfo(sftp, current)).isDirectory()) throw new Error('无法核对远程目录，请使用不含符号链接的路径。')
+  }
+}
+
+export async function remoteChildNames(from: SFTPWrapper, source: string): Promise<string[]> {
   const names = await new Promise<string[]>((resolve, reject) => from.readdir(source, (error, items) =>
     error ? reject(error) : resolve(items.map(item => item.filename).filter(name => name !== '.' && name !== '..'))))
   if (!names.every(validRemoteName)) throw new Error('远程目录包含无效文件名。')
-  return names.map(name => posix.join(source, name))
+  return names
+}
+
+async function children(from: SFTPWrapper | null, source: string): Promise<string[]> {
+  if (!from) {
+    await checkLocalDirectory(source)
+    return (await readdir(source)).filter(name => !isTrashPath(name))
+      .map(name => localChild(source, name)).filter(path => !downloadParts.has(path))
+  }
+  // Skip the entire reserved subtree before inspecting any of its children.
+  return (await remoteChildNames(from, source)).filter(name => !isTrashPath(name)).map(name => posix.join(source, name))
 }
 
 function targets(route: Route, paths: string[], directory: string, single = false): DownloadTarget[] {
+  if ((route.from && paths.some(isTrashPath)) || (route.to && isTrashPath(directory))) throw new Error(trashPathError)
   if (!route.to) {
     const plan = planDownloadTargets(paths, directory, single)
     if (plan.skipped.length) throw new Error(plan.skipped[0].error)
@@ -39,6 +71,7 @@ function targets(route: Route, paths: string[], directory: string, single = fals
   }
   return paths.map(source => {
     const name = route.from ? posix.basename(source) : basename(source)
+    if (isTrashPath(name)) throw new Error(trashPathError)
     if (!validRemoteName(name)) throw new Error('无法传输根目录或无效文件名。')
     return { source, name, target: posix.join(directory, name) }
   })
@@ -112,6 +145,7 @@ async function copyFile(route: Route, source: string, path: string, existing: bo
 export async function transferReviewedFile(transfers: Transfers, sessionId: string, route: Exclude<Route, { direction: 'copy' }>,
   file: { name: string; source: string; target: string; bytes: number; overwrite: boolean },
   verify: (signal?: AbortSignal) => Promise<void>) {
+  if (isTrashPath(route.from ? file.source : file.target)) throw new Error(trashPathError)
   await transfers.run(route.direction, sessionId, file.name, file.bytes, async options => {
     await options.checkpoint?.()
     const verifyReview = () => verify(options.signal)
@@ -122,6 +156,8 @@ export async function transferReviewedFile(transfers: Transfers, sessionId: stri
 }
 
 async function transferTree(route: Route, root: DownloadTarget, conflict: ConflictPolicy, options: TreeOptions) {
+  if (route.from) await checkRemoteFolder(route.from, posix.dirname(root.source))
+  if (route.to) await checkRemoteFolder(route.to, posix.dirname(root.target))
   const tree = await scan(route, root, options)
   let done = 0, total = tree.bytes, skipped = 0
   options.onProgress?.(done, total)

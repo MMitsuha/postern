@@ -111,6 +111,20 @@
   overflow-wrap: anywhere;
 }
 
+.remote-preview-progress {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+}
+
+.remote-preview-progress progress {
+  flex: 1;
+  min-width: 84px;
+  height: 7px;
+  accent-color: var(--accent);
+}
+
 .remote-preview .form-error span {
   min-width: 0;
   flex: 1;

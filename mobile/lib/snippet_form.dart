@@ -22,6 +22,7 @@ class SnippetForm extends StatefulWidget {
   final Host host;
   final bool canInsert;
   final bool Function()? bracketedPaste;
+  final Future<bool> Function(BuildContext context, String text)? confirm;
   const SnippetForm({
     super.key,
     required this.name,
@@ -29,6 +30,7 @@ class SnippetForm extends StatefulWidget {
     required this.host,
     required this.canInsert,
     this.bracketedPaste,
+    this.confirm,
   });
 
   @override
@@ -106,11 +108,12 @@ class _SnippetFormState extends State<SnippetForm> {
                   onPressed: !widget.canInsert || issue != null
                       ? null
                       : () async {
-                          if (await confirmSnippet(
-                                context,
-                                widget.host,
-                                preview,
-                              ) &&
+                          if (await (widget.confirm?.call(context, preview) ??
+                                  confirmSnippet(
+                                    context,
+                                    widget.host,
+                                    preview,
+                                  )) &&
                               context.mounted) {
                             Navigator.pop(context, preview);
                           }

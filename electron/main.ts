@@ -36,6 +36,10 @@ import { Transfers } from './transfers'
 import { initLogging, log, logError, logPath } from './log'
 import { normalizeWindowState, type WindowState } from './window-state'
 import { registerSftp } from './sftp-ipc'
+import { registerRemoteTrash, cancelRemoteTrash } from './remote-trash'
+import { registerRemoteSearch, cancelRemoteSearches } from './remote-search'
+import { registerTmux } from './tmux'
+import { registerContinuity } from './continuity-ipc'
 import { UpdateService } from './update'
 import { updateTarget, type UpdateInfo } from '../src/shared/update'
 import { parseSshConfig } from '../src/shared/ssh-config'
@@ -61,6 +65,7 @@ const appIcon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(
 let lock: DeviceLock
 let win: BrowserWindow | null = null
 const windows=new Set<BrowserWindow>()
+const draftWindows = new Set<BrowserWindow>()
 const owners=new Map<string,BrowserWindow>()
 const caller=new AsyncLocalStorage<BrowserWindow>()
 function requestingWindow(){
@@ -77,6 +82,8 @@ function routeEvent(channel:string,event:{sessionId:string}){
 }
 function ownIds(owner:BrowserWindow){return [...owners].filter(([,w])=>w===owner).map(([id])=>id)}
 function clearWindow(owner:BrowserWindow){
+  draftWindows.delete(owner)
+  drafts.clearOwner(owner)
   for(const id of ownIds(owner)){
     owners.delete(id)
     collaboration.disconnect(id)
@@ -94,7 +101,19 @@ let peripherals:Peripherals
 let collaboration:Collaboration
 function transportFor(id:string){return peripherals.describe(id)?peripherals:local.describe(id)?local:ssh}
 const sessionCount = () => ssh.activeCount + local.activeCount + peripherals.activeCount + collaboration.guestCount
-function closeSessions() { owners.clear();collaboration.clear(); drafts.clear(); ssh.closeAll(); local.closeAll(); peripherals.closeAll() }
+function cancelFileOperations() {
+  cancelRemoteSearches()
+  cancelRemoteTrash()
+}
+function closeSessions() {
+  cancelFileOperations()
+  owners.clear()
+  collaboration.clear()
+  drafts.clear()
+  ssh.closeAll()
+  local.closeAll()
+  peripherals.closeAll()
+}
 function checkSession(id: string) {
   if (ssh.describe(id) || local.describe(id) || peripherals.describe(id) || collaboration.guest(id)) throw new Error('此会话已经打开。')
   if (sessionCount() >= 20) throw new Error('最多同时打开 20 个会话。')
@@ -170,6 +189,7 @@ function handle<T>(channel: string, schema: z.ZodType<T>, action: (input: T) => 
     return caller.run(sender,async()=>{
       try{
         const result=await action(parsed.data)
+        if (['sync:logout', 'sync:login', 'sync:register'].includes(channel)) broadcast('sync:account-reset', null)
         if(opening&&sessionId&&sender.isDestroyed()){
           transportFor(sessionId).disconnect(sessionId)
           collaboration.disconnect(sessionId)
@@ -198,6 +218,15 @@ function knownHostList(): KnownHost[] {
     .sort((a, b) => a.host.localeCompare(b.host))
 }
 function safeUsername(): string { try { return userInfo().username } catch { return 'root' } }
+async function confirmDiscardDrafts() {
+  if (!draftWindows.size) return true
+  const choice = await dialog.showMessageBox(requestingWindow(), {
+    type: 'warning', message: '放弃所有窗口未保存的远程文件草稿？',
+    detail: '此操作将关闭现有连接。未保存的编辑不会写入远端或工作区恢复副本。',
+    buttons: ['继续编辑', '放弃草稿并继续'], defaultId: 0, cancelId: 0
+  })
+  return choice.response === 1 && !lock.locked
+}
 function chooseWorkspace({ endpoint, username }: { endpoint: string; username: string }): ChooseWorkspace {
   return async () => {
     if (!win || win.isDestroyed()) return 'cancel'
@@ -206,7 +235,8 @@ function chooseWorkspace({ endpoint, username }: { endpoint: string; username: s
       detail: `服务器：${endpoint}\n\n仅使用新账号：关闭连接，保留本机恢复副本，切换到新账号的工作区。不会上传原有数据。\n\n合并并上传：本机主机、SSH 私钥和密码、信任指纹、命令片段、偏好及 WebDAV 凭据将与此账号同步。`,
       buttons: ['取消', '仅使用新账号', '合并并上传本机数据'], defaultId: 0, cancelId: 0
     })
-    return response === 2 ? 'merge' : response === 1 ? 'separate' : 'cancel'
+    if (lock.locked) return 'cancel'
+    return response === 2 ? 'merge' : response === 1 && await confirmDiscardDrafts() ? 'separate' : 'cancel'
   }
 }
 function safeFilename(value: string): string { return value.replace(/[\\/:*?"<>|\u0000-\u001f]/g, '-').slice(0, 80) || 'session' }
@@ -382,6 +412,12 @@ function scheduleWindowStateSave(): void {
 }
 
 function registerIpc(): void {
+  ipcMain.on('edit:dirty', (event, dirty) => {
+    if (!trusted(event) || typeof dirty !== 'boolean') return
+    const owner = BrowserWindow.fromWebContents(event.sender)!
+    if (dirty) draftWindows.add(owner)
+    else draftWindows.delete(owner)
+  })
   const history = new CommandHistory(app.getPath('userData'), store.secureStorage)
   handle('team:action',clientOp,async action=>{
     if(action.op==='edit'||action.op==='restore'){
@@ -408,7 +444,8 @@ function registerIpc(): void {
     if(lock.locked||!client.current())throw new Error('请重新验证账号。')
     if(!secret&&!input.password)throw new Error('尚未获授权，请重新打开并输入本次密码。')
     const {address,port,username}=asset
-    return ssh.connect({sessionId:input.sessionId,quickTarget:{address,port,username,identityId:''},password:input.password,cols:input.cols,rows:input.rows},secret)
+    // Keep team assets separate from personal sessions even for a one-time password.
+    return ssh.connect({sessionId:input.sessionId,quickTarget:{address,port,username,identityId:''},cols:input.cols,rows:input.rows},secret ?? {password:input.password})
   })
   const schedule=new AutoImport(join(app.getPath('userData'),'inventory.bin'),store,()=>!lock.locked,()=>{
     broadcast('sync:event',{type:'synced',workspace:store.snapshot(),status:store.syncStatus(),conflicts:[]})
@@ -554,7 +591,7 @@ function registerIpc(): void {
     } else contents = await downloadBackup(store.credentials())
     const backup = await decryptBackup(contents, input.passphrase)
     const confirmation = await dialog.showMessageBox(requestingWindow(), { type: 'warning', title: '恢复 Postern 备份', message: '用备份替换当前工作区？', detail: `备份时间：${backup.createdAt}\n包含 ${backup.workspace.hosts.length} 台主机、${backup.workspace.identities.length} 个身份。\n恢复将关闭所有连接，并替换主机、身份、命令和已信任指纹；WebDAV 配置保留。当前数据会先保存为本机恢复副本。`, buttons: ['取消', '恢复备份'], defaultId: 0, cancelId: 0 })
-    if (confirmation.response !== 1) return { workspace: store.snapshot(), cancelled: true }
+    if (confirmation.response !== 1 || lock.locked || !await confirmDiscardDrafts()) return { workspace: store.snapshot(), cancelled: true }
     const workspace = await store.restore(backup)
     transfers.cancelAll(); await sessionLogs.stopAll(); closeSessions()
     log('info', 'workspace restored from encrypted backup')
@@ -602,11 +639,20 @@ function registerIpc(): void {
     const owner=requestingWindow()
     return drafts.start(sessionId,text,id=>{
       if(!owner.isDestroyed())owner.webContents.send('edit:changed',id)
-    })
+    }, owner)
   })
-  handle('edit:read',z.object({sessionId:idSchema,id:z.string().uuid()}),({sessionId,id})=>drafts.read(sessionId,id))
-  handle('edit:close',z.string().uuid(),id=>drafts.close(id))
+  handle('edit:read',z.object({sessionId:idSchema,id:z.string().uuid()}),({sessionId,id})=>{
+    if (!drafts.belongsTo(id, requestingWindow())) throw new Error('当前窗口没有此草稿。')
+    return drafts.read(sessionId,id)
+  })
+  handle('edit:close',z.string().uuid(),id=>{
+    if (drafts.belongsTo(id, requestingWindow())) return drafts.close(id)
+  })
   registerSftp(handle, requestingWindow, ssh, transfers, privateKey)
+  registerRemoteSearch(handle, ssh)
+  registerRemoteTrash(handle, ssh, () => !lock.locked)
+  registerTmux(handle, ssh, (id, owner) => !lock.locked && owners.get(id) === owner && !collaboration.sharing(id), requestingWindow)
+  registerContinuity(handle, store, ssh, id => !lock.locked && (!id || (owners.get(id) === requestingWindow() && !collaboration.sharing(id))))
   handle('forward:start', forwardSchema, input => ssh.startForward(input))
   handle('forward:preview', z.strictObject({
     sessionId: idSchema, remoteHost: z.enum(['127.0.0.1', '::1']), remotePort: z.number().int().min(1).max(65535)
@@ -722,10 +768,11 @@ function createWindow(state: WindowState): void {
     if(target===win)saveWindowState()
     const count=ownIds(target).length
     if(closePromptOpen){event.preventDefault();return}
-    if(!quitting&&!closing&&count&&store.workspace.settings.confirmClose){
+    const dirty = draftWindows.has(target)
+    if(!quitting && !closing && (dirty || (count && store.workspace.settings.confirmClose))){
       event.preventDefault()
       closePromptOpen=true
-      void dialog.showMessageBox(target,{type:'question',message:'关闭本窗口的 '+count+' 个会话？',buttons:['继续工作','关闭窗口'],defaultId:0,cancelId:0}).then(result=>{
+      void dialog.showMessageBox(target,{type:'question',message:dirty ? '放弃未保存的远程文件草稿并关闭窗口？' : '关闭本窗口的 '+count+' 个会话？',buttons:['继续工作','关闭窗口'],defaultId:0,cancelId:0}).then(result=>{
         closePromptOpen=false
         if(result.response===1&&!target.isDestroyed()){closing=true;target.close()}
       })
@@ -763,7 +810,12 @@ if (ownsInstance) app.whenReady().then(async () => {
   cleanupLogs()
   setInterval(cleanupLogs,3600000).unref()
   lock = new DeviceLock(app.getPath('userData'), () => {
-    if(lock.locked)collaboration?.clear()
+    if (lock.locked) {
+      collaboration?.clear()
+      ssh?.lockTmux()
+      void drafts.lock()
+      cancelFileOperations()
+    }
     broadcast('lock:event',lock.status())
   })
   await lock.load()
@@ -771,6 +823,7 @@ if (ownsInstance) app.whenReady().then(async () => {
   powerMonitor.on('lock-screen', () => lock.lock())
   setInterval(() => lock.idle(powerMonitor.getSystemIdleTime()), 2000).unref()
   store.startAutoSync(event => {
+    if (!event.status.loggedIn || event.type === 'switched') broadcast('sync:account-reset', null)
     if (event.type === 'switched') {
       transfers.cancelAll()
       closeSessions()
@@ -825,11 +878,11 @@ if (ownsInstance) app.whenReady().then(async () => {
   app.quit()
 })
 app.on('before-quit', event => {
-  if (quitting || !ssh || sessionCount() === 0 || !store?.workspace.settings.confirmClose) return
+  if (quitting || !ssh || (!draftWindows.size && (sessionCount() === 0 || !store?.workspace.settings.confirmClose))) return
   event.preventDefault()
   if (quitPromptOpen) return
   quitPromptOpen = true
-  const options = { type: 'question' as const, message: `关闭 ${sessionCount()} 个会话并退出？`, buttons: ['继续工作', '关闭连接并退出'], defaultId: 0, cancelId: 0 }
+  const options = { type: 'question' as const, message: draftWindows.size ? '放弃所有窗口未保存的远程文件草稿并退出？' : `关闭 ${sessionCount()} 个会话并退出？`, buttons: ['继续工作', '关闭连接并退出'], defaultId: 0, cancelId: 0 }
   void (win && !win.isDestroyed() ? dialog.showMessageBox(win, options) : dialog.showMessageBox(options)).then(async result => {
     quitPromptOpen = false
     if (result.response !== 1) return
@@ -840,4 +893,4 @@ app.on('before-quit', event => {
 })
 app.on('second-instance', () => { if (win) { if (win.isMinimized()) win.restore(); win.focus() } })
 app.on('window-all-closed', () => { if (process.platform !== 'darwin') app.quit() })
-app.on('will-quit', () => { store?.stopAutoSync(); ssh?.closeAll(); local?.closeAll(); void sessionLogs.stopAll(); transfers?.suspend(); updates?.cancel() })
+app.on('will-quit', () => { cancelFileOperations(); store?.stopAutoSync(); ssh?.closeAll(); local?.closeAll(); void sessionLogs.stopAll(); transfers?.suspend(); updates?.cancel() })

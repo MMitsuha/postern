@@ -8,6 +8,8 @@ import { app, dialog, type BrowserWindow } from 'electron'
 import { Client, Server, type SFTPWrapper } from 'ssh2'
 import { expect, it, vi } from 'vitest'
 import { registerSftp } from '../electron/sftp-ipc'
+import { registerRemoteSearch } from '../electron/remote-search'
+import type { RemoteSearchResult } from '../src/shared/remote-search'
 import type { SSHService } from '../electron/ssh'
 import { Transfers } from '../electron/transfers'
 import type { DirectoryJob, DirectoryReview } from '../src/shared/directory'
@@ -56,11 +58,11 @@ function fixture() {
       channel.on('CLOSE', (id, handle) => { listings.delete(handle.toString()); channel.status(id, 0) })
     }))
   })
-  return { server, reads, directories }
+  return { server, reads, directories, contents }
 }
 
 it('pairs, saves, reauthorizes, reviews and downloads via validated IPC and an actual SFTP connection', async () => {
-  const { server, reads, directories } = fixture()
+  const { server, reads, directories, contents } = fixture()
   const client = new Client()
   const root = await realpath(await mkdtemp(join(tmpdir(), 'postern-directory-ipc-')))
   const folder = join(root, 'work')
@@ -115,6 +117,18 @@ it('pairs, saves, reauthorizes, reviews and downloads via validated IPC and an a
     expect(await invoke('transfer-directory', selection)).toEqual({ names: ['notes', 'notes/current'], failed: [], cancelled: false })
     expect(await readFile(join(folder, 'notes', 'current'), 'utf8')).toBe('中文内容')
     expect(reads).toEqual(['/work/same', '/work/notes/current'])
+
+    registerRemoteSearch((name, schema, handler) => handlers.set(name, input => handler(schema.parse(input))), ssh)
+    const found = await invoke<RemoteSearchResult>('search-directory', {
+      sessionId, searchId: 'remote-text', path: '/work', filename: 'current', extension: '', content: '内容'
+    })
+    expect(found.skipped).toBe(1) // link
+    expect(found.files).toMatchObject([{ path: '/work/notes/current', lines: [{ line: 1, fragments: ['中文', ''] }] }])
+    const { path, revision } = found.files[0]
+    const reviewed = { sessionId, path, revision }
+    await expect(invoke('read-search-file', reviewed)).resolves.toMatchObject({ text: '中文内容', revision })
+    contents.set(path, Buffer.from('远端内容')) // same size, same attributes
+    await expect(invoke('read-search-file', reviewed)).rejects.toThrow(/已变化/)
   } finally {
     client.end()
     await new Promise<void>(resolve => server.close(() => resolve()))

@@ -131,6 +131,13 @@ try {
     await api.connect({ hostId: 'key-host', sessionId, cols: 80, rows: 24 })
     try {
       const expiry = await api.sendPreview({ sessionId, host: '127.0.0.1', port: 5173, protocol: 'http', minutes: 5 })
+      const projects = await api.loadProjects()
+      const {workspace} = await api.initialize()
+      const host = workspace.hosts.find(h => h.id === 'key-host')
+      await api.sendDeviceNote(sessionId, {kind:'file', path:'/srv/source.ts', line:123}, projects.workspaceId)
+      await api.saveProjects({...projects, items:[{ id:crypto.randomUUID(), name:'Shared Dev', snippetIds:['pwd'],
+        entries:[{hostId:host.id, username:host.username, address:host.address, sshPort:host.port, cwd:'/srv', ports:[]}]
+      }]})
       return { expiry, revision: (await api.syncStatus()).revision }
     } finally { await api.disconnect(sessionId) }
   })
@@ -141,6 +148,18 @@ try {
   const b = await desktop(profileB, false)
   assert.equal(await b.page.evaluate(async () => (await window.postern.initialize()).workspace.hosts.length), 0)
   await authenticate(b.page, endpoint, 'login')
+  const received = await b.page.evaluate(async () => {
+    const api = window.postern
+    const sessionId = crypto.randomUUID()
+    await api.connect({ hostId: 'key-host', sessionId, cols: 80, rows: 24 })
+    try {
+      const {workspaceId,items} = await api.loadProjects()
+      const notes = await api.deviceNotes(sessionId,workspaceId)
+      return [items[0].name,items[0].entries[0].cwd,notes[0].path,notes[0].line]
+    } finally { await api.disconnect(sessionId) }
+  })
+  assert.deepEqual(received,['Shared Dev','/srv','/srv/source.ts',123])
+  console.log('PASS: a second device reads the encrypted project and matching SSH file position')
   await b.page.getByRole('link', { name: '身份管理', exact: true }).click()
   await b.page.locator('.identity-index').getByRole('button', { name: /Test Key/ }).click()
   const linkedIdentityId = await b.page.evaluate(async () => {

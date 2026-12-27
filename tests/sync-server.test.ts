@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest'
 import { mkdtempSync, readFileSync, readdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { tmpdir } from 'node:os'
+import { request } from 'node:http'
 import { createCipheriv, createHash, createHmac, randomBytes, scryptSync } from 'node:crypto'
 import { DatabaseSync } from 'node:sqlite'
 import { SyncStore } from '../server/store'
@@ -57,6 +58,26 @@ describe('authenticated sync service', () => {
     token = await login('alice')
   })
   afterEach(async () => { await stop(); rmSync(directory, { recursive: true, force: true }) })
+
+  it('returns a readable 401 to revoked devices even when the pull body arrives after the headers', async () => {
+    await post('logout', {}, token)
+    let consumed = false
+    const status = await new Promise<number | undefined>((resolve, reject) => {
+      const query = request(url + '/v2/pull', { method:'POST',
+        headers: { 'Content-Type':'application/json', Authorization:'Bearer ' + token } }, response => {
+        response.on('end', () => resolve(response.statusCode))
+        response.resume()
+      })
+      query.on('error', reject)
+      service!.server.prependOnceListener('request', (incoming, response) => {
+        response.once('finish', () => { consumed = incoming.complete })
+        setImmediate(() => query.end('{"revision":1}'))
+      })
+      query.flushHeaders()
+    })
+    expect(status).toBe(401)
+    expect(consumed).toBe(true)
+  })
 
   it('rejects stale encrypted writes, plaintext downgrades and plaintext restores', async () => {
     await sync(null, document())

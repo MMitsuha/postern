@@ -1,7 +1,14 @@
 import ssh2 from 'ssh2'
 import { connect } from 'node:net'
-const { private: hostKey } = ssh2.utils.generateKeyPairSync('ed25519')
+import { fixtureHostKey } from '../../scripts/fixture-key.mjs'
+const hostKey = fixtureHostKey()
+// Only emulate the tmux operations exercised by the mobile client. Never
+// execute remote commands or access the developer's own tmux server.
+const mux = new Set()
+const clients = new Set()
 const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
+  clients.add(client)
+  client.on('close', () => clients.delete(client))
   client.on('error', () => {})
   client.on('authentication', ctx => {
     if (ctx.method === 'password' && ctx.username === 'tester' && ctx.password === 'fixture-only') ctx.accept()
@@ -34,7 +41,42 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
   })
   client.on('session', accept => {
     const session = accept()
+    let hasPty = false
     session.on('exec',(allow,deny,{command})=>{
+      if (process.env.TEST_TMUX && command.includes('tmux ')) {
+        const stream = allow()
+        stream.on('error', () => {})
+        const end = (code, error) => {
+          if (error) stream.stderr.write(error)
+          stream.exit(code)
+          stream.end()
+        }
+        if (process.env.TEST_TMUX === 'missing') return end(127, 'tmux: not found')
+        if (command === "tmux list-sessions -F '#{session_name}'" && !hasPty) {
+          if (!mux.size) return end(1, 'no server running on fixture')
+          stream.write([...mux, 'not supported', 'bad;name'].join('\n') + '\n')
+          return end(0)
+        }
+        const create = /^tmux new-session -d -s '([\w-]+)'$/.exec(command)
+        if (create && !hasPty && !mux.has(create[1])) {
+          mux.add(create[1])
+          return end(0)
+        }
+        const rename = /^tmux rename-session -t '=([\w-]+)' '([\w-]+)'$/.exec(command)
+        if (rename && !hasPty && mux.has(rename[1]) && !mux.has(rename[2])) {
+          mux.delete(rename[1])
+          mux.add(rename[2])
+          return end(0)
+        }
+        const enter = /^tmux attach-session -t '=([\w-]+)'$/.exec(command)
+        if (enter && hasPty && mux.has(enter[1])) {
+          stream.write('attached:' + enter[1])
+          // Keep this PTY open on EOF. It should receive CHANNEL_CLOSE.
+          stream.on('data', data => stream.write('tmux:' + data))
+          return
+        }
+        return end(1, 'invalid fixture operation')
+      }
       if(!command.includes('mosh-server') || !process.env.TEST_MOSH_PORT) return deny()
       const shell=allow()
       shell.write('MOSH CONNECT '+process.env.TEST_MOSH_PORT+' AAAAAAAAAAAAAAAAAAAAAA\n')
@@ -46,7 +88,11 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
       sftp.on('end', () => sftp.end())
       sftp.on('error', () => {})
       const files = new Map()
+      if (process.env.TEST_TMUX) files.set('/srv/work.txt', Buffer.from('SFTP\n示例\nline three'))
       const ok = id => sftp.status(id, 0)
+      sftp.on('REALPATH', (id, path) => path === '/var' || (process.env.TEST_TMUX && path === '/srv')
+        ? sftp.name(id, [{ filename: path + '/', longname: path + '/', attrs: { mode: 0o040700 } }])
+        : sftp.status(id, 2))
       let listed = false
       sftp.on('OPENDIR', (id, path) => path === '/var/' ? sftp.handle(id, Buffer.from(path)) : sftp.status(id, 2))
       sftp.on('READDIR', (id) => {
@@ -90,7 +136,7 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
       })
       sftp.on('REMOVE', (id, path) => { files.delete(path); ok(id) })
     })
-    session.on('pty', accept => accept?.())
+    session.on('pty', accept => { hasPty = true; accept?.() })
     session.on('window-change', accept => accept?.())
     session.on('shell', accept => {
       const shell = accept()
@@ -101,4 +147,7 @@ const server = new ssh2.Server({ hostKeys: [hostKey] }, client => {
 })
 server.listen(0, '127.0.0.1', () => console.log(server.address().port))
 process.stdin.resume()
+if (process.env.TEST_TMUX) process.stdin.on('data', command => {
+  if (command.toString().trim() === 'disconnect') for (const client of clients) client.end()
+})
 process.stdin.on('end', () => process.exit(0))

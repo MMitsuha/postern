@@ -7,10 +7,12 @@ import 'package:material_ui/material_ui.dart';
 import 'app_lock.dart';
 import 'connection.dart';
 import 'console.dart';
+import 'continuity.dart';
 import 'dialogs.dart';
 import 'hosts.dart';
 import 'identities.dart';
 import 'preview_session.dart';
+import 'projects.dart';
 import 'session_tools.dart';
 import 'shortcut_editor.dart';
 import 'shortcut_layout.dart';
@@ -65,6 +67,7 @@ class _HostsPageState extends State<HostsPage> {
   int active = 0;
   int pinned = 0;
   final _aliases = <List<Hop>, String>{};
+  final _projects = <List<Hop>, String>{};
   final _keyboards = <String, ShortcutPreferences>{};
   final _tabScroll = ScrollController();
   double? _barWidth;
@@ -201,6 +204,7 @@ class _HostsPageState extends State<HostsPage> {
       if (index < 0) return;
       sessions.removeAt(index);
       _aliases.remove(route);
+      _projects.remove(route);
       final removed = index + 1;
       if (pinned == removed) pinned = 0;
       if (pinned > removed) pinned--;
@@ -220,6 +224,7 @@ class _HostsPageState extends State<HostsPage> {
     PreviewSession.stopAll();
     sessions.clear();
     _aliases.clear();
+    _projects.clear();
     for (final keyboard in _keyboards.values) {
       keyboard.dispose();
     }
@@ -322,7 +327,11 @@ class _HostsPageState extends State<HostsPage> {
     }
   }
 
-  Future<void> login(Host host) async {
+  Future<void> login(Host host, {String? projectId}) async {
+    final account = vault.account;
+    final action = projectId != null && account != null
+        ? AccountAction(context, vault, account)
+        : null;
     final route = <Hop>[];
     try {
       for (final hop in vault.route(host)) {
@@ -336,6 +345,13 @@ class _HostsPageState extends State<HostsPage> {
           ),
         );
         if (auth == null) return;
+        if (projectId != null) {
+          action?.check();
+          if (account == null ||
+              savedHost(vault, account, hostRef(host)) == null) {
+            throw const SyncError('项目主机已变化，请重新选择。');
+          }
+        }
         route.add((host: hop, secret: auth.secret, privateKey: auth.keyText));
       }
     } on SyncError catch (e) {
@@ -344,6 +360,7 @@ class _HostsPageState extends State<HostsPage> {
     }
     if (!mounted) return;
     sessions.add(route);
+    if (projectId != null) _projects[route] = projectId;
     select(sessions.length);
   }
 
@@ -512,6 +529,21 @@ class _HostsPageState extends State<HostsPage> {
 
   Future<void> _workspaceAction(String action) async {
     switch (action) {
+      case 'projects':
+        final account = vault.account;
+        if (account == null) return;
+        final choice = await Navigator.push<ProjectChoice>(
+          context,
+          MaterialPageRoute(builder: (_) => ProjectsPage(vault, account)),
+        );
+        if (!mounted ||
+            choice == null ||
+            !choice.foreground.active ||
+            !identical(account, vault.account)) {
+          return;
+        }
+        final host = savedHost(vault, account, hostRef(choice.host));
+        if (host != null) await login(host, projectId: choice.projectId);
       case 'import':
         return import();
       case 'cache':
@@ -960,6 +992,7 @@ class _HostsPageState extends State<HostsPage> {
                                   active == index + 1 ||
                                   dual && pinned == index + 1,
                               alias: _aliases[route],
+                              initialProjectId: _projects[route],
                               shortcuts: _keyboard(route.last.host),
                               home: () => select(0),
                               close: () => closeSession(route),
@@ -1087,6 +1120,8 @@ class _HostsPageState extends State<HostsPage> {
           itemBuilder: (_) => [
             if (account != null)
               const PopupMenuItem(value: 'team', child: Text('团队工作区')),
+            if (account != null)
+              const PopupMenuItem(value: 'projects', child: Text('同步项目')),
             const PopupMenuItem(value: 'identities', child: Text('身份与密钥')),
             const PopupMenuItem(value: 'import', child: Text('导入加密备份')),
             const PopupMenuItem(value: 'cache', child: Text('清理传输缓存')),

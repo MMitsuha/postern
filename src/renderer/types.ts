@@ -11,6 +11,7 @@ export type Session = {
   shell?: import('../shared/shell').ShellStatus
   launch?: LaunchConfig
   projectPorts?: ProjectPort[]
+  projectSnippetIds?: string[]
   directoryPair?: DirectoryPair
   id: string
   route?: Host[]

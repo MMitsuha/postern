@@ -7,6 +7,7 @@ import {
   directoryPathSchema, maxDirectoryDepth, maxDirectoryEntries, maxVerifyFile, maxVerifyTotal,
   type DirectoryInfo, type DirectoryOptions, type DirectoryRow
 } from '../src/shared/directory'
+import { trashFolder } from '../src/shared/remote-trash'
 import { safeDownloadName } from './download-paths'
 import { checkLocalDirectory, downloadParts } from './sftp-local'
 import { remoteAction, remoteInfo } from './sftp-remote'
@@ -17,11 +18,12 @@ type Snapshot = DirectoryInfo & { revision: string; digest?: string }
 export type ComparedEntry = { local?: Snapshot; remote?: Snapshot }
 export type Comparison = { rows: DirectoryRow[]; entries: Map<string, ComparedEntry>; excluded: number }
 
-export async function assertRemoteDirectory(sftp: SFTPWrapper, path: string) {
+export async function assertRemoteDirectory(sftp: SFTPWrapper, path: string, check?: Check) {
   const parts = directoryPathSchema.parse(path).split('/').slice(1)
   if (parts.length > 64) throw new Error('远程目录层级过深。')
   let current = ''
   for (const name of parts) {
+    check?.()
     current += '/' + name
     if (!(await remoteInfo(sftp, current)).isDirectory()) throw new Error('远程路径包含符号链接或非目录。')
   }
@@ -80,7 +82,7 @@ export async function verifySnapshot(sftp: SFTPWrapper | null, path: string, exp
   }
 }
 
-async function* names(sftp: SFTPWrapper | null, path: string, check: Check) {
+export async function* directoryNames(sftp: SFTPWrapper | null, path: string, check: Check) {
   if (!sftp) {
     await checkLocalDirectory(path)
     for await (const entry of await opendir(path)) yield entry.name
@@ -147,7 +149,7 @@ export async function compareTree(sftp: SFTPWrapper, root: string, remoteRoot: s
     const left = join(root, parent), right = posix.join(remoteRoot, parent)
     async function collect(side: 'local' | 'remote') {
       const local = side === 'local'
-      for await (const name of names(local ? null : sftp, local ? left : right, check)) {
+      for await (const name of directoryNames(local ? null : sftp, local ? left : right, check)) {
         check()
         if (!validRemoteName(name) || name.length > 255 || /\p{Cc}/u.test(name) || all.get(name)?.[side]) {
           throw new Error('目录包含无效或重复的文件名。')
@@ -171,7 +173,8 @@ export async function compareTree(sftp: SFTPWrapper, root: string, remoteRoot: s
       if (rightPath.length > 4096 || leftPath.length > 32768 || (pathBytes += Buffer.byteLength(path)) > 4 * 1024 * 1024) {
         throw new Error('目录路径过长，请选择更小的子目录。')
       }
-      if (internal.test(name) || downloadParts.has(leftPath) || options.exclude.some(rule => matches(rule, name, path))) {
+      if (internal.test(name) || name.toLowerCase() === trashFolder || downloadParts.has(leftPath) ||
+          options.exclude.some(rule => matches(rule, name, path))) {
         result.excluded++
         continue
       }

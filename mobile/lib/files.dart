@@ -21,15 +21,19 @@ import 'package:material_ui/material_ui.dart';
 
 import 'connection.dart';
 import 'dialogs.dart';
+import 'sync_continuity.dart';
 
 const maxText = 1024 * 1024;
 bool validName(String s) =>
     s.isNotEmpty &&
+    !inRemoteTrash(s) &&
     s != '.' &&
     s != '..' &&
     !RegExp(r'[\\/\x00-\x1f\x7f]').hasMatch(s);
 String childPath(String parent, String name) {
-  if (!validName(name)) throw const FormatException('文件名无效');
+  if (inRemoteTrash(parent) || !validName(name)) {
+    throw const FormatException('文件名无效或位于回收站。');
+  }
   return parent == '/' ? '/$name' : '$parent/$name';
 }
 
@@ -38,6 +42,7 @@ Future<Uint8List> readFileBytes(
   String path,
   int limit,
 ) async {
+  if (inRemoteTrash(path)) throw const FormatException('不能直接打开回收站内容。');
   final attrs = await client.stat(path, followLink: false);
   if (!attrs.isFile || attrs.size == null || attrs.size! > limit) {
     throw FormatException('仅支持不超过 ${limit ~/ 1024 ~/ 1024} MiB 的普通文件。');
@@ -114,11 +119,65 @@ Future<void> replaceText(
   }
 }
 
+typedef SendLocation = Future<void> Function(
+  BuildContext context,
+  String path,
+  int line,
+);
+
+Future<void> openRemoteText(
+  BuildContext context,
+  SftpClient client,
+  String path, {
+  int? line,
+  SendLocation? sendLocation,
+  void Function()? check,
+  bool Function()? canSave,
+}) async {
+  check?.call();
+  final bytes = await readFileBytes(client, path, maxText);
+  if (!context.mounted || ModalRoute.isCurrentOf(context) != true) return;
+  check?.call();
+  if (bytes.contains(0)) throw const FormatException('仅支持 UTF-8 文本。');
+  final String original;
+  try {
+    original = utf8.decode(bytes);
+  } on FormatException {
+    throw const FormatException('仅支持 UTF-8 文本。');
+  }
+  await Navigator.push(
+    context,
+    MaterialPageRoute<void>(
+      builder: (_) => TextEditor(
+        path,
+        original,
+        (text) {
+          if (canSave?.call() == false) {
+            throw const FormatException('账号、主机或连接已变化，草稿仍在。');
+          }
+          return replaceText(client, path, bytes, text);
+        },
+        line: line,
+        sendLocation: sendLocation,
+      ),
+    ),
+  );
+}
+
 class RemoteFiles extends StatefulWidget {
   final Connection connection;
   final String host;
   final FlutterSecureStorage storage;
-  const RemoteFiles(this.connection, this.host, this.storage, {super.key});
+  final String initialPath;
+  final SendLocation? sendLocation;
+  const RemoteFiles(
+    this.connection,
+    this.host,
+    this.storage, {
+    this.initialPath = '.',
+    this.sendLocation,
+    super.key,
+  });
   @override
   State<RemoteFiles> createState() => _RemoteFilesState();
 }
@@ -159,7 +218,7 @@ class _RemoteFilesState extends State<RemoteFiles> {
   @override
   void initState() {
     super.initState();
-    run(() => load('.'));
+    run(() => load(widget.initialPath));
   }
 
   @override
@@ -196,12 +255,14 @@ class _RemoteFilesState extends State<RemoteFiles> {
   }
 
   Future<void> load(String target) async {
+    if (inRemoteTrash(target)) throw const FormatException('请通过桌面端恢复回收站中的文件。');
     final s = client ??= await widget.connection.sftp();
     if (!mounted) {
       await s.close();
       return;
     }
     final dir = await s.absolute(target);
+    if (inRemoteTrash(dir)) throw const FormatException('请通过桌面端恢复回收站中的文件。');
     final listing = await s.listdir(dir);
     listing.removeWhere((item) => !validName(item.filename));
     listing.sort(
@@ -256,19 +317,11 @@ class _RemoteFilesState extends State<RemoteFiles> {
         );
       });
     } else {
-      final bytes = await readFileBytes(s, target, maxText);
-      if (!mounted) return;
-      if (bytes.contains(0)) throw const FormatException('仅支持 UTF-8 文本。');
-      final original = utf8.decode(bytes);
-      await Navigator.push(
+      await openRemoteText(
         context,
-        MaterialPageRoute<void>(
-          builder: (_) => TextEditor(
-            target,
-            original,
-            (text) => replaceText(s, target, bytes, text),
-          ),
-        ),
+        s,
+        target,
+        sendLocation: widget.sendLocation,
       );
       if (mounted) await load(path);
     }
@@ -400,15 +453,52 @@ class _RemoteFilesState extends State<RemoteFiles> {
 class TextEditor extends StatefulWidget {
   final String path, text;
   final Future<void> Function(String) save;
-  const TextEditor(this.path, this.text, this.save, {super.key});
+  final int? line;
+  final SendLocation? sendLocation;
+  const TextEditor(
+    this.path,
+    this.text,
+    this.save, {
+    this.line,
+    this.sendLocation,
+    super.key,
+  });
   @override
   State<TextEditor> createState() => _TextEditorState();
 }
 
 class _TextEditorState extends State<TextEditor> {
+  static final _newline = RegExp(r'\r\n|\r|\n');
   late final field = TextEditingController(text: widget.text);
   bool busy = false;
   String error = '';
+  @override
+  void initState() {
+    super.initState();
+    final requested = widget.line;
+    if (requested == null) return;
+    var line = 1, offset = 0;
+    for (final match in _newline.allMatches(field.text)) {
+      if (line >= requested) break;
+      line++;
+      offset = match.end;
+    }
+    field.selection = TextSelection.collapsed(offset: offset);
+    if (line < requested) error = '文件不足 $requested 行，已定位到第 $line 行。';
+  }
+
+  Future<void> send() async {
+    final offset = max(field.selection.extentOffset, 0);
+    final line =
+        _newline.allMatches(field.text.substring(0, offset)).length + 1;
+    setState(() => busy = true);
+    try {
+      await widget.sendLocation!(context, widget.path, line);
+    } finally {
+      if (mounted) setState(() => busy = false);
+    }
+  }
+
   @override
   void dispose() {
     field.dispose();
@@ -446,6 +536,12 @@ class _TextEditorState extends State<TextEditor> {
     appBar: AppBar(
       title: Text(widget.path),
       actions: [
+        if (widget.sendLocation != null)
+          IconButton(
+            tooltip: '发送文件位置',
+            icon: const Icon(Icons.send_outlined),
+            onPressed: busy ? null : send,
+          ),
         TextButton(onPressed: busy ? null : save, child: const Text('保存')),
       ],
     ),
@@ -457,6 +553,7 @@ class _TextEditorState extends State<TextEditor> {
           Expanded(
             child: TextField(
               controller: field,
+              autofocus: widget.line != null,
               readOnly: busy,
               expands: true,
               maxLines: null,

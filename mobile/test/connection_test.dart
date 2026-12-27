@@ -16,8 +16,29 @@ import 'package:postern/transfer_cache.dart';
 import 'package:postern/identities.dart';
 import 'package:postern/assistant.dart';
 import 'package:postern/hosts.dart';
+import 'package:postern/sync_continuity.dart';
 
 void main() {
+  test(
+    'reserves trash for desktop recovery when browsing and receiving paths',
+    () {
+      expect(validName('.POSTERN-TRASH'), isFalse);
+      expect(validName('.postern-trash.old'), isTrue);
+      expect(
+        () => childPath('/dev/.postern-trash', 'x'),
+        throwsFormatException,
+      );
+      expect(validProjectDirectory('/dev/.postern-trash/old'), isFalse);
+      expect(
+        validDeviceItem({
+          'kind': 'file',
+          'path': '/.postern-trash/x',
+          'line': 1,
+        }),
+        isFalse,
+      );
+    },
+  );
   test('generated private key reimports and command suggestions exclude password prompts', () {
     final pair = keyData('', '', true);
     expect(

@@ -148,7 +148,7 @@ export class Store {
   syncStatus(): SyncStatus {
     const { endpoint, username, revision, lastSynced } = this.syncAccount
     return { endpoint, username, revision, lastSynced, loggedIn: !!this.syncToken,
-      ...(this.protocol === 2 && { protocol: 2, deviceName: this.deviceName }) }
+      ...(this.protocol === 2 && { protocol: 2, deviceName: this.deviceName, workspaceId: this.syncAccount.workspaceId }) }
   }
 
   startAutoSync(listener: (event: SyncEvent) => void) {

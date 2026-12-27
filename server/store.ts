@@ -12,6 +12,7 @@ import {
 import { mergeDocuments } from '../src/shared/sync-merge'
 import { documentLimit, syncRequestSchema } from '../src/shared/sync-protocol'
 import { Teams } from './teams'
+import { Projects } from './projects'
 import { Accounts, pageSize } from './accounts'
 import { AuditLog } from './audit'
 import { ServerKeyring } from './crypto'
@@ -73,6 +74,7 @@ function encodeDocument(document: SyncDocument) {
 
 export class SyncStore {
   readonly accounts: Accounts
+  readonly projects: Projects
   readonly audit: AuditLog
   readonly teams: Teams
   private readonly db: DatabaseSync
@@ -110,6 +112,7 @@ export class SyncStore {
       this.keyring.verifyKeyCheck(this.db)
       migrate(this.db)
       this.teams = new Teams(this.db)
+      this.projects = new Projects(this.db)
     } catch (error) {
       this.close()
       throw error

@@ -1,0 +1,22 @@
+.connection-diagnostics {
+  margin: 0;
+  padding: 0;
+  font-size: 13px;
+  font-variant-numeric: tabular-nums;
+}
+
+.connection-diagnostics li {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto minmax(78px, auto);
+  align-items: center;
+  gap: 12px;
+  padding: 10px 0;
+  color: var(--text-primary);
+}
+
+.connection-diagnostics li + li { border-top: 1px solid var(--border-subtle); }
+.connection-diagnostics li span:last-child { text-align: right; color: var(--text-secondary); }
+.connection-diagnostics li span:nth-child(2) { color: var(--text-muted); font-size: 12px; }
+.connection-diagnostics [data-status="done"] span:nth-child(2) { color: var(--success); }
+.connection-diagnostics [data-status="active"] span:nth-child(2) { color: var(--accent-text); }
+.connection-diagnostics [data-status="failed"] span:nth-child(2) { color: var(--danger); font-weight: 600; }

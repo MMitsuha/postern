@@ -1,6 +1,6 @@
-import { memo, Fragment, useEffect, useId, useMemo, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
+import { memo, Fragment, useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type MouseEvent, type ReactNode } from 'react'
 import {
-  ArrowDown, ArrowDownUp, ArrowUpRight, ChevronDown, Copy, CornerDownRight, FileInput, Folder, FolderInput,
+  ArrowDown, ArrowDownUp, ArrowUpRight, Bookmark, ChevronDown, Copy, CornerDownRight, FileInput, Folder, FolderInput,
   KeyRound, LayoutGrid, LayoutList, Pencil, Plus, Search, Star, Terminal, TerminalSquare, Trash2, X
 } from 'lucide-react'
 import { groupPaths } from '../../shared/groups'
@@ -11,14 +11,15 @@ import type { LocalProfile } from '../../shared/local-terminal'
 import { ContextMenu, type ContextMenuAnchor } from './ContextMenu'
 import { formatSshCommand, type CommandShell } from '../../shared/ssh-command'
 import { useListMotion } from '../motion'
+import { api, isDesktop } from '../api'
 import type { Notify } from '../types'
 import type { HostMenuAnchor } from './HostSidebar'
 import { HostBatchDialog, type HostBatchMode } from './HostBatchDialog'
+import { hostFilterKey, SavedHostFilters, type HostFilter } from './SavedHostFilters'
 import { Button, Empty, IconButton, Presence } from './ui'
 import './collection.css'
 
 type HostUsage = Record<string, { count: number; last: number }>
-type HostFilter = 'all' | 'favorites' | 'recent' | 'frequent'
 type HostView = 'table' | 'cards'
 const noUsage: HostUsage = {}
 const viewKey = 'postern.hosts.view'
@@ -83,9 +84,11 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
   const [sortByName, setSortByName] = useState(false)
   const [view, setView] = useState<HostView>(readView)
   const [editingGroup, setEditingGroup] = useState(false)
+  const [savedFilters, setSavedFilters] = useState<string>()
+  const filterOwner = useRef<string>(undefined)
+  const filterLookup = useRef(0)
   const groups = useMemo(() => new Set([...groupPaths(workspace), ...workspace.hosts.map(groupName)]), [workspace])
-  const activeGroup = groups.has(group) ? group : ''
-  const hosts = useMemo(() => visibleHosts(workspace.hosts, filter, activeGroup, query, sortByName, usage), [workspace.hosts, filter, activeGroup, query, sortByName, usage])
+  const hosts = useMemo(() => visibleHosts(workspace.hosts, filter, group, query, sortByName, usage), [workspace.hosts, filter, group, query, sortByName, usage])
   const [checked, setChecked] = useState(new Set<string>())
   const [batch, setBatch] = useState<{ mode: HostBatchMode; hosts: Host[] } | null>(null)
   const checkedHosts = useMemo(() => hosts.filter(host => checked.has(host.id)), [hosts, checked])
@@ -98,7 +101,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
   const [expandedId, setExpandedId] = useState<string | null>(null)
   const detailId = useId()
   const hasHosts = workspace.hosts.length > 0
-  const historyEmpty = (filter === 'recent' || filter === 'frequent') && !query.trim() && !activeGroup
+  const historyEmpty = (filter === 'recent' || filter === 'frequent') && !query.trim() && !group
   const cardGroups = useMemo(() => {
     const map = new Map<string, Host[]>()
     for (const host of hosts) {
@@ -113,6 +116,36 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
     setFilter(next)
     setSortByName(false)
     if (next === 'all') setGroup('')
+  }
+
+  function bindFilters(key: string, switched = false) {
+    if (switched || (filterOwner.current && filterOwner.current !== key)) {
+      filterLookup.current++
+      setSavedFilters(undefined)
+      switchFilter('all')
+      setQuery('')
+    }
+    filterOwner.current = key
+  }
+
+  useEffect(() => {
+    const off = api.onSyncEvent(event => bindFilters(hostFilterKey(event.status), event.type === 'switched'))
+    return () => { filterLookup.current++; off() }
+  }, [])
+
+  async function openFilters() {
+    const ticket = ++filterLookup.current
+    const before = filterOwner.current
+    let key: string
+    try { key = hostFilterKey(await api.syncStatus()) }
+    catch {
+      if (ticket !== filterLookup.current) return
+      if (isDesktop) return notify('无法确认当前工作区，请稍后重试。', 'error')
+      key = hostFilterKey()
+    }
+    if (ticket !== filterLookup.current || (filterOwner.current !== before && filterOwner.current !== key)) return
+    bindFilters(key)
+    setSavedFilters(key)
   }
 
   function switchView(next: HostView) {
@@ -314,7 +347,12 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
           {hasHosts && <Button variant="primary" onClick={add}><Plus size={15} />添加主机</Button>}
         </div>
       </header>
-      {editingGroup && update && <GroupEditor workspace={workspace} initial={activeGroup === '未分组' ? '' : activeGroup} update={update} close={() => setEditingGroup(false)} />}
+      {editingGroup && update && <GroupEditor workspace={workspace} initial={group === '未分组' || !groups.has(group) ? '' : group} update={update} close={() => setEditingGroup(false)} />}
+      {savedFilters && <SavedHostFilters key={savedFilters} storageKey={savedFilters} current={{ filter, group, query: query.trim(), sortByName }}
+        close={() => setSavedFilters(undefined)} apply={item => {
+          setFilter(item.filter); setGroup(item.group); setQuery(item.query); setSortByName(item.sortByName)
+          setSavedFilters(undefined)
+        }} />}
       <div className="host-inventory">
         {hasHosts && <div className="collection-tools">
           <div className="host-filters">
@@ -326,8 +364,9 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
           <div className="collection-query">
             <div className="collection-group-filter">
               <Folder size={13} aria-hidden="true" className="group-filter-icon" />
-              <select aria-label="按分组筛选" value={activeGroup} onChange={e => setGroup(e.target.value)}>
+              <select aria-label="按分组筛选" value={group} onChange={e => setGroup(e.target.value)}>
                 <option value="">所有分组</option>
+                {group && !groups.has(group) && <option value={group}>{group}（暂无主机）</option>}
                 {Array.from(groups, group => <option key={group} value={group}>{group}</option>)}
               </select>
               <ChevronDown size={13} aria-hidden="true" className="group-filter-chevron" />
@@ -337,6 +376,7 @@ export const Collection = memo(function Collection({ workspace, update, shell, s
               <input type="search" id="collection-search" aria-label="搜索工作区主机" placeholder="搜索名称、地址或标签" value={query} onChange={e => setQuery(e.target.value)} />
               <kbd aria-hidden="true">/</kbd>
             </div>
+            <IconButton label="已保存的筛选" aria-haspopup="dialog" onClick={() => void openFilters()}><Bookmark size={15} /></IconButton>
             <div className="view-toggle" role="group" aria-label="视图模式">
               <button type="button" aria-pressed={view === 'table'} aria-label="列表视图" title="列表视图" onClick={() => switchView('table')}><LayoutList size={15} /></button>
               <button type="button" aria-pressed={view === 'cards'} aria-label="卡片视图" title="卡片视图" onClick={() => switchView('cards')}><LayoutGrid size={15} /></button>

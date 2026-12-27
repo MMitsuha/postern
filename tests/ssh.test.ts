@@ -1,5 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest'
-import { Server, utils, type Client, type Connection } from 'ssh2'
+import { Server, type Client, type Connection } from 'ssh2'
+import { generateKey } from '../electron/keys'
 import { createServer, connect, type AddressInfo, type Server as NetServer, type Socket } from 'node:net'
 import { SSHService } from '../electron/ssh'
 import { startSocksProxy } from '../electron/socks'
@@ -15,7 +16,7 @@ let remoteForwardCancels = 0
 let shellRequests = 0
 const environmentRequests=new Map<string,string>()
 beforeAll(async () => {
-  const key = utils.generateKeyPairSync('ed25519')
+  const key = await generateKey({type: 'ed25519'})
   echo = createServer(socket => socket.pipe(socket))
   await new Promise<void>(resolve => echo.listen(0, '127.0.0.1', resolve))
   echoPort = (echo.address() as AddressInfo).port
@@ -91,8 +92,35 @@ function harness(confirm: () => Promise<boolean> = async () => true) {
   const input = { sessionId: crypto.randomUUID(), hostId: 'local', password: 'test-password', cols: 100, rows: 30 }
   return { service, store, events, input }
 }
+
+function diagnostics(events: SessionEvent[]) {
+  const traces = events.filter(event => event.type === 'diagnostics')
+  return traces.at(-1)?.stages ?? []
+}
+
+it('reports actual stages before releasing the owner, drops credentials and starts fresh on reconnect', async () => {
+  const { service, input, events, store } = harness()
+  try {
+    await expect(service.connect({ ...input, password: 'private-wrong' })).rejects.toThrow('身份验证失败')
+    expect(diagnostics(events).at(-1)).toMatchObject({ phase: 'authenticate', state: 'failed' })
+    const error = events.findIndex(event => event.type === 'error')
+    expect(events[error - 1].type).toBe('diagnostics')
+    const retry = events.length
+    await service.connect(input)
+    expect(events[retry]).toMatchObject({ type: 'diagnostics', stages: [{ phase: 'prepare', state: 'active' }] })
+    expect(diagnostics(events).map(stage => stage.phase)).toEqual(['prepare', 'connect', 'verify', 'authenticate', 'terminal'])
+    expect(diagnostics(events).every(stage => stage.state === 'done' && stage.durationMs >= 0)).toBe(true)
+    service.disconnect(input.sessionId)
+    store.knownHosts[`[127.0.0.1]:${port}`] = 'SHA256:private-bad-pin'
+    await expect(service.connect(input)).rejects.toThrow('指纹')
+    expect(diagnostics(events).at(-1)).toMatchObject({ phase: 'verify', state: 'failed' })
+    expect(JSON.stringify(events.filter(event => event.type === 'diagnostics')))
+      .not.toMatch(/private-|test-password|tester|127\.0\.0\.1|Local fixture|SHA256/)
+  } finally { service.closeAll() }
+})
+
 it.each(['http','socks5'] as const)('uses the %s proxy for an actual SSH session and its SFTP channel', async kind=>{
-  const {service,store,input}=harness()
+  const {service,store,input,events}=harness()
   let routed=false
   const proxy=createServer(socket=>{
     socket.on('error',()=>{})
@@ -113,6 +141,7 @@ it.each(['http','socks5'] as const)('uses the %s proxy for an actual SSH session
   try {
     await service.connect(input)
     expect(routed).toBe(true)
+    expect(diagnostics(events)[1]).toMatchObject({ phase: kind, state: 'done' })
     expect((await service.listFiles(input.sessionId,'/'))[0].name).toBe('fixture.txt')
   } finally {service.closeAll();proxy.close()}
 })
@@ -342,11 +371,13 @@ describe('real SSH transport against a loopback server', () => {
     } finally { service.closeAll() }
   })
   it('uses SFTP and forwarding without requesting an interactive shell', async () => {
-    const { service, input, store } = harness()
+    const { service, input, store, events } = harness()
     const before = shellRequests
     store.workspace.hosts[0].startupCommand = 'pwd'
     try {
       await service.connect({ ...input, transportOnly: true })
+      expect(diagnostics(events).map(stage => stage.phase)).toEqual(['prepare', 'connect', 'verify', 'authenticate'])
+      expect(diagnostics(events).at(-1)?.state).toBe('done')
       expect(await service.listFiles(input.sessionId, '/')).toMatchObject([{ name: 'fixture.txt' }])
       const tunnel = await service.startForward({ kind: 'local', sessionId: input.sessionId, localPort: await freePort(), remoteHost: '127.0.0.1', remotePort: echoPort })
       service.stopForward(tunnel.id)
@@ -481,12 +512,14 @@ describe('real SSH transport against a loopback server', () => {
       const pending = service.connect({ ...input, password: 'test-password' })
       await until(() => events.some(event => event.type === 'prompt'))
       const prompt = events.find(event => event.type === 'prompt')
+      expect(diagnostics(events).at(-1)).toMatchObject({ phase: 'authenticate', state: 'active' })
       if (prompt?.type !== 'prompt') throw new Error('prompt event missing')
       expect(prompt.prompts.map(item => item.prompt)).toEqual(['Password: ', 'Verification code: '])
       expect(prompt.prompts.map(item => item.echo)).toEqual([false, true])
       expect(() => service.answerPrompt(input.sessionId, 'stale-request', [])).toThrow('已失效')
       service.answerPrompt(input.sessionId, prompt.requestId, ['test-password', '123456'])
       await pending
+      expect(JSON.stringify(events.filter(event => event.type === 'diagnostics'))).not.toMatch(/Verification code|"123456"|test-password|mfa/)
       await until(() => events.some(event => event.type === 'ready'))
       expect(events.some(event => event.type === 'prompt-end' && event.requestId === prompt.requestId)).toBe(true)
       service.write(input.sessionId, 'after-mfa\r')
@@ -513,6 +546,9 @@ describe('real SSH transport against a loopback server', () => {
       await until(() => events.some(event => event.type === 'ready'))
       expect(service.activeCount).toBe(1)
       service.write(input.sessionId, 'via-jump\r')
+      expect(diagnostics(events).filter(stage => stage.gateway === 1).map(stage => stage.phase))
+        .toEqual(['connect', 'verify', 'authenticate', 'forward'])
+      expect(diagnostics(events).at(-1)).toMatchObject({ phase: 'terminal', state: 'done' })
       await until(() => events.some(event => event.type === 'data' && event.data?.includes('echo:via-jump')))
       expect((service as unknown as { sessions: Map<string, { hops: Client[] }> }).sessions.get(input.sessionId)!.hops).toHaveLength(1)
       const created = [...clients].filter(client => !baselineClients.has(client))

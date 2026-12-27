@@ -5,7 +5,8 @@ import { mkdtemp, mkdir, readFile, writeFile } from 'node:fs/promises'
 import { resolve } from 'node:path'
 import assert from 'node:assert/strict'
 
-const { Server, utils } = ssh2
+import { fixtureHostKey } from './fixture-key.mjs'
+const { Server } = ssh2
 
 await mkdir('artifacts', { recursive: true })
 const profile = await mkdtemp(resolve('artifacts/smoke-'))
@@ -16,8 +17,7 @@ await writeFile(uploadFile, 'SFTP upload from Postern · 文件传输')
 const remoteFiles = new Map([['/readme.txt', Buffer.from('SFTP download from Postern · 文件传输')]])
 const clients = new Set()
 let terminalInput = ''
-const pair = utils.generateKeyPairSync('ed25519')
-const ssh = new Server({ hostKeys: [pair.private] }, client => {
+const ssh = new Server({ hostKeys: [fixtureHostKey()] }, client => {
   clients.add(client); client.on('close', () => clients.delete(client)); client.on('error', () => {})
   client.on('authentication', ctx => ctx.method === 'password' && ctx.username === 'tester' && ctx.password === 'smoke-login-secret' ? ctx.accept() : ctx.reject())
   client.on('ready', () => client.on('session', accept => {

@@ -41,15 +41,19 @@ export function sealSyncPayload(document: unknown, key: Buffer): string {
   return Buffer.concat([iv, contents, cipher.final(), cipher.getAuthTag()]).toString('base64')
 }
 
+export function openSyncPayload(box: string, key: Buffer): unknown {
+  const data = Buffer.from(box, 'base64')
+  const decipher = createDecipheriv('aes-256-gcm', key, data.subarray(0, 12))
+  decipher.setAAD(syncContext)
+  decipher.setAuthTag(data.subarray(-16))
+  const plaintext = Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()])
+  return JSON.parse(plaintext.toString('utf8'))
+}
+
 export function openWorkspace(document: SyncDocument, key: string): SyncDocument {
   if (!document.vault) throw new Error('服务器未返回加密的工作区，已停止同步。')
-  const data = Buffer.from(document.vault, 'base64')
   try {
-    const decipher = createDecipheriv('aes-256-gcm', Buffer.from(key, 'hex'), data.subarray(0, 12))
-    decipher.setAAD(syncContext)
-    decipher.setAuthTag(data.subarray(-16))
-    const plaintext = Buffer.concat([decipher.update(data.subarray(12, -16)), decipher.final()])
-    const result = syncDocumentSchema.parse(JSON.parse(plaintext.toString('utf8')))
+    const result = syncDocumentSchema.parse(openSyncPayload(document.vault, Buffer.from(key, 'hex')))
     if (!result.vault) return result
   } catch { /* Do not expose decrypted values or parser diagnostics. */ }
   throw new Error('同步口令错误，或加密的工作区已损坏。')

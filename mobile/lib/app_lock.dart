@@ -8,6 +8,16 @@ import 'dialogs.dart';
 import 'preview_session.dart';
 import 'team.dart';
 
+// Each user action on a long-lived page gets its own foreground lifetime.
+class ForegroundAction {
+  final AppLockState? _lock;
+  final int _generation = PreviewSession.generation;
+  ForegroundAction(BuildContext context) : _lock = AppLock.of(context);
+
+  bool get active =>
+      _lock?.locked != true && _generation == PreviewSession.generation;
+}
+
 class AppLock extends StatefulWidget {
   final Widget child;
   final FlutterSecureStorage storage;
