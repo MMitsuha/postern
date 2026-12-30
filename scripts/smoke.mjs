@@ -8,6 +8,55 @@ import assert from 'node:assert/strict'
 import { fixtureHostKey } from './fixture-key.mjs'
 const { Server } = ssh2
 
+// Composite solid backgrounds, including translucent selected rows, before checking text.
+async function assertReadable(page, ...selectors) {
+  const samples = await page.evaluate(targets => {
+    const canvas = document.createElement('canvas')
+    canvas.width = canvas.height = 1
+    const ctx = canvas.getContext('2d', { willReadFrequently: true })
+    function paint(color) {
+      ctx.fillStyle = color
+      ctx.fillRect(0, 0, 1, 1)
+    }
+    function luminance() {
+      const [r, g, b] = Array.from(ctx.getImageData(0, 0, 1, 1).data, channel => {
+        const value = channel / 255
+        return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4
+      })
+      return 0.2126 * r + 0.7152 * g + 0.0722 * b
+    }
+    return targets.map(target => {
+      const [selector, pseudo] = target.split('::')
+      const element = document.querySelector(selector)
+      if (!element) throw new Error('Missing text sample: ' + target)
+      const style = getComputedStyle(element, pseudo ? '::' + pseudo : null)
+      const layers = []
+      for (let node = element; node; node = node.parentElement) layers.unshift(getComputedStyle(node).backgroundColor)
+      paint('white')
+      layers.forEach(paint)
+      const bg = luminance()
+      ctx.globalAlpha = Number(style.opacity)
+      paint(style.color)
+      ctx.globalAlpha = 1
+      const fg = luminance()
+      const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05)
+      return { target, ratio, size: parseFloat(style.fontSize) }
+    })
+  }, selectors)
+  for (const { target, ratio, size } of samples) {
+    assert.ok(size >= 11, `${target} is only ${size}px`)
+    assert.ok(ratio >= 4.5, `${target} has text contrast ${ratio.toFixed(2)}:1`)
+  }
+}
+
+async function assertKeyboardOutline(locator) {
+  const visible = await locator.evaluate(element => {
+    const style = getComputedStyle(element)
+    return style.outlineStyle !== 'none' && Math.round(parseFloat(style.outlineWidth) * devicePixelRatio) >= Math.floor(2 * devicePixelRatio)
+  })
+  assert.ok(visible, 'Keyboard navigation needs a visible 2px focus outline')
+}
+
 await mkdir('artifacts', { recursive: true })
 const profile = await mkdtemp(resolve('artifacts/smoke-'))
 const backupFile = resolve(profile, 'workspace.postern')
@@ -221,9 +270,29 @@ try {
   await nav.getByRole('link', { name: '主机', exact: true }).click()
   assert.equal(await workspaceSearch.inputValue(), 'retain-filter')
   await workspaceSearch.fill('')
-  await page.emulateMedia({ colorScheme: 'dark' })
-  await page.screenshot({ path: 'artifacts/hosts-dark.png', scale: 'css', animations: 'disabled' })
-  await page.emulateMedia({ colorScheme: null })
+  for (const colorScheme of ['light', 'dark']) {
+    await page.emulateMedia({ colorScheme, reducedMotion: 'reduce' })
+    await assertReadable(page, '.sidebar-search input::placeholder', '.collection-search input::placeholder',
+      '.sidebar-search kbd', '.palette-trigger kbd', '.host-group-count', '.tree-host.selected strong', '.tree-host.selected small')
+    await page.screenshot({ path: `artifacts/hosts-${colorScheme}.png`, scale: 'css', animations: 'disabled' })
+    await hostButton.press('Shift+F10')
+    await hostMenu.waitFor()
+    await assertKeyboardOutline(hostMenu.locator(':focus-visible'))
+    await page.keyboard.press('End')
+    await assertKeyboardOutline(hostMenu.locator('.danger:focus-visible'))
+    await assertReadable(page, '.context-menu-item.danger:focus-visible')
+    await page.keyboard.press('Escape')
+    await hostMenu.waitFor({ state: 'hidden' })
+    await titlebar.getByRole('button', { name: /^命令面板/ }).click()
+    const search = page.getByLabel('搜索命令', { exact: true })
+    await assertReadable(page, '.palette-search input::placeholder')
+    await search.fill('Smoke host')
+    await assertKeyboardOutline(page.locator('.palette-item[aria-selected="true"]'))
+    await assertReadable(page, '.palette-item.selected small')
+    await search.press('Escape')
+  }
+  await page.emulateMedia({ colorScheme: null, reducedMotion: null })
+  console.log('PASS: workspace text size, contrast and keyboard outlines in light and dark themes')
   console.log('PASS: the populated workspace retains the host filter across navigation')
   await hostRow.click({ button: 'right' })
   await hostMenu.waitFor()
@@ -377,6 +446,7 @@ try {
   await page.getByText('upload-fixture.txt 已上传', { exact: true }).waitFor()
   assert.equal(remoteFiles.get('/upload-fixture.txt').toString(), await readFile(uploadFile, 'utf8'))
   await page.getByRole('button', { name: 'upload-fixture.txt', exact: true }).waitFor()
+  await assertReadable(page, '.file-compact-meta', '.transfer-percent')
   await page.screenshot({ path: 'artifacts/sftp.png', scale: 'css', animations: 'disabled' })
   await app.evaluate(({ dialog }, file) => {
     dialog.showSaveDialog = async () => ({ canceled: false, filePath: file })

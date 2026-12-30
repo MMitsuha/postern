@@ -211,7 +211,7 @@ export function FilePane({ local, label, path, files, selected, setSelected, bus
       </div>
       <div className="file-status">
         <span>{filtered.length} 个项目</span>
-        {!showHidden && hiddenCount > 0 && <span className="file-status-muted">已隐藏 {hiddenCount} 个点文件</span>}
+        {!showHidden && hiddenCount > 0 && <span>已隐藏 {hiddenCount} 个点文件</span>}
         {selected.length > 0 && selected.length <= maxFileSelection && <span className="file-status-accent">已选择 {selected.length} 项</span>}
         {selected.length > maxFileSelection && <span className="form-error">单次最多 {maxFileSelection} 项</span>}
         {terminal && !busy && !!filtered.length && <span className="file-status-drag"><MousePointer2 size={12} />拖到原终端标签可插入路径</span>}

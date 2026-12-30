@@ -13,11 +13,11 @@
 
   --text-primary: #111827;
   --text-secondary: #334155;
-  --text-muted: #64748b;
+  --text-muted: #59697e;
 
   --accent: #0f766e;
-  --accent-hover: #0d9488;
-  --accent-text: #0f766e;
+  --accent-hover: #042f2e;
+  --accent-text: #115e59;
   --accent-soft: rgba(15, 118, 110, 0.10);
   --accent-border: rgba(15, 118, 110, 0.35);
 
@@ -25,13 +25,13 @@
   --primary-hover: #115e59;
   --primary-fg: #ffffff;
 
-  --success: #15803d;
+  --success: #166534;
   --success-soft: rgba(21, 128, 61, 0.11);
   --success-border: rgba(21, 128, 61, 0.30);
-  --warning: #b45309;
+  --warning: #92400e;
   --warning-soft: rgba(180, 83, 9, 0.11);
   --warning-border: rgba(180, 83, 9, 0.32);
-  --danger: #dc2626;
+  --danger: #b91c1c;
   --danger-soft: #fef2f2;
   --danger-border: rgba(220, 38, 38, 0.38);
 
@@ -66,10 +66,10 @@
 
     --text-primary: #f0f4fc;
     --text-secondary: #c2cbe0;
-    --text-muted: #8592ad;
+    --text-muted: #909eb8;
 
     --accent: #14b8a6;
-    --accent-hover: #2dd4bf;
+    --accent-hover: #99f6e4;
     --accent-text: #2dd4bf;
     --accent-soft: rgba(20, 184, 166, 0.14);
     --accent-border: rgba(45, 212, 191, 0.36);
@@ -272,7 +272,6 @@ time,
   border-radius: var(--radius-md);
   background: var(--accent-soft);
   border: 1px solid var(--accent-border);
-  border-left: 3px solid var(--accent);
   color: var(--text-primary);
   font-size: 0.9rem;
   font-weight: 500;
@@ -414,7 +413,7 @@ button.danger-outline {
 button.danger-outline:hover {
   background: var(--danger);
   border-color: var(--danger);
-  color: #ffffff;
+  color: var(--primary-fg);
 }
 
 .subaction {
@@ -534,6 +533,11 @@ button.danger-outline:hover {
   background: var(--accent-soft);
   color: var(--accent-text);
   font-weight: 600;
+}
+
+.tabs a[aria-current]:hover,
+.scope-tabs a[aria-current]:hover {
+  color: var(--accent-hover);
 }
 
 .audit-list,
@@ -751,9 +755,7 @@ details[open] > summary {
 }
 
 .danger button:hover {
-  background: var(--danger);
   border-color: var(--danger);
-  color: #ffffff;
 }
 
 /* Responsive Breakpoints */

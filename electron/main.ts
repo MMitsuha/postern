@@ -65,6 +65,7 @@ const appIcon = app.isPackaged ? join(process.resourcesPath, 'icon.png') : join(
 let lock: DeviceLock
 let win: BrowserWindow | null = null
 const windows=new Set<BrowserWindow>()
+const normalContentSizes = new WeakMap<BrowserWindow, { width: number; height: number }>()
 const draftWindows = new Set<BrowserWindow>()
 const owners=new Map<string,BrowserWindow>()
 const caller=new AsyncLocalStorage<BrowserWindow>()
@@ -398,7 +399,7 @@ function saveWindowState(): void {
   const path = join(app.getPath('userData'), 'window-state.json')
   const temporary = path + '.' + randomUUID() + '.tmp'
   try {
-    const state = { ...win.getNormalBounds(), maximized: win.isMaximized() }
+    const state = { ...win.getNormalBounds(), ...normalContentSizes.get(win), maximized: win.isMaximized() }
     writeFileSync(temporary, JSON.stringify(state), { flag: 'wx', mode: 0o600 })
     renameSync(temporary, path)
   } catch (error) {
@@ -745,6 +746,25 @@ function createWindow(state: WindowState): void {
     ...(isMac ? { titleBarStyle: 'hiddenInset' as const, trafficLightPosition: { x: 15, y: 16 } } : { frame: false }),
     webPreferences: { preload: join(__dirname, '../preload/preload.js'), contextIsolation: true, nodeIntegration: false, sandbox: true, webSecurity: true }
   })
+  if (process.platform === 'win32') {
+    // At fractional DPI, rounding the frameless window's outer bounds on every
+    // restart grows the viewport. Keep its last normal client size across maximize.
+    target.setContentSize(state.width, state.height)
+    // The native resize can itself round by one DIP. Correct that once before
+    // showing the window, without fighting larger OS size constraints.
+    const [width, height] = target.getContentSize()
+    const dx = state.width - width, dy = state.height - height
+    if ((dx || dy) && Math.abs(dx) <= 1 && Math.abs(dy) <= 1) {
+      target.setContentSize(state.width + dx, state.height + dy)
+    }
+    const rememberSize = () => {
+      if (!target.isNormal()) return
+      const [width, height] = target.getContentSize()
+      normalContentSizes.set(target, { width, height })
+    }
+    rememberSize()
+    target.on('resize', rememberSize)
+  }
   windows.add(target)
   win=target
   if(first)lock.lock()

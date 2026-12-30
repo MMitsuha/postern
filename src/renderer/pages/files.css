@@ -367,7 +367,7 @@
   border-radius: var(--radius-xs);
   background: var(--accent-soft);
   color: var(--accent-text);
-  font-size: 10px;
+  font-size: 11px;
   font-weight: 550;
   flex: none;
 }
@@ -378,7 +378,7 @@
   gap: 2px 10px;
   margin: 3px 0 0 23px;
   color: var(--text-muted);
-  font-size: 10.5px;
+  font-size: 11px;
   line-height: 1.4;
 }
 
@@ -393,10 +393,6 @@
   color: var(--text-muted);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
-}
-
-.file-status-muted {
-  color: var(--text-faint);
 }
 
 .file-status-accent {
@@ -535,7 +531,7 @@
   padding: 12px 10px 24px 8px;
   border-right: 1px solid var(--border-subtle);
   background: var(--bg-rail);
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 13px;
   line-height: 1.6;
@@ -814,7 +810,7 @@
   background: var(--bg-elevated);
   color: var(--text-secondary);
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 11px;
   text-align: center;
   font-variant-numeric: tabular-nums;
 }

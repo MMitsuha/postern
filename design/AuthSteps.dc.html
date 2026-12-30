@@ -10,8 +10,12 @@
 <helmet>
 <link rel="stylesheet" href="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/styles.css">
 <script src="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/_ds_bundle.js"></script>
+<style>
+.auth-steps .btn-primary{color:var(--color-accent-700)}
+.auth-steps .text-muted,.auth-steps .input::placeholder{color:var(--color-neutral-700)}
+</style>
 </helmet>
-<div style="display:flex;flex-direction:column;width:100%">
+<div class="auth-steps" style="display:flex;flex-direction:column;width:100%">
 <sc-if value="{{ s0 }}" hint-placeholder-val="{{ true }}">
 <div style="display:flex;flex-direction:column;gap:var(--space-4)">
 <div>

@@ -1019,16 +1019,20 @@ try {
   await palette.waitFor({ state: 'detached' })
   console.log('PASS: command palette opens from the native keyboard shortcut')
 
+  const windowSize = () => app.evaluate(({ BrowserWindow }) => {
+    const window = BrowserWindow.getAllWindows()[0]
+    const { width, height } = window.getBounds()
+    return { width, height, content: window.getContentSize() }
+  })
   await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setBounds({ x: 80, y: 80, width: 1100, height: 760 }))
   await page.waitForTimeout(700)
+  const beforeRestart = await windowSize()
   await app.close(); app = undefined
   const windowState = JSON.parse(await readFile(windowStateFile, 'utf8'))
-  assert.equal(windowState.width, 1100)
-  assert.equal(windowState.height, 760)
+  const expected = process.platform === 'win32' ? beforeRestart.content : [1100, 760]
+  assert.deepEqual([windowState.width, windowState.height], expected)
   page = await launch()
-  const bounds = await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].getBounds())
-  assert.equal(bounds.width, 1100)
-  assert.equal(bounds.height, 760)
+  assert.deepEqual(await windowSize(), beforeRestart, 'Outer and client sizes must both survive a restart')
   console.log('PASS: window size is persisted and restored after restart')
 
   await connectHost('Jump host')
@@ -1115,8 +1119,8 @@ try {
   console.log('PASS: nested four-pane split resized an independent branch and preserved live SSH sessions')
   await app.close(); app = undefined
   const savedBounds = JSON.parse(await readFile(windowStateFile, 'utf8'))
-  assert.equal(savedBounds.width, bounds.width)
-  assert.equal(savedBounds.height, bounds.height)
+  assert.equal(savedBounds.width, windowState.width)
+  assert.equal(savedBounds.height, windowState.height)
   await until(() => clients.size === 0)
   page = await launch(true)
   assert.equal(await page.locator('.terminals.split[data-direction="rows"] .restored-pane:visible').count(), 4)

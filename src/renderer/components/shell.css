@@ -163,14 +163,8 @@
   font-size: 12.5px;
 }
 
-.sidebar-search input::placeholder {
-  color: var(--text-faint);
-}
-
 .sidebar-search kbd {
   padding: 0 5px;
-  font-size: 10.5px;
-  color: var(--text-faint);
 }
 
 .sidebar-search .sidebar-search-clear {
@@ -246,7 +240,7 @@
 
 .host-group-count {
   margin-left: auto;
-  color: var(--text-faint);
+  color: var(--text-muted);
   font-family: var(--font-mono);
   font-size: 11px;
   font-weight: 500;
@@ -293,13 +287,8 @@
 
 .tree-host.selected {
   background: var(--bg-active);
-}
-
-.tree-host.selected::before {
-  left: -7px;
-  width: 3px;
-  border-radius: var(--radius-pill);
-  background: var(--accent);
+  outline: 1px solid var(--accent-border);
+  outline-offset: -1px;
 }
 
 .tree-host-main {
@@ -357,6 +346,7 @@
 
 .tree-host.selected .tree-host-copy strong {
   color: var(--accent-text);
+  font-weight: 650;
 }
 
 .tree-host-marks {

@@ -6,7 +6,7 @@ import type { IncomingMessage, OutgoingHttpHeaders, ServerResponse } from 'node:
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { afterEach, beforeAll, describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it } from 'vitest'
 import { pageSize, type Actor } from '../server/accounts'
 import type { AuditRow } from '../server/audit'
 import { createLogger, loadServerConfig, readSyncEnv, resolveServerConfig } from '../server/config'
@@ -20,7 +20,6 @@ import { createWorkspace } from '../src/shared/defaults'
 import type { SyncDocument } from '../src/shared/sync'
 
 const PASSWORD = 'vault-verifier-password-123'
-const CLI_BUNDLE = resolve('.cache/sync-server/sync.mjs')
 const tempDirs: string[] = []
 
 function makeTempDir(prefix = 'postern-vault-test-'): string {
@@ -993,14 +992,7 @@ describe('transport & notifications (server/http.ts, server/notifications.ts)', 
   })
 })
 
-describe('views & built CLI (server/views.ts, .cache/sync-server/sync.mjs)', () => {
-  beforeAll(async () => {
-    if (!existsSync(CLI_BUNDLE)) {
-      const { build } = await import('vite')
-      await build({ configFile: resolve('vite.sync.config.mts'), logLevel: 'silent' })
-    }
-  })
-
+describe('views & built CLI', () => {
   it('warns about HTTP before sign-in and respects the registration policy', () => {
     const login = signInView(false, true, 'csrf', { secure: false })
     expect(login).toMatch(/明文传输[\s\S]*name="password"/)
@@ -1112,12 +1104,17 @@ describe('views & built CLI (server/views.ts, .cache/sync-server/sync.mjs)', () 
   })
 
   it('runs the built CLI end-to-end (status, create-admin, create-user, list-users, reset-password, prune, backup)', async () => {
-    expect(existsSync(CLI_BUNDLE)).toBe(true)
+    // Exercise this checkout without relying on or overwriting a local sync:build.
+    const { build } = await import('vite')
+    const outDir = makeTempDir('postern-cli-build-')
+    await build({ configFile: resolve('vite.sync.config.mts'), build: { outDir }, logLevel: 'silent' })
+    const cli = join(outDir, 'sync.mjs')
+    expect(existsSync(cli)).toBe(true)
     const dir = makeTempDir('postern-cli-e2e-')
     const backupFile = join(makeTempDir('postern-cli-backup-'), 'snapshot.sqlite')
 
     function runCli(args: string[], extraEnv: Record<string, string> = {}) {
-      return spawnSync(process.execPath, [CLI_BUNDLE, ...args], {
+      return spawnSync(process.execPath, [cli, ...args], {
         encoding: 'utf8',
         env: {
           ...process.env,

@@ -11,9 +11,17 @@
 <link rel="stylesheet" href="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/styles.css">
 <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&display=swap">
 <script src="_ds/classical-611a6fb9-23d3-49ac-b2ae-e615d5f15e23/_ds_bundle.js"></script>
-<style>body{margin:0;background:var(--color-bg)}a{color:var(--color-accent)}a:hover{color:var(--color-accent-600)}</style>
+<style>
+body{margin:0;background:var(--color-bg)}
+.postern-app a,.postern-app .btn-primary,.postern-app .btn-ghost,.postern-app .tag-outline{color:var(--color-accent-700)}
+.postern-app a:hover{color:var(--color-accent-800)}
+.postern-app .text-muted,.postern-app .card-meta{color:var(--color-neutral-700)}
+.postern-app .card-kicker{font-size:11px;color:var(--color-accent-700)}
+.postern-app .heading-row{display:flex;align-items:baseline;flex-wrap:wrap;gap:4px 14px}
+.postern-app .heading-meta{font-size:12.5px;color:var(--color-accent-700);font-variant-numeric:tabular-nums}
+</style>
 </helmet>
-<div style="height:{{ frameH }};width:100%;display:flex;flex-direction:column;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);overflow:hidden;position:relative">
+<div class="postern-app" style="height:{{ frameH }};width:100%;display:flex;flex-direction:column;background:var(--color-bg);color:var(--color-text);font-family:var(--font-body);overflow:hidden;position:relative">
 
 <sc-if value="{{ isAuth }}" hint-placeholder-val="{{ true }}">
 <div style="height:38px;flex:none;display:flex;align-items:center;justify-content:space-between;padding:0 16px;border-bottom:1px solid var(--color-divider)">
@@ -28,7 +36,7 @@
 <sc-if value="{{ siCard }}" hint-placeholder-val="{{ false }}">
 <div style="flex:1;min-height:0;overflow:auto;display:grid;place-items:center;padding:32px">
 <div style="display:flex;flex-direction:column;align-items:center;gap:20px;width:420px">
-<span style="font-family:var(--font-heading);font-weight:400;font-size:30px;font-style:italic">Postern</span>
+<h1 style="margin:0;line-height:1.55;font-family:var(--font-heading);font-weight:400;font-size:30px;font-style:italic">Postern</h1>
 <div class="card elev-sm" style="width:100%;padding:32px 34px">
 <dc-import name="AuthSteps" step="{{ step }}" sync-items="{{ syncItems }}" on-next="{{ onNext }}" on-back="{{ onBack }}" hint-size="100%,380px"></dc-import>
 </div>
@@ -42,7 +50,7 @@
 <sc-if value="{{ siEditorial }}" hint-placeholder-val="{{ true }}">
 <div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1.15fr) minmax(0,1fr)">
 <div style="padding:56px 72px;display:flex;flex-direction:column;justify-content:space-between;gap:32px;border-right:1px solid var(--color-divider)">
-<div class="card-kicker">Postern</div>
+<div style="font-family:var(--font-heading);font-size:24px;font-style:italic;color:var(--color-accent-700)">Postern</div>
 <div style="display:flex;flex-direction:column;gap:24px;max-width:560px">
 <h1 style="font-size:66px;font-weight:400;line-height:1.02;letter-spacing:-0.02em;margin:0;text-wrap:balance">Set up sync</h1>
 <div style="height:1px;width:72px;background:var(--color-accent)"></div>
@@ -50,7 +58,7 @@
 </div>
 <div style="display:flex;gap:28px;font-size:12.5px">
 <sc-for list="{{ stepsList }}" as="sl" hint-placeholder-count="3">
-<span style="display:flex;align-items:baseline;gap:8px;color:{{ sl.ink }}"><span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ sl.n }}</span>{{ sl.label }}</span>
+<span style="display:flex;align-items:baseline;gap:8px;color:{{ sl.ink }}"><span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700);font-variant-numeric:tabular-nums">{{ sl.n }}</span>{{ sl.label }}</span>
 </sc-for>
 </div>
 </div>
@@ -63,11 +71,12 @@
 <sc-if value="{{ siContents }}" hint-placeholder-val="{{ false }}">
 <div style="flex:1;min-height:0;display:grid;grid-template-columns:440px minmax(0,1fr)">
 <div style="padding:56px 48px;border-right:1px solid var(--color-divider);display:flex;flex-direction:column;gap:32px;position:relative;overflow:hidden">
-<div><div class="card-kicker">Contents</div><h3 style="margin:10px 0 0;font-weight:400;font-size:32px;line-height:1.1">Setting up Postern on this machine</h3></div>
-<div style="display:flex;flex-direction:column;border-top:1px solid var(--color-divider);position:relative;z-index:1">
+<h1 style="margin:0;font-weight:400;font-size:32px;line-height:1.1">Setting up Postern on this machine</h1>
+<div style="display:flex;flex-direction:column;position:relative;z-index:1">
+<div class="card-kicker" style="padding-bottom:8px;border-bottom:1px solid var(--color-divider)">Contents</div>
 <sc-for list="{{ stepsList }}" as="sl" hint-placeholder-count="3">
 <div style="display:flex;align-items:baseline;gap:12px;padding:13px 0;border-bottom:1px solid var(--color-divider);color:{{ sl.ink }}">
-<span style="font-family:var(--font-heading);font-size:18px;width:30px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ sl.n }}</span>
+<span style="font-family:var(--font-heading);font-size:18px;width:30px;color:var(--color-accent-700);font-variant-numeric:tabular-nums">{{ sl.n }}</span>
 <span style="font-family:var(--font-heading);font-weight:600;font-size:19px">{{ sl.label }}</span>
 <span style="flex:1;border-bottom:1px dotted var(--color-neutral-400)"></span>
 <span style="font-size:12px;color:var(--color-accent-700)">{{ sl.state }}</span>
@@ -84,13 +93,13 @@
 </sc-if>
 
 <sc-if value="{{ isApp }}" hint-placeholder-val="{{ false }}">
-<div style="height:46px;flex:none;display:flex;align-items:stretch;background:var(--color-surface);border-bottom:1px solid var(--color-divider)">
-<div style="display:flex;align-items:center;padding:0 16px;font-family:var(--font-heading);font-style:italic;font-size:19px;border-right:1px solid var(--color-divider)">Postern</div>
+<div style="min-height:46px;flex:none;display:flex;align-items:stretch;background:var(--color-surface);border-bottom:1px solid var(--color-divider)">
+<div style="display:flex;align-items:center;padding:8px 16px;line-height:1.4;font-family:var(--font-heading);font-style:italic;font-size:19px;border-right:1px solid var(--color-divider)">Postern</div>
 <div style="flex:1;min-width:0;display:flex;align-items:stretch;overflow:hidden">
 
 <sc-if value="{{ tabsUnderline }}" hint-placeholder-val="{{ false }}">
 <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
-<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 190px;min-width:110px;display:flex;align-items:center;gap:8px;padding:0 8px 0 14px;cursor:pointer;font-size:13px;color:{{ t.ink }};opacity:{{ t.op }};border-right:1px solid var(--color-divider);box-shadow:inset 0 -2px 0 {{ t.rule }}, inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
+<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 190px;min-width:110px;display:flex;align-items:center;gap:8px;padding:8px 8px 8px 14px;cursor:pointer;font-size:13px;color:{{ t.ink }};opacity:{{ t.op }};border-right:1px solid var(--color-divider);box-shadow:inset 0 -2px 0 {{ t.rule }}, inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
 <svg style="flex:none;color:{{ t.icon }}" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path></svg>
 <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">{{ t.name }}</span>
 <button onClick="{{ t.onClose }}" aria-label="Close tab" style="all:unset;cursor:pointer;width:20px;height:20px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb, var(--color-text) 10%, transparent);color:var(--color-text)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
@@ -100,8 +109,8 @@
 
 <sc-if value="{{ tabsIndex }}" hint-placeholder-val="{{ true }}">
 <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
-<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 210px;min-width:120px;display:flex;align-items:center;gap:10px;padding:0 8px 0 16px;cursor:pointer;color:{{ t.ink }};background:{{ t.bg }};opacity:{{ t.op }};border-right:1px solid var(--color-divider);margin-bottom:-1px;box-shadow:inset 0 2px 0 {{ t.rule }}, inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
-<span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ t.num }}</span>
+<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 210px;min-width:120px;display:flex;align-items:center;gap:10px;padding:8px 8px 8px 16px;cursor:pointer;color:{{ t.ink }};background:{{ t.bg }};opacity:{{ t.op }};border-right:1px solid var(--color-divider);margin-bottom:-1px;box-shadow:inset 0 2px 0 {{ t.rule }}, inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
+<span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700);font-variant-numeric:tabular-nums">{{ t.num }}</span>
 <span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-heading);font-weight:600;font-size:16px">{{ t.name }}</span>
 <button onClick="{{ t.onClose }}" aria-label="Close tab" style="all:unset;cursor:pointer;width:20px;height:20px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb, var(--color-text) 10%, transparent);color:var(--color-text)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
 </div>
@@ -109,12 +118,12 @@
 </sc-if>
 
 <sc-if value="{{ tabsFolder }}" hint-placeholder-val="{{ false }}">
-<div style="display:flex;align-items:flex-end;gap:2px;padding:0 6px;min-width:0">
+<div style="display:flex;align-items:flex-end;gap:2px;padding:6px 6px 0;min-width:0">
 <sc-for list="{{ tabs }}" as="t" hint-placeholder-count="3">
-<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="flex:0 1 200px;min-width:120px;height:38px;margin-bottom:-1px;display:flex;align-items:center;gap:8px;padding:0 8px 0 13px;cursor:pointer;color:{{ t.ink }};background:{{ t.bg }};opacity:{{ t.op }};border:1px solid {{ t.edge }};border-bottom:none;border-radius:var(--radius-lg) var(--radius-lg) 0 0;box-shadow:inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
+<div draggable="true" onDragStart="{{ t.onDragStart }}" onDragOver="{{ t.onDragOver }}" onDrop="{{ t.onDrop }}" onDragEnd="{{ t.onDragEnd }}" onClick="{{ t.onClick }}" style="width:200px;min-width:120px;min-height:38px;margin-bottom:-1px;display:flex;align-items:center;gap:8px;padding:5px 8px 8px 13px;cursor:pointer;color:{{ t.ink }};background:{{ t.bg }};opacity:{{ t.op }};border:1px solid {{ t.edge }};border-bottom:none;border-radius:var(--radius-lg) var(--radius-lg) 0 0;box-shadow:inset 2px 0 0 {{ t.dropL }}, inset -2px 0 0 {{ t.dropR }}">
 <span style="flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.15">
 <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-family:var(--font-heading);font-weight:600;font-size:15px">{{ t.name }}</span>
-<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:10.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ t.sub }}</span>
+<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ t.sub }}</span>
 </span>
 <button onClick="{{ t.onClose }}" aria-label="Close tab" style="all:unset;cursor:pointer;width:20px;height:20px;display:grid;place-items:center;border-radius:var(--radius-sm);color:var(--color-neutral-600)" style-hover="background:color-mix(in srgb, var(--color-text) 10%, transparent);color:var(--color-text)"><svg width="11" height="11" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M18 6 6 18M6 6l12 12"></path></svg></button>
 </div>
@@ -124,7 +133,7 @@
 
 <button onClick="{{ newTab }}" title="New session" style="all:unset;cursor:pointer;flex:none;width:40px;display:grid;place-items:center;color:var(--color-neutral-700)" style-hover="color:var(--color-accent)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><path d="M5 12h14M12 5v14"></path></svg></button>
 </div>
-<div style="display:flex;align-items:center;gap:16px;padding:0 16px;border-left:1px solid var(--color-divider)">
+<div style="display:flex;align-items:center;gap:16px;padding:8px 16px;border-left:1px solid var(--color-divider)">
 <span style="display:flex;align-items:center;gap:6px;font-size:12px;color:var(--color-accent-700)"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m17 15-5.5 5.5L9 18"></path><path d="M5 17.743A7 7 0 1 1 15.71 10h1.79a4.5 4.5 0 0 1 1.5 8.742"></path></svg>Synced</span>
 <span title="e.marlow@fieldnote.io" style="width:26px;height:26px;border-radius:50%;border:1px solid var(--color-accent);display:grid;place-items:center;font-family:var(--font-heading);font-weight:600;font-size:12px;color:var(--color-accent-700)">EM</span>
 <div style="display:flex;align-items:center;gap:16px;color:var(--color-neutral-600);padding-left:4px">
@@ -138,8 +147,8 @@
 <div style="flex:1;min-height:0;display:flex;position:relative">
 
 <sc-if value="{{ tbRail }}" hint-placeholder-val="{{ true }}">
-<div style="display:flex;flex:none;border-right:1px solid var(--color-divider);min-height:0">
-<div style="width:52px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0">
+<div style="display:flex;flex:none;padding:0 8px;gap:8px;border-right:1px solid var(--color-divider);min-height:0">
+<div style="width:38px;flex:none;display:flex;flex-direction:column;align-items:center;gap:4px;padding:10px 0">
 <button onClick="{{ pick.hosts }}" title="Hosts" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.hosts.ink }};background:{{ rail.hosts.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><rect x="2" y="2" width="20" height="8" rx="2"></rect><rect x="2" y="14" width="20" height="8" rx="2"></rect><path d="M6 6h.01M6 18h.01"></path></svg></button>
 <button onClick="{{ pick.snippets }}" title="Snippets" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.snippets.ink }};background:{{ rail.snippets.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M15 12h-5M15 8h-5"></path><path d="M19 17V5a2 2 0 0 0-2-2H4"></path><path d="M8 21h12a2 2 0 0 0 2-2v-1a1 1 0 0 0-1-1H11a1 1 0 0 0-1 1v1a2 2 0 1 1-4 0V5a2 2 0 1 0-4 0v2a1 1 0 0 0 1 1h3"></path></svg></button>
 <button onClick="{{ pick.sftp }}" title="Files · SFTP" style="all:unset;cursor:pointer;width:38px;height:38px;display:grid;place-items:center;border-radius:var(--radius-md);color:{{ rail.sftp.ink }};background:{{ rail.sftp.bg }}" style-hover="color:var(--color-accent)"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M20 20a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.9a2 2 0 0 1-1.69-.9L9.6 3.9A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13a2 2 0 0 0 2 2Z"></path></svg></button>
@@ -152,7 +161,7 @@
 <sc-if value="{{ open }}" hint-placeholder-val="{{ true }}">
 <div style="width:284px;display:flex;flex-direction:column;border-left:1px solid var(--color-divider);min-height:0">
 <div style="display:flex;align-items:flex-end;justify-content:space-between;padding:14px 10px 12px 16px;border-bottom:1px solid var(--color-divider)">
-<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">Toolbox · {{ toolCount }}</div><div style="font-family:var(--font-heading);font-weight:400;font-size:24px;line-height:1.1;margin-top:3px">{{ toolLabel }}</div></div>
+<div><div style="font-family:var(--font-heading);font-weight:400;font-size:24px;line-height:1.1;margin-bottom:3px">{{ toolLabel }}</div><div class="heading-meta">Toolbox · {{ toolCount }}</div></div>
 <button onClick="{{ toggleOpen }}" title="Fold" class="btn btn-ghost btn-icon" style="width:30px;height:30px;color:var(--color-neutral-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"></path></svg></button>
 </div>
 <div style="flex:1;min-height:0;overflow:auto"><dc-import name="ToolPanel" tool="{{ tool }}" panel="{{ panel }}" hint-size="100%,420px"></dc-import></div>
@@ -168,24 +177,24 @@
 <span class="card-kicker">Toolbox</span>
 <button onClick="{{ toggleOpen }}" title="Fold" class="btn btn-ghost btn-icon" style="width:28px;height:28px;color:var(--color-neutral-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m11 17-5-5 5-5M18 17l-5-5 5-5"></path></svg></button>
 </div>
-<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.hosts.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">I</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Hosts</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.hosts }}</span></button>
+<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.hosts.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700)">I</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Hosts</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.hosts }}</span></button>
 <sc-if value="{{ acc.hosts.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="hosts" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
-<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.snippets.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">II</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Snippets</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.snippets }}</span></button>
+<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.snippets.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700)">II</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Snippets</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.snippets }}</span></button>
 <sc-if value="{{ acc.snippets.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="snippets" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
-<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.sftp.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">III</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Files · SFTP</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.sftp }}</span></button>
+<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.sftp.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700)">III</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Files · SFTP</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.sftp }}</span></button>
 <sc-if value="{{ acc.sftp.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="sftp" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
-<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.ports.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent)">IV</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Port forwarding</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ports }}</span></button>
+<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:baseline;gap:10px;padding:10px 16px;border-bottom:1px solid var(--color-divider);color:{{ acc.ports.ink }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="width:26px;font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700)">IV</span><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Port forwarding</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ports }}</span></button>
 <sc-if value="{{ acc.ports.on }}"><div style="flex:1;min-height:0;overflow:auto;border-bottom:1px solid var(--color-divider)"><dc-import name="ToolPanel" tool="ports" panel="{{ panel }}" hint-size="100%,300px"></dc-import></div></sc-if>
-<button onClick="{{ goIdentity }}" style="all:unset;cursor:pointer;flex:none;margin-top:auto;display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--color-divider);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Identities</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ids }}</span></button>
+<button onClick="{{ goIdentity }}" style="all:unset;cursor:pointer;flex:none;margin-top:auto;display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--color-divider);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:18px">Identities</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ids }}</span></button>
 </div>
 </sc-if>
 <sc-if value="{{ closed }}" hint-placeholder-val="{{ false }}">
-<div style="width:46px;flex:none;display:flex;flex-direction:column;align-items:stretch;border-right:1px solid var(--color-divider)">
+<div style="width:46px;flex:none;display:flex;flex-direction:column;align-items:stretch;padding:0 8px;border-right:1px solid var(--color-divider)">
 <button onClick="{{ toggleOpen }}" title="Unfold toolbox" style="all:unset;cursor:pointer;height:42px;display:grid;place-items:center;color:var(--color-neutral-700);border-bottom:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="m6 17 5-5-5-5M13 17l5-5-5-5"></path></svg></button>
-<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">I</span>Hosts</button>
-<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">II</span>Snippets</button>
-<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">III</span>Files</button>
-<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;width:46px;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent)"><span style="color:var(--color-accent);font-weight:400">IV</span>Ports</button>
+<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent-700)"><span style="color:var(--color-accent-700);font-weight:400">I</span>Hosts</button>
+<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent-700)"><span style="color:var(--color-accent-700);font-weight:400">II</span>Snippets</button>
+<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent-700)"><span style="color:var(--color-accent-700);font-weight:400">III</span>Files</button>
+<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;writing-mode:vertical-rl;transform:rotate(180deg);display:flex;align-items:center;gap:8px;padding:16px 0;font-family:var(--font-heading);font-weight:600;font-size:16px;border-top:1px solid var(--color-divider)" style-hover="color:var(--color-accent-700)"><span style="color:var(--color-accent-700);font-weight:400">IV</span>Ports</button>
 <div style="flex:1"></div>
 <button onClick="{{ goIdentity }}" title="Identities" style="all:unset;cursor:pointer;height:46px;display:grid;place-items:center;border-top:1px solid var(--color-divider);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg></button>
 </div>
@@ -213,7 +222,7 @@
 <sc-if value="{{ noSession }}" hint-placeholder-val="{{ false }}">
 <div style="flex:1;display:grid;place-items:center;padding:40px">
 <div style="display:flex;flex-direction:column;align-items:center;gap:10px;text-align:center">
-<h3 style="margin:0;font-weight:400;font-size:30px">No open sessions</h3>
+<h1 style="margin:0;font-weight:400;font-size:30px">No open sessions</h1>
 <p class="text-muted" style="margin:0;font-size:14px">Pick a host from the toolbox to connect.</p>
 <button class="btn btn-primary" style="margin-top:8px" onClick="{{ newTab }}">Browse hosts</button>
 </div>
@@ -224,29 +233,29 @@
 <sc-if value="{{ isIdentity }}" hint-placeholder-val="{{ false }}">
 <div style="flex:1;min-height:0;display:flex;flex-direction:column;padding-left:{{ idPadL }}">
 <div style="display:flex;align-items:flex-end;justify-content:space-between;gap:24px;padding:26px 36px 18px;border-bottom:1px solid var(--color-divider)">
-<div><div class="card-kicker" style="font-variant-numeric:tabular-nums">{{ idCounts }}</div><h2 style="margin:6px 0 0;font-weight:400;font-size:38px">Identities</h2><p class="text-muted" style="margin:2px 0 0;font-size:14px">{{ idIntro }}</p></div>
+<div><div class="heading-row"><h1 style="margin:0;font-weight:400;font-size:38px">Identities</h1><span class="heading-meta">{{ idCounts }}</span></div><p class="text-muted" style="margin:2px 0 0;font-size:14px">{{ idIntro }}</p></div>
 <div style="display:flex;gap:8px;flex:none;white-space:nowrap"><button class="btn btn-secondary">Import key</button><button class="btn btn-primary">New identity</button></div>
 </div>
 
 <sc-if value="{{ idTable }}" hint-placeholder-val="{{ false }}">
-<div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) 360px">
-<div style="overflow:auto;padding:6px 32px 32px">
-<div style="display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,0.9fr) 56px;gap:14px;padding:10px 10px;border-bottom:1px solid var(--color-divider);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-neutral-700)"><span>Name</span><span>Type</span><span>Username</span><span style="text-align:right">Hosts</span></div>
+<div style="flex:1;min-height:0;display:grid;grid-template-columns:minmax(0,1fr) min(36%,360px)">
+<div style="overflow:auto;padding:6px min(4%,32px) 32px;--identity-columns:minmax(0,2.2fr) minmax(94px,1fr) minmax(76px,0.9fr) 56px">
+<div style="display:grid;grid-template-columns:var(--identity-columns);gap:14px;padding:10px 10px;border-bottom:1px solid var(--color-divider);font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-neutral-700)"><span>Name</span><span>Type</span><span>Username</span><span style="text-align:right">Hosts</span></div>
 <sc-for list="{{ ids }}" as="i" hint-placeholder-count="5">
-<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:grid;grid-template-columns:minmax(0,2.2fr) minmax(0,1fr) minmax(0,0.9fr) 56px;gap:14px;align-items:center;padding:11px 10px;border-bottom:1px solid var(--color-divider);background:{{ i.bg }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)">
-<span style="display:flex;flex-direction:column;min-width:0"><span style="font-family:var(--font-heading);font-weight:600;font-size:17px;line-height:1.25">{{ i.name }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.line }}</span></span>
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:grid;grid-template-columns:var(--identity-columns);gap:14px;align-items:center;padding:11px 10px;border-bottom:1px solid var(--color-divider);background:{{ i.bg }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)">
+<span style="display:flex;flex-direction:column;min-width:0"><span style="font-family:var(--font-heading);font-weight:600;font-size:17px;line-height:1.25">{{ i.name }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.line }}</span></span>
 <span><span class="tag tag-neutral">{{ i.typeLabel }}</span></span>
 <span style="font-size:13.5px">{{ i.user }}</span>
 <span style="text-align:right;font-size:13.5px;font-variant-numeric:tabular-nums">{{ i.n }}</span>
 </button>
 </sc-for>
 </div>
-<aside style="border-left:1px solid var(--color-divider);overflow:auto;padding:24px 28px;display:flex;flex-direction:column;gap:18px">
-<div><div class="card-kicker">{{ cur.typeLabel }}</div><h3 style="margin:6px 0 4px">{{ cur.name }}</h3><p class="text-muted" style="margin:0;font-size:13.5px;text-wrap:pretty">{{ cur.note }}</p></div>
+<aside style="border-left:1px solid var(--color-divider);overflow:auto;padding:24px min(8%,28px);display:flex;flex-direction:column;gap:18px">
+<div><div class="heading-row" style="margin-bottom:4px"><h2 style="margin:0;font-size:25px">{{ cur.name }}</h2><span class="heading-meta">{{ cur.typeLabel }}</span></div><p class="text-muted" style="margin:0;font-size:13.5px;text-wrap:pretty">{{ cur.note }}</p></div>
 <div style="display:flex;flex-direction:column;border-top:1px solid var(--color-divider);font-size:13px">
 <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Username</span><span>{{ cur.user }}</span></div>
 <sc-if value="{{ cur.isKey }}"><div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Passphrase</span><span>{{ cur.pass }}</span></div></sc-if>
-<sc-if value="{{ cur.isPw }}"><div style="display:flex;justify-content:space-between;align-items:center;gap:12px;padding:6px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Password</span><span style="display:flex;align-items:center;gap:6px"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px">{{ cur.secretShown }}</span><button class="btn btn-ghost" style="font-size:12px;padding:2px 6px" onClick="{{ toggleReveal }}">{{ revealLabel }}</button></span></div></sc-if>
+<sc-if value="{{ cur.isPw }}"><div style="display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:6px 12px;padding:6px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Password</span><span style="display:flex;align-items:center;gap:6px"><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:12px;overflow-wrap:anywhere">{{ cur.secretShown }}</span><button class="btn btn-ghost" style="font-size:12px;padding:2px 6px" onClick="{{ toggleReveal }}">{{ revealLabel }}</button></span></div></sc-if>
 <div style="display:flex;justify-content:space-between;gap:12px;padding:8px 0;border-bottom:1px solid var(--color-divider)"><span class="text-muted">Created</span><span>{{ cur.created }}</span></div>
 </div>
 <sc-if value="{{ cur.isKey }}">
@@ -254,7 +263,7 @@
 <div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:12px" class="text-muted">Fingerprint</span></div>
 <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;word-break:break-all">{{ cur.fp }}</span>
 <div style="display:flex;justify-content:space-between;align-items:baseline;margin-top:8px"><span style="font-size:12px" class="text-muted">Public key</span><button class="btn btn-ghost" style="font-size:12px;padding:2px 6px" onClick="{{ copyPub }}">{{ copyLabel }}</button></div>
-<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;line-height:1.55;word-break:break-all;padding:10px 12px;border:1px solid var(--color-divider);border-radius:var(--radius-md);color:var(--color-neutral-800)">{{ cur.pub }}</div>
+<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;line-height:1.55;word-break:break-all;padding:10px 12px;border:1px solid var(--color-divider);border-radius:var(--radius-md);color:var(--color-neutral-800)">{{ cur.pub }}</div>
 </div>
 </sc-if>
 <div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:12px" class="text-muted">Used by</span><div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ cur.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div></div>
@@ -268,9 +277,9 @@
 <div style="display:grid;grid-template-columns:repeat(auto-fill,minmax(250px,1fr));gap:18px">
 <sc-for list="{{ ids }}" as="i" hint-placeholder-count="5">
 <div class="card" onClick="{{ i.onSelect }}" style="cursor:pointer;padding:18px 18px 14px;border-color:{{ i.cardEdge }};box-shadow:{{ i.cardShadow }}" style-hover="border-color:var(--color-accent-400)">
-<div style="display:flex;justify-content:space-between;align-items:center"><span class="card-kicker">{{ i.typeLabel }}</span><span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent);font-variant-numeric:tabular-nums">{{ i.num }}</span></div>
-<div class="card-title" style="font-size:21px">{{ i.name }}</div>
-<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.line }}</div>
+<div class="heading-row" style="justify-content:space-between"><h2 class="card-title" style="margin:0;font-size:21px">{{ i.name }}</h2><span style="font-family:var(--font-heading);font-size:15px;color:var(--color-accent-700);font-variant-numeric:tabular-nums">{{ i.num }}</span></div>
+<span class="heading-meta">{{ i.typeLabel }}</span>
+<div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ i.line }}</div>
 <div style="height:1px;background:var(--color-divider);margin:4px 0"></div>
 <div style="display:flex;flex-wrap:wrap;gap:6px;min-height:24px"><sc-for list="{{ i.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div>
 <div class="card-meta" style="justify-content:space-between"><span>{{ i.user }}</span><span>Created {{ i.created }}</span></div>
@@ -290,37 +299,37 @@
 <nav style="border-right:1px solid var(--color-divider);overflow:auto;padding:18px 0">
 <div class="card-kicker" style="padding:0 20px 6px">Keys</div>
 <sc-for list="{{ keys }}" as="i" hint-placeholder-count="3">
-<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;gap:10px;padding:8px 20px;color:{{ i.ink }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="font-family:var(--font-heading);font-size:14px;color:var(--color-accent);font-variant-numeric:tabular-nums;width:20px">{{ i.num }}</span><span style="font-family:var(--font-heading);font-weight:600;font-size:17px">{{ i.name }}</span></button>
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;gap:10px;padding:8px 20px;color:{{ i.ink }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="font-family:var(--font-heading);font-size:14px;color:var(--color-accent-700);font-variant-numeric:tabular-nums;width:20px">{{ i.num }}</span><span style="font-family:var(--font-heading);font-weight:600;font-size:17px">{{ i.name }}</span></button>
 </sc-for>
 <div class="card-kicker" style="padding:18px 20px 6px">Passwords</div>
 <sc-for list="{{ pws }}" as="i" hint-placeholder-count="2">
-<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;gap:10px;padding:8px 20px;color:{{ i.ink }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="font-family:var(--font-heading);font-size:14px;color:var(--color-accent);font-variant-numeric:tabular-nums;width:20px">{{ i.num }}</span><span style="font-family:var(--font-heading);font-weight:600;font-size:17px">{{ i.name }}</span></button>
+<button onClick="{{ i.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;width:100%;display:flex;align-items:baseline;gap:10px;padding:8px 20px;color:{{ i.ink }};box-shadow:inset 2px 0 0 {{ i.rule }}" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)"><span style="font-family:var(--font-heading);font-size:14px;color:var(--color-accent-700);font-variant-numeric:tabular-nums;width:20px">{{ i.num }}</span><span style="font-family:var(--font-heading);font-weight:600;font-size:17px">{{ i.name }}</span></button>
 </sc-for>
 </nav>
 <div style="overflow:auto;padding:36px 56px 48px;position:relative">
 <span style="position:absolute;right:40px;top:-10px;font-family:var(--font-heading);font-weight:400;font-size:220px;line-height:1;color:transparent;-webkit-text-stroke:1px var(--color-accent);opacity:0.45;pointer-events:none;font-variant-numeric:tabular-nums">{{ cur.num }}</span>
 <div style="max-width:620px;position:relative;display:flex;flex-direction:column;gap:22px">
-<div><div class="card-kicker">{{ cur.typeLabel }}</div><h1 style="margin:10px 0 12px;font-weight:400;font-size:52px;line-height:1.02">{{ cur.name }}</h1><p style="margin:0;font-size:15px;text-align:justify;hyphens:auto;max-width:520px">{{ cur.note }}</p></div>
+<div><div class="heading-row" style="margin-bottom:12px"><h2 style="margin:0;font-weight:400;font-size:52px;line-height:1.02">{{ cur.name }}</h2><span class="heading-meta">{{ cur.typeLabel }}</span></div><p style="margin:0;font-size:15px;text-align:justify;hyphens:auto;max-width:520px">{{ cur.note }}</p></div>
 <div style="display:grid;grid-template-columns:repeat(3,minmax(0,1fr));border-top:1px solid var(--color-divider);border-bottom:1px solid var(--color-divider)">
-<div style="padding:12px 16px 12px 0;display:flex;flex-direction:column;gap:2px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Username</span><span style="font-size:15px">{{ cur.user }}</span></div>
-<div style="padding:12px 16px;border-left:1px solid var(--color-divider);display:flex;flex-direction:column;gap:2px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">{{ cur.thirdLabel }}</span><span style="font-size:15px">{{ cur.thirdVal }}</span></div>
-<div style="padding:12px 16px;border-left:1px solid var(--color-divider);display:flex;flex-direction:column;gap:2px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Created</span><span style="font-size:15px">{{ cur.created }}</span></div>
+<div style="padding:12px 16px 12px 0;display:flex;flex-direction:column;gap:2px"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Username</span><span style="font-size:15px">{{ cur.user }}</span></div>
+<div style="padding:12px 16px;border-left:1px solid var(--color-divider);display:flex;flex-direction:column;gap:2px"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">{{ cur.thirdLabel }}</span><span style="font-size:15px">{{ cur.thirdVal }}</span></div>
+<div style="padding:12px 16px;border-left:1px solid var(--color-divider);display:flex;flex-direction:column;gap:2px"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Created</span><span style="font-size:15px">{{ cur.created }}</span></div>
 </div>
 <sc-if value="{{ cur.isKey }}">
 <div style="display:flex;flex-direction:column;gap:8px">
-<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Public key</span><button class="btn btn-ghost" style="font-size:12.5px;padding:2px 6px" onClick="{{ copyPub }}">{{ copyLabel }}</button></div>
+<div style="display:flex;justify-content:space-between;align-items:baseline"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Public key</span><button class="btn btn-ghost" style="font-size:12.5px;padding:2px 6px" onClick="{{ copyPub }}">{{ copyLabel }}</button></div>
 <div style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11.5px;line-height:1.6;word-break:break-all;padding:12px 14px;border:1px solid var(--color-divider);border-radius:var(--radius-md);color:var(--color-neutral-800)">{{ cur.pub }}</div>
 <span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700)">{{ cur.fp }}</span>
 </div>
 </sc-if>
 <sc-if value="{{ cur.isPw }}">
 <div style="display:flex;align-items:center;gap:12px;padding:12px 14px;border:1px solid var(--color-divider);border-radius:var(--radius-md)">
-<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Password</span>
+<span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Password</span>
 <span style="flex:1;font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:13px">{{ cur.secretShown }}</span>
 <button class="btn btn-ghost" style="font-size:12.5px;padding:2px 6px" onClick="{{ toggleReveal }}">{{ revealLabel }}</button>
 </div>
 </sc-if>
-<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Used by</span><div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ cur.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div></div>
+<div style="display:flex;flex-direction:column;gap:8px"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Used by</span><div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ cur.hosts }}" as="hn"><span class="tag tag-accent">{{ hn }}</span></sc-for></div></div>
 <div style="display:flex;gap:8px"><button class="btn btn-secondary">Edit</button><button class="btn btn-ghost" style="color:var(--color-neutral-700)">Remove</button></div>
 </div>
 </div>
@@ -331,9 +340,9 @@
 <div style="flex:1;min-height:0;overflow:auto;padding:22px 36px 32px">
 <div style="display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr) 84px minmax(0,1fr);align-items:end;margin-bottom:14px">
 <div><div class="card-kicker" style="font-variant-numeric:tabular-nums">I · Hosts · {{ nHosts }}</div><div style="font-size:12.5px;color:var(--color-neutral-700);margin-top:2px">Each host references one identity</div></div>
-<div style="display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--color-accent);padding-bottom:4px"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="28" height="10" viewBox="0 0 28 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h25M22 1l4 4-4 4"></path></svg></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--color-accent);padding-bottom:4px"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="28" height="10" viewBox="0 0 28 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h25M22 1l4 4-4 4"></path></svg></div>
 <div><div class="card-kicker" style="font-variant-numeric:tabular-nums">II · Identities · {{ nIdents }}</div><div style="font-size:12.5px;color:var(--color-neutral-700);margin-top:2px">A username and how it authenticates</div></div>
-<div style="display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--color-accent);padding-bottom:4px"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="28" height="10" viewBox="0 0 28 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h25M22 1l4 4-4 4"></path></svg></div>
+<div style="display:flex;flex-direction:column;align-items:center;gap:2px;color:var(--color-accent);padding-bottom:4px"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="28" height="10" viewBox="0 0 28 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h25M22 1l4 4-4 4"></path></svg></div>
 <div><div class="card-kicker" style="font-variant-numeric:tabular-nums">III · Keychain · {{ nCreds }}</div><div style="font-size:12.5px;color:var(--color-neutral-700);margin-top:2px">Keys, certificates and passwords</div></div>
 </div>
 <div ref="{{ colsRef }}" style="position:relative;display:grid;grid-template-columns:minmax(0,1fr) 84px minmax(0,1fr) 84px minmax(0,1fr);align-items:start">
@@ -350,7 +359,7 @@
 <div style="display:flex;flex-direction:column;gap:8px">
 <sc-for list="{{ gIdents }}" as="r" hint-placeholder-count="7">
 <button data-node="{{ r.node }}" onClick="{{ r.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:1;display:flex;flex-direction:column;padding:6px 12px;border:1px solid {{ r.edge }};border-radius:var(--radius-md);background:var(--color-bg);opacity:{{ r.op }};transition:opacity .15s, border-color .15s" style-hover="border-color:var(--color-accent-400);opacity:1">
-<span style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span><span style="font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700);white-space:nowrap">{{ r.tag }}</span></span>
+<span style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span><span style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700);white-space:nowrap">{{ r.tag }}</span></span>
 <span style="font-size:11.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.sub }}</span>
 </button>
 </sc-for>
@@ -359,16 +368,15 @@
 <div style="display:flex;flex-direction:column;gap:8px">
 <sc-for list="{{ gCreds }}" as="r" hint-placeholder-count="6">
 <button data-node="{{ r.node }}" onClick="{{ r.onSelect }}" style="all:unset;box-sizing:border-box;cursor:pointer;position:relative;z-index:1;display:flex;flex-direction:column;padding:6px 12px;border:1px solid {{ r.edge }};border-radius:var(--radius-md);background:var(--color-bg);opacity:{{ r.op }};transition:opacity .15s, border-color .15s" style-hover="border-color:var(--color-accent-400);opacity:1">
-<span style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span><span style="font-size:10px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700);white-space:nowrap">{{ r.tag }}</span></span>
-<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.sub }}</span>
+<span style="display:flex;align-items:baseline;justify-content:space-between;gap:8px"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25;color:{{ r.ink }}">{{ r.title }}</span><span style="font-size:11px;letter-spacing:0.08em;text-transform:uppercase;color:var(--color-accent-700);white-space:nowrap">{{ r.tag }}</span></span>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ r.sub }}</span>
 </button>
 </sc-for>
 </div>
 </div>
 <div style="margin-top:28px;padding-top:18px;border-top:1px solid var(--color-divider);display:grid;grid-template-columns:minmax(0,1fr) auto;gap:24px;align-items:end">
 <div>
-<div class="card-kicker">{{ selInfo.kicker }}</div>
-<div style="font-family:var(--font-heading);font-weight:400;font-size:30px;line-height:1.1;margin:4px 0 6px">{{ selInfo.title }}</div>
+<div class="heading-row" style="margin-bottom:6px"><h2 style="margin:0;font-weight:400;font-size:30px;line-height:1.1">{{ selInfo.title }}</h2><span class="heading-meta">{{ selInfo.kicker }}</span></div>
 <p style="margin:0;font-size:14px;color:var(--color-neutral-800);max-width:640px;text-wrap:pretty">{{ selInfo.text }}</p>
 </div>
 <div style="display:flex;gap:8px;flex:none;white-space:nowrap"><button class="btn btn-secondary">{{ selInfo.action }}</button></div>
@@ -387,38 +395,38 @@
 </button>
 </sc-for>
 </nav>
-<div style="overflow:auto;padding:28px 44px 40px;display:flex;flex-direction:column;gap:24px">
-<div><div class="card-kicker">Identity</div><h1 style="margin:8px 0 0;font-weight:400;font-size:46px;line-height:1.02">{{ ci.name }}</h1></div>
-<div style="display:grid;grid-template-columns:minmax(0,1fr) 60px minmax(0,1fr) 60px minmax(0,1fr);align-items:stretch">
+<div style="overflow:auto;padding:28px min(5%,44px) 40px;display:flex;flex-direction:column;gap:24px">
+<div class="heading-row"><h2 style="margin:0;font-weight:400;font-size:46px;line-height:1.02">{{ ci.name }}</h2><span class="heading-meta">Identity</span></div>
+<div style="display:grid;grid-template-columns:minmax(0,1fr) min(10%,60px) minmax(0,1fr) min(10%,60px) minmax(0,1fr);align-items:stretch;overflow-wrap:anywhere">
 <div style="border:1px solid var(--color-divider);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:8px">
-<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">Hosts · {{ ci.hostCount }}</span>
+<span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">Hosts · {{ ci.hostCount }}</span>
 <div style="display:flex;flex-wrap:wrap;gap:6px"><sc-for list="{{ ci.hosts }}" as="hn"><span class="tag tag-neutral">{{ hn }}</span></sc-for></div>
 </div>
-<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--color-accent)"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="34" height="10" viewBox="0 0 34 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h31M28 1l4 4-4 4"></path></svg></div>
+<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--color-accent)"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="34" height="10" viewBox="0 0 34 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h31M28 1l4 4-4 4"></path></svg></div>
 <div style="border:1px solid var(--color-accent);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:4px">
-<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">This identity</span>
+<span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">This identity</span>
 <span style="font-family:var(--font-heading);font-weight:600;font-size:20px;line-height:1.2">{{ ci.user }}</span>
 <span style="font-size:12.5px;color:var(--color-neutral-700)">Signs in with {{ ci.authLabel }}</span>
 </div>
-<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--color-accent)"><span style="font-size:10px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="34" height="10" viewBox="0 0 34 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h31M28 1l4 4-4 4"></path></svg></div>
+<div style="display:flex;flex-direction:column;align-items:center;justify-content:center;gap:2px;color:var(--color-accent)"><span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-accent-700)">uses</span><svg width="34" height="10" viewBox="0 0 34 10" fill="none" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"><path d="M1 5h31M28 1l4 4-4 4"></path></svg></div>
 <div style="border:1px solid var(--color-divider);border-radius:var(--radius-md);padding:14px 16px;display:flex;flex-direction:column;gap:4px;min-width:0">
-<span style="font-size:10.5px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Keychain · {{ ci.credKind }}</span>
+<span style="font-size:11px;letter-spacing:0.1em;text-transform:uppercase;color:var(--color-neutral-700)">Keychain · {{ ci.credKind }}</span>
 <span style="font-family:var(--font-heading);font-weight:600;font-size:20px;line-height:1.2">{{ ci.credLabel }}</span>
-<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);word-break:break-all">{{ ci.credFp }}</span>
+<span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);word-break:break-all">{{ ci.credFp }}</span>
 </div>
 </div>
 <div style="display:flex;align-items:center;gap:10px;padding:10px 0;border-top:1px solid var(--color-divider);border-bottom:1px solid var(--color-divider);font-size:13.5px;color:var(--color-accent-700)">
 <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 0 0-9-9 9.75 9.75 0 0 0-6.74 2.74L3 8"></path><path d="M3 3v5h5"></path><path d="M3 12a9 9 0 0 0 9 9 9.75 9.75 0 0 0 6.74-2.74L21 16"></path><path d="M16 16h5v5"></path></svg>
 <span>{{ ci.impact }}</span>
 </div>
-<div style="display:grid;grid-template-columns:minmax(0,1fr) minmax(0,1.3fr);gap:32px">
-<div style="display:flex;flex-direction:column;gap:18px">
+<div style="display:flex;flex-wrap:wrap;gap:32px">
+<div style="flex:1 1 220px;min-width:0;display:flex;flex-direction:column;gap:18px">
 <div class="field"><label>Username</label><input class="input" value="{{ ci.user }}" onChange="{{ onUser }}"></div>
 <div class="field"><label>Authentication</label>
 <div style="display:flex;border:1px solid var(--color-divider);border-radius:var(--radius-md);overflow:hidden">
-<button onClick="{{ segAuth.key.onClick }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:7px 0;font-size:13px;color:{{ segAuth.key.ink }};box-shadow:{{ segAuth.key.sh }}">Key</button>
-<button onClick="{{ segAuth.cert.onClick }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:7px 0;font-size:13px;border-left:1px solid var(--color-divider);color:{{ segAuth.cert.ink }};box-shadow:{{ segAuth.cert.sh }}">Certificate</button>
-<button onClick="{{ segAuth.pw.onClick }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:7px 0;font-size:13px;border-left:1px solid var(--color-divider);color:{{ segAuth.pw.ink }};box-shadow:{{ segAuth.pw.sh }}">Password</button>
+<button onClick="{{ segAuth.key.onClick }}" style="all:unset;cursor:pointer;flex:1 1 auto;text-align:center;padding:8px;font-size:13px;color:{{ segAuth.key.ink }};box-shadow:{{ segAuth.key.sh }}">Key</button>
+<button onClick="{{ segAuth.cert.onClick }}" style="all:unset;cursor:pointer;flex:1 1 auto;text-align:center;padding:8px;font-size:13px;border-left:1px solid var(--color-divider);color:{{ segAuth.cert.ink }};box-shadow:{{ segAuth.cert.sh }}">Certificate</button>
+<button onClick="{{ segAuth.pw.onClick }}" style="all:unset;cursor:pointer;flex:1 1 auto;text-align:center;padding:8px;font-size:13px;border-left:1px solid var(--color-divider);color:{{ segAuth.pw.ink }};box-shadow:{{ segAuth.pw.sh }}">Password</button>
 </div>
 </div>
 <sc-if value="{{ ci.hasOthers }}">
@@ -427,12 +435,12 @@
 </div>
 </sc-if>
 </div>
-<div class="field"><label>Credential from the keychain</label>
+<div class="field" style="flex:1.3 1 286px;min-width:0"><label>Credential from the keychain</label>
 <div style="display:flex;flex-direction:column;border-top:1px solid var(--color-divider)">
 <sc-for list="{{ credChoices }}" as="c" hint-placeholder-count="3">
 <button onClick="{{ c.onPick }}" style="all:unset;box-sizing:border-box;cursor:pointer;display:grid;grid-template-columns:16px minmax(0,1fr) auto;gap:12px;align-items:center;padding:9px 4px;border-bottom:1px solid var(--color-divider)" style-hover="background:color-mix(in srgb, var(--color-text) 4%, transparent)">
 <span style="width:16px;height:16px;border-radius:50%;border:1.5px solid {{ c.dotEdge }};background:{{ c.dotBg }};box-shadow:inset 0 0 0 3px var(--color-bg)"></span>
-<span style="display:flex;flex-direction:column;min-width:0"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25">{{ c.label }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:10.5px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.sub }}</span></span>
+<span style="display:flex;flex-direction:column;min-width:0"><span style="font-family:var(--font-heading);font-weight:600;font-size:16px;line-height:1.25">{{ c.label }}</span><span style="font-family:'IBM Plex Mono',ui-monospace,monospace;font-size:11px;color:var(--color-neutral-700);white-space:nowrap;overflow:hidden;text-overflow:ellipsis">{{ c.sub }}</span></span>
 <span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums;white-space:nowrap">{{ c.refs }}</span>
 </button>
 </sc-for>
@@ -455,14 +463,14 @@
 </div>
 <div style="padding:0 12px 12px;border-bottom:1px solid var(--color-divider)">
 <div style="display:flex;border:1px solid var(--color-divider);border-radius:var(--radius-md);overflow:hidden">
-<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;color:{{ seg.hosts.ink }};box-shadow:{{ seg.hosts.sh }}">Hosts</button>
-<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.snippets.ink }};box-shadow:{{ seg.snippets.sh }}">Snippets</button>
-<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.sftp.ink }};box-shadow:{{ seg.sftp.sh }}">Files</button>
-<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:6px 0;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.ports.ink }};box-shadow:{{ seg.ports.sh }}">Ports</button>
+<button onClick="{{ pick.hosts }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:8px;font-size:12.5px;color:{{ seg.hosts.ink }};box-shadow:{{ seg.hosts.sh }}">Hosts</button>
+<button onClick="{{ pick.snippets }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:8px;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.snippets.ink }};box-shadow:{{ seg.snippets.sh }}">Snippets</button>
+<button onClick="{{ pick.sftp }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:8px;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.sftp.ink }};box-shadow:{{ seg.sftp.sh }}">Files</button>
+<button onClick="{{ pick.ports }}" style="all:unset;cursor:pointer;flex:1;text-align:center;padding:8px;font-size:12.5px;border-left:1px solid var(--color-divider);color:{{ seg.ports.ink }};box-shadow:{{ seg.ports.sh }}">Ports</button>
 </div>
 </div>
 <div style="flex:1;min-height:0;overflow:auto"><dc-import name="ToolPanel" tool="{{ tool }}" panel="{{ panel }}" hint-size="100%,420px"></dc-import></div>
-<button onClick="{{ goIdentity }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--color-divider);border-radius:0 0 var(--radius-lg) var(--radius-lg);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:17px">Identities</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ids }}</span></button>
+<button onClick="{{ goIdentity }}" style="all:unset;cursor:pointer;flex:none;display:flex;align-items:center;gap:10px;padding:12px 16px;border-top:1px solid var(--color-divider);border-radius:0 0 var(--radius-lg) var(--radius-lg);color:{{ idBtn.ink }};background:{{ idBtn.bg }}" style-hover="color:var(--color-accent-700)"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M2.586 17.414A2 2 0 0 0 2 18.828V21a1 1 0 0 0 1 1h3a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h1a1 1 0 0 0 1-1v-1a1 1 0 0 1 1-1h.172a2 2 0 0 0 1.414-.586l.814-.814a6.5 6.5 0 1 0-4-4z"></path><circle cx="16.5" cy="7.5" r=".5" fill="currentColor"></circle></svg><span style="flex:1;font-family:var(--font-heading);font-weight:600;font-size:17px">Identities</span><span style="font-size:11.5px;color:var(--color-neutral-700);font-variant-numeric:tabular-nums">{{ counts.ids }}</span></button>
 </div>
 </sc-if>
 <sc-if value="{{ closed }}" hint-placeholder-val="{{ false }}">
@@ -642,7 +650,7 @@ class Component extends DCLogic {
     const s = this.state, H = Component.H, C = Component;
     const screen = this.screen, step = this.step, open = this.open, tool = this.tool;
     const si = this.props.signin ?? 'editorial', idv = this.props.identity ?? 'columns', tb = this.props.toolbox ?? 'rail', tv = this.props.tabs ?? 'index';
-    const A = 'var(--color-accent)', INK = 'var(--color-text)', MUTE = 'var(--color-neutral-700)', T0 = 'transparent';
+    const A = 'var(--color-accent)', ACCENT_TEXT = 'var(--color-accent-700)', INK = 'var(--color-text)', MUTE = 'var(--color-neutral-700)', T0 = 'transparent';
     const fi = s.tabs.findIndex(t => t.id === s.drag);
     const tabs = s.tabs.map((t, i) => {
       const h = H[t.host], act = t.id === s.active && screen === 'workspace';
@@ -651,7 +659,7 @@ class Component extends DCLogic {
         id: t.id, name: h.name, sub: `${h.user}@${h.addr}`, num: String(i + 1).padStart(2, '0'),
         ink: act ? INK : MUTE, icon: act ? A : 'var(--color-neutral-500)', rule: act ? A : T0,
         bg: act ? 'var(--color-bg)' : T0, edge: act ? 'var(--color-divider)' : T0,
-        op: s.drag === t.id ? 0.4 : 1,
+        op: s.drag === t.id ? 0.94 : 1,
         dropL: tgt && fi > i ? A : T0, dropR: tgt && fi < i ? A : T0,
         onClick: () => { this._scroll = true; this.setState({ active: t.id, screen: 'workspace' }); },
         onClose: e => { e.stopPropagation(); this.closeTab(t.id); },
@@ -678,9 +686,9 @@ class Component extends DCLogic {
     const rail = {}, acc = {}, seg = {}, pick = {};
     tools.forEach(k => {
       const on = open && tool === k;
-      rail[k] = { ink: on ? A : MUTE, bg: on ? 'color-mix(in srgb, var(--color-accent) 10%, transparent)' : T0 };
-      acc[k] = { on: tool === k, ink: tool === k ? A : INK };
-      seg[k] = { ink: tool === k ? A : INK, sh: tool === k ? 'inset 0 0 0 1px var(--color-accent)' : 'none' };
+      rail[k] = { ink: on ? ACCENT_TEXT : MUTE, bg: on ? 'color-mix(in srgb, var(--color-accent) 10%, transparent)' : T0 };
+      acc[k] = { on: tool === k, ink: tool === k ? ACCENT_TEXT : INK };
+      seg[k] = { ink: tool === k ? ACCENT_TEXT : INK, sh: tool === k ? 'inset 0 0 0 1px var(--color-accent)' : 'none' };
       pick[k] = () => this.pick(k);
     });
     const labels = { hosts: 'Hosts', snippets: 'Snippets', sftp: 'Files · SFTP', ports: 'Port forwarding' };
@@ -692,7 +700,7 @@ class Component extends DCLogic {
         typeLabel: isKey ? `${d.algo} key` : 'Password',
         line: isKey ? d.fp : `${d.user} · ••••••••••••`,
         n: d.hosts.length, bg: sel ? 'color-mix(in srgb, var(--color-accent) 7%, transparent)' : T0,
-        rule: sel ? A : T0, ink: sel ? A : INK,
+        rule: sel ? A : T0, ink: sel ? ACCENT_TEXT : INK,
         cardEdge: sel ? A : 'var(--color-divider)', cardShadow: sel ? 'var(--shadow-md)' : 'none',
         onSelect: () => this.setState({ sel: d.id, reveal: false, copied: false })
       };
@@ -715,7 +723,7 @@ class Component extends DCLogic {
     if (sel.t === 'h') { hH.add(sel.id); const iid = H[sel.id].ident; hI.add(iid); hC.add(IDm[iid].cred); }
     const row = (t, id, on, title, sub, tag) => {
       const prim = sel.t === t && sel.id === id;
-      return { node: `${t}:${id}`, title, sub, tag, op: on ? 1 : 0.42, ink: prim ? A : INK, edge: prim ? A : on ? 'var(--color-accent-400)' : 'var(--color-divider)', onSelect: () => this.setState({ idSel: { t, id } }) };
+      return { node: `${t}:${id}`, title, sub, tag, op: on ? 1 : 0.92, ink: prim ? ACCENT_TEXT : on ? INK : MUTE, edge: prim ? A : on ? 'var(--color-accent-400)' : 'var(--color-divider)', onSelect: () => this.setState({ idSel: { t, id } }) };
     };
     const gHosts = C.HORDER.map(h => row('h', h, hH.has(h), H[h].name, `${H[h].addr}`, ''));
     const gIdents = IDN.map(i => row('i', i.id, hI.has(i.id), i.name, `${i.user} · ${KCm[i.cred].label}`, kindName[KCm[i.cred].kind]));
@@ -752,9 +760,9 @@ class Component extends DCLogic {
     };
     const setCred = cid => this.setState(st => ({ identCred: { ...st.identCred, [ciId]: cid } }));
     const segAuth = {};
-    ['key', 'cert', 'pw'].forEach(kd => { const on = ciK.kind === kd; segAuth[kd] = { ink: on ? A : INK, sh: on ? 'inset 0 0 0 1px var(--color-accent)' : 'none', onClick: () => { if (!on) setCred(C.KC.find(k => k.kind === kd).id); } }; });
+    ['key', 'cert', 'pw'].forEach(kd => { const on = ciK.kind === kd; segAuth[kd] = { ink: on ? ACCENT_TEXT : INK, sh: on ? 'inset 0 0 0 1px var(--color-accent)' : 'none', onClick: () => { if (!on) setCred(C.KC.find(k => k.kind === kd).id); } }; });
     const credChoices = C.KC.filter(k => k.kind === ciK.kind).map(k => { const on = k.id === ciI.cred, n = identsOfCred(k.id).length; return { label: k.label, sub: k.kind === 'key' ? `${k.algo} · ${k.fp}` : k.fp, refs: n ? `used by ${n}` : 'unused', dotEdge: on ? A : 'var(--color-neutral-400)', dotBg: on ? A : 'transparent', onPick: () => setCred(k.id) }; });
-    const chainIdents = IDN.map(i => ({ name: i.name, sub: `${i.user} · ${KCm[i.cred].label}`, ink: i.id === ciId ? A : INK, rule: i.id === ciId ? A : T0, onSelect: () => this.setState({ idSel: { t: 'i', id: i.id } }) }));
+    const chainIdents = IDN.map(i => ({ name: i.name, sub: `${i.user} · ${KCm[i.cred].label}`, ink: i.id === ciId ? ACCENT_TEXT : INK, rule: i.id === ciId ? A : T0, onSelect: () => this.setState({ idSel: { t: 'i', id: i.id } }) }));
     const isNewId = idv === 'columns' || idv === 'chain';
     const hIdent = host ? IDm[host.ident] : null;
     return {
@@ -763,14 +771,14 @@ class Component extends DCLogic {
       siCard: si === 'card', siEditorial: si === 'editorial', siContents: si === 'contents',
       step, ghost: stepsDef[step][0],
       stepMarks: [0, 1, 2].map(i => ({ c: i <= step ? A : 'var(--color-neutral-300)' })),
-      stepsList: stepsDef.map(([n, label], i) => ({ n, label, ink: i <= step ? INK : 'var(--color-neutral-600)', state: i < step ? 'Done' : i === step ? 'Now' : '' })),
+      stepsList: stepsDef.map(([n, label], i) => ({ n, label, ink: i <= step ? INK : MUTE, state: i < step ? 'Done' : i === step ? 'Now' : '' })),
       syncItems: C.SYNC.map(it => ({ ...it, on: s.sync[it.k], box: s.sync[it.k] ? A : 'var(--color-neutral-400)', onToggle: () => this.setState(st => ({ sync: { ...st.sync, [it.k]: !st.sync[it.k] } })) })),
       onNext: () => step < 2 ? this.setState({ step: step + 1 }) : this.setState({ screen: 'workspace', step: 0 }),
       onBack: () => this.setState({ step: Math.max(0, step - 1) }),
       tabsUnderline: tv === 'underline', tabsIndex: tv === 'index', tabsFolder: tv === 'folder', tabs,
       newTab: () => this.setState({ open: true, tool: 'hosts', screen: 'workspace' }),
       goIdentity: () => this.setState({ screen: 'identity' }),
-      idBtn: screen === 'identity' ? { ink: A, rule: A, bg: 'color-mix(in srgb, var(--color-accent) 10%, transparent)' } : { ink: MUTE, rule: T0, bg: T0 },
+      idBtn: screen === 'identity' ? { ink: ACCENT_TEXT, rule: A, bg: 'color-mix(in srgb, var(--color-accent) 10%, transparent)' } : { ink: MUTE, rule: T0, bg: T0 },
       tbRail: tb === 'rail', tbSpine: tb === 'spine', tbDrawer: tb === 'drawer', open, closed: !open, tool,
       toggleOpen: () => this.setState({ open: !open }),
       rail, acc, seg, pick, panel, counts, toolLabel: labels[tool], toolCount: `${counts[tool]} items`,

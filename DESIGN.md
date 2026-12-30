@@ -17,19 +17,19 @@ Appearance follows `system` (`prefers-color-scheme`), with explicit user overrid
 | `--border-strong` | `#b4c1d4` | `#3a4763` | Hover borders, scrollbars, unchecked switches |
 | `--text-primary` | `#111827` | `#f0f4fc` | Headings, host names, primary values |
 | `--text-secondary` | `#334155` | `#c2cbe0` | Body copy, labels, menu items |
-| `--text-muted` | `#59697e` | `#8592ad` | Descriptions, metadata, icons |
-| `--text-faint` | `#738297` | `#63708b` | Placeholders, disabled icons, subtle cues |
+| `--text-muted` | `#59697e` | `#909eb8` | Descriptions, metadata, placeholders, shortcut hints |
+| `--text-faint` | `#738297` | `#63708b` | Decorative cues and disabled icons only |
 | `--accent` | `#0f766e` | `#14b8a6` | Focus rings, active markers, switches |
 | `--accent-hover` | `#0d9488` | `#2dd4bf` | Accent hover state |
-| `--accent-text` | `#0f766e` | `#2dd4bf` | Legible accent foreground text and icons |
+| `--accent-text` | `#115e59` | `#2dd4bf` | Legible accent foreground text and icons |
 | `--accent-soft` | `rgba(15, 118, 110, 0.10)` | `rgba(20, 184, 166, 0.14)` | Accent-tinted chips, notes, focus halos |
 | `--accent-border` | `rgba(15, 118, 110, 0.35)` | `rgba(45, 212, 191, 0.36)` | Accent-tinted borders |
 | `--primary-bg` | `#0f766e` | `#14b8a6` | Primary CTA fill |
 | `--primary-hover` | `#115e59` | `#2dd4bf` | Primary CTA hover |
 | `--primary-fg` | `#ffffff` | `#041f1e` | High-contrast primary CTA label |
-| `--success` / `--success-soft` | `#15803d` / `rgba(21, 128, 61, 0.11)` | `#22c55e` / `rgba(34, 197, 94, 0.14)` | Connected indicators and success confirmations |
-| `--warning` / `--warning-soft` | `#b45309` / `rgba(180, 83, 9, 0.11)` | `#f59e0b` / `rgba(245, 158, 11, 0.14)` | Favorites, caution notes |
-| `--danger` / `--danger-soft` / `--danger-border` | `#dc2626` / `#fef2f2` / `rgba(220, 38, 38, 0.40)` | `#f87171` / `rgba(248, 113, 113, 0.14)` / `rgba(248, 113, 113, 0.45)` | Errors, disconnects, destructive actions |
+| `--success` / `--success-soft` | `#166534` / `rgba(21, 128, 61, 0.11)` | `#22c55e` / `rgba(34, 197, 94, 0.14)` | Connected indicators and success confirmations |
+| `--warning` / `--warning-soft` | `#92400e` / `rgba(180, 83, 9, 0.11)` | `#f59e0b` / `rgba(245, 158, 11, 0.14)` | Favorites, caution notes |
+| `--danger` / `--danger-soft` / `--danger-border` | `#b91c1c` / `#fef2f2` / `rgba(220, 38, 38, 0.40)` | `#f87171` / `rgba(248, 113, 113, 0.14)` / `rgba(248, 113, 113, 0.45)` | Errors, disconnects, destructive actions |
 | `--shadow-sm` / `--shadow-md` / `--shadow-lg` | Light shadows | Dark shadows | Controls, popovers, dialogs |
 | `--backdrop` | `rgba(15, 23, 42, 0.42)` | `rgba(6, 9, 15, 0.68)` | Modal and drawer scrim |
 
@@ -67,4 +67,5 @@ The terminal toolbar uses each pane’s light or dark colors. Split panes share 
 
 - Every terminal session uses real SSH2 or local PTY; there are no simulated connections or sample hosts.
 - Use host names, endpoints, connection state and action outcomes. Show one primary action per empty page. Omit filters until the collection contains items. Keep security notices (passphrases, host-key verification, destructive actions, session logging, multiline execution) directly at the relevant action step.
-- Focus visibility (`2px solid var(--accent)`), keyboard navigation (Command Palette, Context Menu, dialogs, split dividers), and AA contrast are non-negotiable across both themes.
+- Keep a visible 2px keyboard focus outline in both themes. Use `--accent` for regular actions and `--danger` for destructive menu items. Selected rows keep a distinct 1px outline and a tinted background.
+- Check normal text and placeholders at 4.5∶1 or better against the rendered background, including the tint on selected rows. Verify keyboard navigation in the command palette, context menus, dialogs and split dividers.
